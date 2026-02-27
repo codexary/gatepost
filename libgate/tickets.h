@@ -1,0 +1,12 @@
+#ifndef GATE_TICKETS_H
+#define GATE_TICKETS_H
+#include <stdbool.h>
+#include <stddef.h>
+#define GATE_BARCODE_MAX 63
+typedef struct { char barcode[GATE_BARCODE_MAX + 1]; bool used; } gate_ticket;
+typedef struct { gate_ticket *items; size_t count; size_t capacity; } gate_store;
+int gate_store_load(gate_store *store, const char *path);
+void gate_store_free(gate_store *store);
+gate_ticket *gate_store_find(gate_store *store, const char *barcode);
+bool gate_store_use(gate_store *store, const char *barcode);
+#endif
