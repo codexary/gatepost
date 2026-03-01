@@ -11,6 +11,7 @@ int main(void) {
     assert(gate_store_load(&store, path) == 0);
     assert(gate_store_use(&store, "GP-000000000000"));
     assert(!gate_store_use(&store, "GP-000000000000"));
+    assert(!gate_store_use(&store, "GP-GATE3-UNKNOWN"));
     gate_store_free(&store);
     assert(remove(path) == 0);
     return 0;
