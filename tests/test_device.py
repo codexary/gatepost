@@ -20,6 +20,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert run('--scanner', 'bad').returncode == 2
     assert run('--outputs', 'sim:host:0').returncode == 2
     assert run('--scanner', 'stdin', data=b'GP-000000000000\n').stdout == b'ACCEPT\n'
+    assert run('--scanner', 'stdin', data=b'GP-000000000000\r\n').stdout == b'ACCEPT\n'
     too_long = b'X' * 300 + b'\nGP-000000000000\n'
     assert run(data=too_long).stdout == b'REJECT\nACCEPT\n'
 
@@ -27,7 +28,7 @@ with tempfile.TemporaryDirectory() as directory:
     name = os.ttyname(slave)
     proc = subprocess.Popen([binary, '--scanner', f'tty:{name}', str(tickets)],
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    os.write(master, b'GP-000000000000\n')
+    os.write(master, b'GP-000000000000\r\n')
     ready, _, _ = select.select([proc.stdout], [], [], 3)
     assert ready and proc.stdout.readline() == b'ACCEPT\n'
     proc.terminate()
@@ -76,3 +77,27 @@ with tempfile.TemporaryDirectory() as directory:
     proc.communicate(timeout=3)
     scan_listener.close()
     output_listener.close()
+
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1', 0))
+        listener.listen(1)
+        listener.settimeout(5)
+        port = listener.getsockname()[1]
+        proc = subprocess.Popen([binary, '--scanner', f'sim:127.0.0.1:{port}',
+                                 str(tickets)], stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE)
+        scanner, _ = listener.accept()
+        scanner.settimeout(5)
+        assert scanner.recv(256) == b'HELLO gate-1 scanner 1\n'
+        scans = ((b'SCAN GP-000000000000\r\n', b'REJECT\n'),
+                 (b'SCAN GP-000000000000\x00\n', b'REJECT\n'),
+                 (b'SCAN GP-000000000000\x80\n', b'REJECT\n'),
+                 (b'SCAN GP-000000000000\n', b'ACCEPT\n'))
+        for scan_line, expected in scans:
+            scanner.sendall(scan_line)
+            ready, _, _ = select.select([proc.stdout], [], [], 5)
+            assert ready and proc.stdout.readline() == expected
+        scanner.close()
+        proc.terminate()
+        _, stderr = proc.communicate(timeout=3)
+        assert stderr.count(b'invalid simulator scan line') == 3, stderr
