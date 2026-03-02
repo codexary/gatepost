@@ -201,15 +201,34 @@ int device_scanner_next(device_scanner *s, char *barcode, size_t capacity, int t
         return 0;
     }
     s->line[s->used] = '\0';
-    if (s->used && s->line[s->used - 1] == '\r')
+    if (s->spec.kind != DEVICE_SIM_SCANNER && s->used && s->line[s->used - 1] == '\r')
         s->line[--s->used] = '\0';
     int valid = !s->overflow;
     if (s->spec.kind == DEVICE_SIM_SCANNER) {
-        if (strncmp(s->line, "SCAN ", 5) != 0) {
+        if (s->used < 5 || memcmp(s->line, "SCAN ", 5) != 0) {
             fprintf(stderr, "unknown scanner line: %s\n", s->line);
             valid = 0;
-        } else
+        } else {
+            for (size_t i = 0; i < s->used; ++i) {
+                unsigned char ch = (unsigned char)s->line[i];
+                if (ch == '\r' || ch == '\0' || ch > 127) {
+                    fprintf(stderr, "invalid simulator scan line\n");
+                    valid = 0;
+                    break;
+                }
+            }
             memmove(s->line, s->line + 5, s->used - 4);
+            size_t length = s->used - 5;
+            if (!valid || length > GATE_BARCODE_MAX || length + 1 > capacity)
+                barcode[0] = '\0';
+            else
+                memcpy(barcode, s->line, length);
+            if (valid && length <= GATE_BARCODE_MAX && length + 1 <= capacity)
+                barcode[length] = '\0';
+            s->used = 0;
+            s->overflow = 0;
+            return 1;
+        }
     }
     size_t length = strlen(s->line);
     if (!valid || length > GATE_BARCODE_MAX || length + 1 > capacity)
