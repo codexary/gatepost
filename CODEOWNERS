@@ -1,0 +1,15 @@
+* @ingrid-larsen
+/.github/ @ingrid-larsen @wang-hao
+/gated/ @mateo-rossi
+/libgate/ @ingrid-larsen
+/gate-hub/ @ben-carter
+/config/ @ben-carter
+/lab/ @yuki-tanaka @noah-williams
+/lab/systemd/ @mateo-rossi @wang-hao
+/lab/monitoring/ @wang-hao
+/tests/ @noah-williams
+/docs/ @ingrid-larsen
+/docs/device/ @mateo-rossi @fatima-zahra
+/docs/operations/ @grace-kim @wang-hao
+/docs/runbooks/ @wang-hao @fatima-zahra
+/docs/security/ @aisha-rahman
