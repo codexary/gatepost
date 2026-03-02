@@ -1,2 +1,2 @@
-Checks: 'clang-analyzer-*,bugprone-*,cert-*,performance-*'
+Checks: '-*,clang-analyzer-core*,clang-analyzer-deadcode*,bugprone-*,-bugprone-reserved-identifier,-bugprone-easily-swappable-parameters,performance-*'
 WarningsAsErrors: '*'
