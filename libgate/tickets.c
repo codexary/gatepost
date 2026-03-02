@@ -47,7 +47,7 @@ gate_ticket *gate_store_find(gate_store *store, const char *barcode) {
 
 bool gate_store_use(gate_store *store, const char *barcode) {
     gate_ticket *ticket = gate_store_find(store, barcode);
-    if (ticket->used) return false; /* Assumes a ticket was found: an unknown barcode has none. */
+    if (!ticket || ticket->used) return false;
     ticket->used = true;
     return true;
 }
