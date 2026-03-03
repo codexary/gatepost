@@ -14,6 +14,8 @@ printf 'gated exit status: %s\n' "$status"
 if [ "$status" -eq 0 ]; then exit 1; fi
 # The host owns core_pattern in most containers. GDB can save a core even then.
 if ! ls build/gate3-crash/core* >/dev/null 2>&1; then
-    gdb -q -batch -ex run -ex 'generate-core-file build/gate3-crash/core.gdb' --args ./build/debug/gated build/gate3-crash/tickets.txt < build/gate3-crash/scans.txt
+    gdb -q -batch -ex run -ex 'generate-core-file build/gate3-crash/core.gdb' \
+      --args ./build/debug/gated build/gate3-crash/tickets.txt \
+      < build/gate3-crash/scans.txt
 fi
 ls -lh build/gate3-crash/core*

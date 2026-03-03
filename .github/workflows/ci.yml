@@ -12,8 +12,15 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - run: docker build -f Dockerfile.build -t gatepost-build:ci .
-      - run: docker run --rm -v "$PWD:/src" -w /src gatepost-build:ci sh -c 'find gated libgate gate-hub tests -name "*.c" -o -name "*.h" | xargs clang-format --dry-run -Werror'
-      - run: docker run --rm -v "$PWD:/src" -w /src gatepost-build:ci sh -c 'cmake --preset debug && cmake --build --preset debug && find gated libgate gate-hub tests -name "*.c" | xargs -n1 clang-tidy -p build/debug --warnings-as-errors="*"'
+      - run: |
+          docker run --rm -v "$PWD:/src" -w /src gatepost-build:ci sh -c \
+            'find gated libgate gate-hub tests -name "*.c" -o -name "*.h" | \
+             xargs clang-format --dry-run -Werror'
+      - run: |
+          docker run --rm -v "$PWD:/src" -w /src gatepost-build:ci sh -c \
+            'cmake --preset debug && cmake --build --preset debug && \
+             find gated libgate gate-hub tests -name "*.c" | \
+             xargs -n1 clang-tidy -p build/debug --warnings-as-errors="*"'
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -23,4 +30,8 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - run: docker build -f Dockerfile.build -t gatepost-build:ci .
-      - run: docker run --rm --security-opt seccomp=unconfined -v "$PWD:/src" -w /src gatepost-build:ci sh -c 'cmake --preset ${{ matrix.preset }} && cmake --build --preset ${{ matrix.preset }} && ctest --preset ${{ matrix.preset }} --output-on-failure'
+      - run: |
+          docker run --rm --security-opt seccomp=unconfined -v "$PWD:/src" -w /src gatepost-build:ci sh -c \
+            'cmake --preset ${{ matrix.preset }} && \
+             cmake --build --preset ${{ matrix.preset }} && \
+             ctest --preset ${{ matrix.preset }} --output-on-failure'
