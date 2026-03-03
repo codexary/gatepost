@@ -92,6 +92,10 @@ with tempfile.TemporaryDirectory() as directory:
         scans = ((b'SCAN GP-000000000000\r\n', b'REJECT\n'),
                  (b'SCAN GP-000000000000\x00\n', b'REJECT\n'),
                  (b'SCAN GP-000000000000\x80\n', b'REJECT\n'),
+                 (b'SCAN GP-000000000000 MORE\n', b'REJECT\n'),
+                 (b'SCAN GP-000000000000\tMORE\n', b'REJECT\n'),
+                 (b'SCAN ' + b'X' * 250 + b'\n', b'REJECT\n'),
+                 (b'SCAN ' + b'X' * 251 + b'\n', b'REJECT\n'),
                  (b'SCAN GP-000000000000\n', b'ACCEPT\n'))
         for scan_line, expected in scans:
             scanner.sendall(scan_line)
@@ -100,4 +104,4 @@ with tempfile.TemporaryDirectory() as directory:
         scanner.close()
         proc.terminate()
         _, stderr = proc.communicate(timeout=3)
-        assert stderr.count(b'invalid simulator scan line') == 3, stderr
+        assert stderr.count(b'invalid simulator scan line') == 5, stderr

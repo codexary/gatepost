@@ -194,7 +194,9 @@ int device_scanner_next(device_scanner *s, char *barcode, size_t capacity, int t
         return n == 0 ? -1 : -2;
     }
     if (byte != '\n') {
-        if (s->used < sizeof s->line - 1)
+        /* A simulator line may use 255 bytes before its terminating LF. */
+        size_t limit = s->spec.kind == DEVICE_SIM_SCANNER ? 255 : sizeof s->line - 1;
+        if (s->used < limit)
             s->line[s->used++] = byte;
         else
             s->overflow = 1;
@@ -211,7 +213,7 @@ int device_scanner_next(device_scanner *s, char *barcode, size_t capacity, int t
         } else {
             for (size_t i = 0; i < s->used; ++i) {
                 unsigned char ch = (unsigned char)s->line[i];
-                if (ch == '\r' || ch == '\0' || ch > 127) {
+                if (ch == '\r' || ch == '\0' || ch > 127 || (i >= 5 && (ch <= 32 || ch >= 127))) {
                     fprintf(stderr, "invalid simulator scan line\n");
                     valid = 0;
                     break;
