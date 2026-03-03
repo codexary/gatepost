@@ -20,7 +20,7 @@ HELLO <gate-id> scanner 1\n
 HELLO <gate-id> outputs 1\n
 ```
 
-协议版本字面值为 `1`。`<gate-id>` 是非空 ASCII token，不含空白，最多 63 字节。模拟器在执行任何命令前应验证对应的 `HELLO`。同一闸机的两个端口及重连使用固定的闸机标识。主机和端口在启动时由 `--scanner sim:HOST:PORT`、`--outputs sim:HOST:PORT` 选择，线上不协商。每个端口可以服务多台闸机。
+协议版本字面值为 `1`。`<gate-id>` 是非空 ASCII 字符串，不含空白，最多 63 字节。模拟器在执行任何命令前应验证对应的 `HELLO`。同一闸机的两个端口及重连使用固定的闸机标识。主机和端口在启动时由 `--scanner sim:HOST:PORT`、`--outputs sim:HOST:PORT` 选择，线上不协商。每个端口可以服务多台闸机。
 
 ## 扫描连接
 
@@ -30,7 +30,7 @@ HELLO <gate-id> outputs 1\n
 SCAN <barcode>\n
 ```
 
-`<barcode>` 是非空 ASCII token，最多 `GATE_BARCODE_MAX`（63）字节，不含空白。一次物理扫描只发送一次。无效或过长条码由闸机作为一次扫描拒绝，不得分成多次扫描。模拟器不发送其他扫描命令。`gated` 记录并忽略未知命令行。
+`<barcode>` 是非空 ASCII 字符串，最多 `GATE_BARCODE_MAX`（63）字节，不含空白。一次物理扫描只发送一次。无效或过长条码由闸机作为一次扫描拒绝，不得分成多次扫描。模拟器不发送其他扫描命令。`gated` 记录并忽略未知命令行。
 
 ## 输出连接
 
@@ -54,14 +54,14 @@ ACCEPT 时，`gated` 依次发送 `LIGHT GREEN`、`RELAY OPEN <hold>`，保持�
 ## 示例
 
 ```text
-scanner: gated -> simulator  HELLO gate-3 scanner 1\n
-scanner: simulator -> gated  SCAN GP-000000000000\n
-outputs: gated -> simulator  HELLO gate-3 outputs 1\n
-outputs: gated -> simulator  LED NET OFF\n
-outputs: gated -> simulator  LIGHT GREEN\n
-outputs: gated -> simulator  RELAY OPEN 2000\n
-outputs: simulator -> gated  PASSED\n
-outputs: gated -> simulator  LIGHT OFF\n
+扫描端：gated -> 模拟器  HELLO gate-3 scanner 1\n
+扫描端：模拟器 -> gated  SCAN GP-000000000000\n
+输出端：gated -> 模拟器  HELLO gate-3 outputs 1\n
+输出端：gated -> 模拟器  LED NET OFF\n
+输出端：gated -> 模拟器  LIGHT GREEN\n
+输出端：gated -> 模拟器  RELAY OPEN 2000\n
+输出端：模拟器 -> gated  PASSED\n
+输出端：gated -> 模拟器  LIGHT OFF\n
 ```
 
 每条箭头表示对应 TCP 连接上的一个方向。TCP 可能拆分或合并写入；应按 LF 而不是按 `recv` 次数解析。模拟器测试应确认闸机标识相同的两台闸机不会意外共享扫描流，重连也不会重放扫描。
