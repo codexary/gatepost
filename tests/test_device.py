@@ -94,14 +94,18 @@ with tempfile.TemporaryDirectory() as directory:
                  (b'SCAN GP-000000000000\x80\n', b'REJECT\n'),
                  (b'SCAN GP-000000000000 MORE\n', b'REJECT\n'),
                  (b'SCAN GP-000000000000\tMORE\n', b'REJECT\n'),
-                 (b'SCAN ' + b'X' * 250 + b'\n', b'REJECT\n'),
-                 (b'SCAN ' + b'X' * 251 + b'\n', b'REJECT\n'),
-                 (b'SCAN GP-000000000000\n', b'ACCEPT\n'))
+                 (b'SCAN ' + b'X' * 250 + b'\n', b'REJECT\n'))
         for scan_line, expected in scans:
             scanner.sendall(scan_line)
             ready, _, _ = select.select([proc.stdout], [], [], 5)
             assert ready and proc.stdout.readline() == expected
+        scanner.sendall(b'SCAN ' + b'X' * 251 + b'\nSCAN GP-000000000000\n')
+        ready, _, _ = select.select([proc.stdout], [], [], 5)
+        assert ready and proc.stdout.readline() == b'ACCEPT\n'
+        ready, _, _ = select.select([proc.stdout], [], [], .2)
+        assert not ready, 'overlong wire line produced a second decision'
         scanner.close()
         proc.terminate()
         _, stderr = proc.communicate(timeout=3)
         assert stderr.count(b'invalid simulator scan line') == 5, stderr
+        assert stderr.count(b'overlong scanner line') == 1, stderr

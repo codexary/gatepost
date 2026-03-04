@@ -202,6 +202,12 @@ int device_scanner_next(device_scanner *s, char *barcode, size_t capacity, int t
             s->overflow = 1;
         return 0;
     }
+    if (s->spec.kind == DEVICE_SIM_SCANNER && s->overflow) {
+        fprintf(stderr, "overlong scanner line\n");
+        s->used = 0;
+        s->overflow = 0;
+        return 0;
+    }
     s->line[s->used] = '\0';
     if (s->spec.kind != DEVICE_SIM_SCANNER && s->used && s->line[s->used - 1] == '\r')
         s->line[--s->used] = '\0';
