@@ -1,9 +1,11 @@
 #include "device.h"
 #include "tickets.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 int main(int argc, char **argv) {
     const char *scanner_text = getenv("GATEPOST_SCANNER");
     const char *outputs_text = getenv("GATEPOST_OUTPUTS");
@@ -17,6 +19,7 @@ int main(int argc, char **argv) {
     unsigned hold_ms = 2000;
     const char *hold_text = getenv("GATEPOST_HOLD_MS");
     const char *tickets = NULL;
+    const char *log_path = NULL;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--scanner") && i + 1 < argc)
             scanner_text = argv[++i];
@@ -28,6 +31,8 @@ int main(int argc, char **argv) {
             hold_text = argv[++i];
         else if (argv[i][0] != '-' && !tickets)
             tickets = argv[i];
+        else if (argv[i][0] != '-' && !log_path)
+            log_path = argv[i];
         else {
             fprintf(stderr,
                     "usage: gated [--scanner SPEC] [--outputs SPEC] [--gate-id ID] TICKETS\n");
@@ -82,11 +87,25 @@ int main(int argc, char **argv) {
             status = 1;
             break;
         }
-        if (result == 1 &&
-            device_outputs_decide(&outputs, barcode[0] && gate_store_use(&store, barcode),
-                                  hold_ms) != 0) {
-            status = 1;
-            break;
+        if (result == 1) {
+            int accepted = barcode[0] && gate_store_use(&store, barcode);
+            const char *decision = accepted ? "ACCEPT" : "REJECT";
+            if (log_path) {
+                int fd = open(log_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+                if (fd < 0 || write(fd, "barcode=", 8) != 8 ||
+                    write(fd, barcode, strlen(barcode)) != (ssize_t)strlen(barcode) ||
+                    write(fd, " result=", 8) != 8 ||
+                    write(fd, decision, strlen(decision)) != (ssize_t)strlen(decision) ||
+                    write(fd, "\n", 1) != 1 || close(fd) != 0) {
+                    perror("log write");
+                    status = 1;
+                    break;
+                }
+            }
+            if (device_outputs_decide(&outputs, accepted, hold_ms) != 0) {
+                status = 1;
+                break;
+            }
         }
         if (device_outputs_tick(&outputs) != 0) {
             status = 1;
