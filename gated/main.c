@@ -1,11 +1,13 @@
 #include "device.h"
 #include "tickets.h"
 #include <errno.h>
-#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
+static void usage(void) {
+    (void)fprintf(stderr, "usage: gated [--scanner SPEC] [--outputs SPEC] [--gate-id ID] "
+                          "[--hold-ms MS] TICKETS [LOG]\n");
+}
 int main(int argc, char **argv) {
     const char *scanner_text = getenv("GATEPOST_SCANNER");
     const char *outputs_text = getenv("GATEPOST_OUTPUTS");
@@ -34,8 +36,7 @@ int main(int argc, char **argv) {
         else if (argv[i][0] != '-' && !log_path)
             log_path = argv[i];
         else {
-            fprintf(stderr,
-                    "usage: gated [--scanner SPEC] [--outputs SPEC] [--gate-id ID] TICKETS\n");
+            usage();
             return 2;
         }
     }
@@ -50,7 +51,7 @@ int main(int argc, char **argv) {
         hold_ms = (unsigned)value;
     }
     if (!tickets) {
-        fprintf(stderr, "usage: gated [--scanner SPEC] [--outputs SPEC] [--gate-id ID] TICKETS\n");
+        usage();
         return 2;
     }
     device_spec scanner_spec, outputs_spec;
@@ -64,16 +65,26 @@ int main(int argc, char **argv) {
         perror("tickets");
         return 1;
     }
+    FILE *log = log_path ? fopen(log_path, "a") : NULL;
+    if (log_path && !log) {
+        perror("log open");
+        gate_store_free(&store);
+        return 1;
+    }
     device_scanner scanner;
     device_outputs outputs;
     if (device_scanner_open(&scanner, &scanner_spec, gate_id) != 0) {
         perror("scanner");
+        if (log)
+            (void)fclose(log);
         gate_store_free(&store);
         return 1;
     }
     if (device_outputs_open(&outputs, &outputs_spec, gate_id) != 0) {
         perror("outputs");
         device_scanner_close(&scanner);
+        if (log)
+            (void)fclose(log);
         gate_store_free(&store);
         return 1;
     }
@@ -90,17 +101,10 @@ int main(int argc, char **argv) {
         if (result == 1) {
             int accepted = barcode[0] && gate_store_use(&store, barcode);
             const char *decision = accepted ? "ACCEPT" : "REJECT";
-            if (log_path) {
-                int fd = open(log_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
-                if (fd < 0 || write(fd, "barcode=", 8) != 8 ||
-                    write(fd, barcode, strlen(barcode)) != (ssize_t)strlen(barcode) ||
-                    write(fd, " result=", 8) != 8 ||
-                    write(fd, decision, strlen(decision)) != (ssize_t)strlen(decision) ||
-                    write(fd, "\n", 1) != 1 || close(fd) != 0) {
-                    perror("log write");
-                    status = 1;
-                    break;
-                }
+            if (log && fprintf(log, "barcode=%s result=%s\n", barcode, decision) < 0) {
+                perror("log write");
+                status = 1;
+                break;
             }
             if (device_outputs_decide(&outputs, accepted, hold_ms) != 0) {
                 status = 1;
@@ -114,6 +118,10 @@ int main(int argc, char **argv) {
     }
     device_scanner_close(&scanner);
     device_outputs_close(&outputs);
+    if (log && fclose(log) != 0) {
+        perror("log close");
+        status = 1;
+    }
     gate_store_free(&store);
     return status;
 }
