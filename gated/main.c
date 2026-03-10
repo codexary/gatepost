@@ -1,6 +1,7 @@
 #include "device.h"
 #include "tickets.h"
 #include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -59,6 +60,10 @@ int main(int argc, char **argv) {
         device_parse_outputs(outputs_text, &outputs_spec) != 0) {
         fprintf(stderr, "invalid device specification\n");
         return 2;
+    }
+    if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
+        perror("signal");
+        return 1;
     }
     gate_store store = {0};
     if (gate_store_load(&store, tickets) != 0) {
