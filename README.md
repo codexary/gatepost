@@ -34,7 +34,7 @@ The two answers are `ACCEPT` and `REJECT`. Exit the container with `exit`. To se
 
 ## Operating it
 
-Tickets in this repository are synthetic; generate them with `tools/gen_tickets.py`. On a device, choose the scanner and outputs at startup. Standard output carries decisions and standard error carries device errors.
+Tickets in this repository are synthetic; generate them with `tools/gen_tickets.py`. On a device, choose the scanner and outputs at startup. Standard output carries decisions and standard error carries device errors. An optional scan log path records `barcode=... result=...` on a buffered, long-lived file descriptor. Use `scripts/scan-syscalls.sh` and `scripts/scan-latency.sh` in the build container to inspect system calls and latency; see the [measurements](docs/perf/scan-syscalls.md).
 
 ## Documents
 
