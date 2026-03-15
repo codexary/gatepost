@@ -1,28 +1,186 @@
+#define _POSIX_C_SOURCE 200809L
 #include "device.h"
 #include "tickets.h"
 #include <errno.h>
+#include <poll.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+static volatile sig_atomic_t stop_requested;
+static volatile sig_atomic_t reload_requested;
+static volatile sig_atomic_t child_changed;
+static int wake_fd = -1;
+
+static void on_signal(int signal_number) {
+    if (signal_number == SIGTERM || signal_number == SIGINT)
+        stop_requested = 1;
+    if (signal_number == SIGHUP)
+        reload_requested = 1;
+    if (signal_number == SIGCHLD)
+        child_changed = 1;
+    /* Not async-signal-safe: stdio may hold a lock. */
+    printf("signal %d received\n", signal_number);
+    if (wake_fd >= 0) {
+        char byte = 'x';
+        ssize_t ignored = write(wake_fd, &byte, 1);
+        (void)ignored;
+    }
+}
+
+static int install_signals(void) {
+    struct sigaction action = {0};
+    action.sa_handler = on_signal;
+    if (sigemptyset(&action.sa_mask) != 0)
+        return -1;
+    if (sigaction(SIGTERM, &action, NULL) != 0 || sigaction(SIGINT, &action, NULL) != 0 ||
+        sigaction(SIGHUP, &action, NULL) != 0 || sigaction(SIGCHLD, &action, NULL) != 0)
+        return -1;
+    return signal(SIGPIPE, SIG_IGN) == SIG_ERR ? -1 : 0;
+}
+
+static int send_record(int fd, const char *barcode, size_t size) {
+    unsigned char record[GATE_BARCODE_MAX + 2];
+    record[0] = (unsigned char)(size >> 8);
+    record[1] = (unsigned char)size;
+    memcpy(record + 2, barcode, size);
+    size_t total = size + 2;
+    for (;;) {
+        ssize_t written = write(fd, record, total);
+        if (written == (ssize_t)total)
+            return 0;
+        if (written < 0 && errno == EINTR)
+            continue;
+        return -1;
+    }
+}
+
+static int reader(const char *scanner_text, const char *gate_id) {
+    device_spec spec;
+    if (device_parse_scanner(scanner_text, &spec) != 0)
+        return 2;
+    if (install_signals() != 0)
+        return 1;
+    device_scanner scanner;
+    if (device_scanner_open(&scanner, &spec, gate_id) != 0) {
+        perror("scanner");
+        return 1;
+    }
+    int status = 0;
+    while (!stop_requested) {
+        char barcode[GATE_BARCODE_MAX + 1];
+        int result = device_scanner_next(&scanner, barcode, sizeof barcode, 100);
+        if (result == -1)
+            break;
+        if (result == -2) {
+            perror("scanner read");
+            status = 1;
+            break;
+        }
+        if (result == 1 && send_record(STDOUT_FILENO, barcode, strlen(barcode)) != 0) {
+            status = 1;
+            break;
+        }
+    }
+    device_scanner_close(&scanner);
+    return status;
+}
+
+static int read_full(int fd, void *buffer, size_t size) {
+    unsigned char *out = buffer;
+    size_t offset = 0;
+    while (offset < size) {
+        ssize_t n = read(fd, out + offset, size - offset);
+        if (n == 0)
+            return offset == 0 ? 0 : -1;
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            return -1;
+        }
+        offset += (size_t)n;
+    }
+    return 1;
+}
+
+static int process_record(int fd, gate_store *store, FILE *log, device_outputs *outputs,
+                          unsigned hold_ms) {
+    unsigned char header[2];
+    int result = read_full(fd, header, sizeof header);
+    if (result <= 0)
+        return result;
+    size_t size = (size_t)header[0] * 256 + header[1];
+    if (size > GATE_BARCODE_MAX)
+        return -1;
+    char barcode[GATE_BARCODE_MAX + 1];
+    if (size && read_full(fd, barcode, size) != 1)
+        return -1;
+    barcode[size] = '\0';
+    int accepted = size && gate_store_use(store, barcode);
+    if (log && fprintf(log, "barcode=%s result=%s\n", barcode, accepted ? "ACCEPT" : "REJECT") < 0)
+        return -1;
+    if (device_outputs_decide(outputs, accepted, hold_ms) != 0)
+        return -1;
+    return 1;
+}
+
+static pid_t start_reader(const char *program, const char *scanner_text, const char *gate_id,
+                          device_outputs *outputs, int *read_fd) {
+    int channel[2];
+    if (pipe(channel) != 0)
+        return -1;
+    pid_t child = fork();
+    if (child < 0) {
+        close(channel[0]);
+        close(channel[1]);
+        return -1;
+    }
+    if (child == 0) {
+        close(channel[0]);
+        device_outputs_close(outputs);
+        if (dup2(channel[1], STDOUT_FILENO) < 0)
+            _exit(127);
+        close(channel[1]);
+        execl(program, program, "--reader", scanner_text, gate_id, (char *)NULL);
+        _exit(127);
+    }
+    close(channel[1]);
+    *read_fd = channel[0];
+    return child;
+}
+
+static void backoff(unsigned int failures) {
+    struct timespec delay = {.tv_sec = 0, .tv_nsec = (long)(100000000U << (failures - 1))};
+    while (nanosleep(&delay, &delay) < 0 && errno == EINTR)
+        if (stop_requested)
+            break;
+}
+
 static void usage(void) {
     (void)fprintf(stderr, "usage: gated [--scanner SPEC] [--outputs SPEC] [--gate-id ID] "
                           "[--hold-ms MS] TICKETS [LOG]\n");
 }
+
 int main(int argc, char **argv) {
+    if (argc == 4 && strcmp(argv[1], "--reader") == 0)
+        return reader(argv[2], argv[3]);
     const char *scanner_text = getenv("GATEPOST_SCANNER");
     const char *outputs_text = getenv("GATEPOST_OUTPUTS");
     const char *gate_id = getenv("GATEPOST_GATE_ID");
+    const char *hold_text = getenv("GATEPOST_HOLD_MS");
     if (!scanner_text)
         scanner_text = "stdin";
     if (!outputs_text)
         outputs_text = "stdout";
     if (!gate_id)
         gate_id = "gate-1";
-    unsigned hold_ms = 2000;
-    const char *hold_text = getenv("GATEPOST_HOLD_MS");
-    const char *tickets = NULL;
-    const char *log_path = NULL;
+    const char *tickets = NULL, *log_path = NULL;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--scanner") && i + 1 < argc)
             scanner_text = argv[++i];
@@ -41,29 +199,26 @@ int main(int argc, char **argv) {
             return 2;
         }
     }
-    if (hold_text) {
-        char *end = NULL;
-        errno = 0;
-        unsigned long value = strtoul(hold_text, &end, 10);
-        if (errno || !end || *end || value == 0 || value > 60000) {
-            fprintf(stderr, "invalid hold time\n");
-            return 2;
-        }
-        hold_ms = (unsigned)value;
-    }
     if (!tickets) {
         usage();
         return 2;
     }
-    device_spec scanner_spec, outputs_spec;
-    if (device_parse_scanner(scanner_text, &scanner_spec) != 0 ||
-        device_parse_outputs(outputs_text, &outputs_spec) != 0) {
-        fprintf(stderr, "invalid device specification\n");
-        return 2;
+    unsigned hold_ms = 2000;
+    if (hold_text) {
+        char *end = NULL;
+        errno = 0;
+        unsigned long parsed = strtoul(hold_text, &end, 10);
+        if (errno || !end || *end || parsed == 0 || parsed > 60000) {
+            usage();
+            return 2;
+        }
+        hold_ms = (unsigned)parsed;
     }
-    if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
-        perror("signal");
-        return 1;
+    device_spec scanner_spec, output_spec;
+    if (device_parse_scanner(scanner_text, &scanner_spec) != 0 ||
+        device_parse_outputs(outputs_text, &output_spec) != 0) {
+        usage();
+        return 2;
     }
     gate_store store = {0};
     if (gate_store_load(&store, tickets) != 0) {
@@ -72,61 +227,124 @@ int main(int argc, char **argv) {
     }
     FILE *log = log_path ? fopen(log_path, "a") : NULL;
     if (log_path && !log) {
-        perror("log open");
+        perror("log");
         gate_store_free(&store);
         return 1;
     }
-    device_scanner scanner;
     device_outputs outputs;
-    if (device_scanner_open(&scanner, &scanner_spec, gate_id) != 0) {
-        perror("scanner");
-        if (log)
-            (void)fclose(log);
-        gate_store_free(&store);
-        return 1;
-    }
-    if (device_outputs_open(&outputs, &outputs_spec, gate_id) != 0) {
+    if (device_outputs_open(&outputs, &output_spec, gate_id) != 0) {
         perror("outputs");
-        device_scanner_close(&scanner);
         if (log)
             (void)fclose(log);
         gate_store_free(&store);
         return 1;
     }
-    int status = 0;
-    for (;;) {
-        char barcode[GATE_BARCODE_MAX + 1];
-        int result = device_scanner_next(&scanner, barcode, sizeof barcode, 100);
-        if (result == -1)
-            break;
-        if (result == -2) {
-            status = 1;
-            break;
-        }
-        if (result == 1) {
-            int accepted = barcode[0] && gate_store_use(&store, barcode);
-            const char *decision = accepted ? "ACCEPT" : "REJECT";
-            if (log && fprintf(log, "barcode=%s result=%s\n", barcode, decision) < 0) {
-                perror("log write");
-                status = 1;
-                break;
-            }
-            if (device_outputs_decide(&outputs, accepted, hold_ms) != 0) {
-                status = 1;
-                break;
-            }
-        }
-        if (device_outputs_tick(&outputs) != 0) {
-            status = 1;
-            break;
-        }
+    int wake[2];
+    if (pipe(wake) != 0) {
+        perror("pipe");
+        device_outputs_close(&outputs);
+        if (log)
+            (void)fclose(log);
+        gate_store_free(&store);
+        return 1;
     }
-    device_scanner_close(&scanner);
+    wake_fd = wake[1];
+    if (install_signals() != 0) {
+        perror("signals");
+        close(wake[0]);
+        close(wake[1]);
+        device_outputs_close(&outputs);
+        if (log)
+            (void)fclose(log);
+        gate_store_free(&store);
+        return 1;
+    }
+    unsigned failures = 0;
+    int done = 0, error = 0;
+    while (!stop_requested && !done) {
+        int stream = -1;
+        pid_t child = start_reader(argv[0], scanner_text, gate_id, &outputs, &stream);
+        if (child < 0) {
+            perror("fork/pipe");
+            error = 1;
+            break;
+        }
+        int eof = 0;
+        while (!eof) {
+            struct pollfd fds[2] = {{.fd = stream, .events = POLLIN | POLLHUP},
+                                    {.fd = wake[0], .events = POLLIN}};
+            int ready = poll(fds, 2, 100);
+            if (ready < 0 && errno == EINTR)
+                continue;
+            if (ready < 0) {
+                perror("poll");
+                error = 1;
+                stop_requested = 1;
+                break;
+            }
+            if (fds[1].revents) {
+                char bytes[64];
+                (void)read(wake[0], bytes, sizeof bytes);
+            }
+            if (reload_requested) {
+                reload_requested = 0;
+                if (gate_store_load(&store, tickets) != 0)
+                    perror("ticket reload");
+            }
+            if (stop_requested)
+                (void)kill(child, SIGTERM);
+            if (fds[0].revents) {
+                int result = process_record(stream, &store, log, &outputs, hold_ms);
+                if (result == 0)
+                    eof = 1;
+                else if (result < 0) {
+                    error = 1;
+                    eof = 1;
+                    (void)kill(child, SIGTERM);
+                }
+            }
+            if (device_outputs_tick(&outputs) != 0) {
+                error = 1;
+                eof = 1;
+                (void)kill(child, SIGTERM);
+            }
+            if (child_changed) {
+                int status;
+                while (waitpid(-1, &status, WNOHANG) > 0) {
+                    /* Reap available children without preserving this child's status. */
+                }
+                child_changed = 0;
+            }
+        }
+        close(stream);
+        int status;
+        pid_t waited;
+        do {
+            waited = waitpid(child, &status, 0);
+        } while (waited < 0 && errno == EINTR);
+        if (waited < 0 && errno != ECHILD) {
+            perror("waitpid");
+            error = 1;
+            break;
+        }
+        if (stop_requested)
+            break;
+        if (waited == child && WIFEXITED(status) && WEXITSTATUS(status) == 0)
+            done = 1;
+        else if (++failures >= 3) {
+            (void)fprintf(stderr, "reader restart limit reached\n");
+            error = 1;
+        } else
+            backoff(failures);
+    }
+    wake_fd = -1;
+    close(wake[0]);
+    close(wake[1]);
     device_outputs_close(&outputs);
     if (log && fclose(log) != 0) {
         perror("log close");
-        status = 1;
+        error = 1;
     }
     gate_store_free(&store);
-    return status;
+    return error || (!done && !stop_requested) ? 1 : 0;
 }
