@@ -35,7 +35,8 @@ int gate_store_load(gate_store *store, const char *path) {
         }
         gate_ticket *ticket = &next.items[next.count++];
         memcpy(ticket->barcode, line, length + 1);
-        ticket->used = false;
+        gate_ticket *previous = gate_store_find(store, line);
+        ticket->used = previous ? previous->used : false;
     }
     int read_error = ferror(file);
     int close_error = fclose(file);

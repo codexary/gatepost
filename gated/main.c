@@ -1,7 +1,9 @@
+#define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "device.h"
 #include "tickets.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdint.h>
@@ -25,8 +27,6 @@ static void on_signal(int signal_number) {
         reload_requested = 1;
     if (signal_number == SIGCHLD)
         child_changed = 1;
-    /* Not async-signal-safe: stdio may hold a lock. */
-    printf("signal %d received\n", signal_number);
     if (wake_fd >= 0) {
         char byte = 'x';
         ssize_t ignored = write(wake_fd, &byte, 1);
@@ -240,7 +240,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     int wake[2];
-    if (pipe(wake) != 0) {
+    if (pipe2(wake, O_NONBLOCK | O_CLOEXEC) != 0) {
         perror("pipe");
         device_outputs_close(&outputs);
         if (log)
@@ -269,7 +269,7 @@ int main(int argc, char **argv) {
             error = 1;
             break;
         }
-        int eof = 0;
+        int eof = 0, child_reaped = 0, child_status = 0;
         while (!eof) {
             struct pollfd fds[2] = {{.fd = stream, .events = POLLIN | POLLHUP},
                                     {.fd = wake[0], .events = POLLIN}};
@@ -310,19 +310,24 @@ int main(int argc, char **argv) {
             }
             if (child_changed) {
                 int status;
-                while (waitpid(-1, &status, WNOHANG) > 0) {
-                    /* Reap available children without preserving this child's status. */
-                }
+                pid_t reaped;
+                while ((reaped = waitpid(-1, &status, WNOHANG)) > 0)
+                    if (reaped == child) {
+                        child_reaped = 1;
+                        child_status = status;
+                    }
                 child_changed = 0;
             }
         }
         close(stream);
-        int status;
-        pid_t waited;
-        do {
-            waited = waitpid(child, &status, 0);
-        } while (waited < 0 && errno == EINTR);
-        if (waited < 0 && errno != ECHILD) {
+        int status = child_status;
+        pid_t waited = child;
+        if (!child_reaped) {
+            do {
+                waited = waitpid(child, &status, 0);
+            } while (waited < 0 && errno == EINTR);
+        }
+        if (waited < 0) {
             perror("waitpid");
             error = 1;
             break;
