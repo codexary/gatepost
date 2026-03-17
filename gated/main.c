@@ -14,6 +14,9 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef HAVE_SYSTEMD
+#include <systemd/sd-daemon.h>
+#endif
 
 static volatile sig_atomic_t stop_requested;
 static volatile sig_atomic_t reload_requested;
@@ -259,6 +262,15 @@ int main(int argc, char **argv) {
         gate_store_free(&store);
         return 1;
     }
+    int watchdog_ms = 100;
+#ifdef HAVE_SYSTEMD
+    uint64_t watchdog_us = 0;
+    if (sd_watchdog_enabled(0, &watchdog_us) > 0 && watchdog_us / 2000ULL < 100)
+        watchdog_ms = (int)(watchdog_us / 2000ULL);
+    if (watchdog_ms < 1)
+        watchdog_ms = 1;
+    (void)sd_notify(0, "READY=1");
+#endif
     unsigned failures = 0;
     int done = 0, error = 0;
     while (!stop_requested && !done) {
@@ -273,7 +285,11 @@ int main(int argc, char **argv) {
         while (!eof) {
             struct pollfd fds[2] = {{.fd = stream, .events = POLLIN | POLLHUP},
                                     {.fd = wake[0], .events = POLLIN}};
-            int ready = poll(fds, 2, 100);
+            int ready = poll(fds, 2, watchdog_ms);
+#ifdef HAVE_SYSTEMD
+            if (ready == 0)
+                (void)sd_notify(0, "WATCHDOG=1");
+#endif
             if (ready < 0 && errno == EINTR)
                 continue;
             if (ready < 0) {
@@ -342,6 +358,9 @@ int main(int argc, char **argv) {
         } else
             backoff(failures);
     }
+#ifdef HAVE_SYSTEMD
+    (void)sd_notify(0, "STOPPING=1");
+#endif
     wake_fd = -1;
     close(wake[0]);
     close(wake[1]);

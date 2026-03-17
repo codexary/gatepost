@@ -1,0 +1,22 @@
+[Unit]
+Description=Gatepost gate daemon
+After=local-fs.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/gated /var/lib/gatepost/tickets.txt /var/log/gatepost/scans.log
+Restart=on-failure
+RestartSec=2
+WatchdogSec=10
+KillSignal=SIGTERM
+TimeoutStopSec=15
+User=gatepost
+Group=gatepost
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/gatepost /var/log/gatepost
+
+[Install]
+WantedBy=multi-user.target
