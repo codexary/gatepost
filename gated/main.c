@@ -270,6 +270,17 @@ int main(int argc, char **argv) {
     if (watchdog_ms < 1)
         watchdog_ms = 1;
     (void)sd_notify(0, "READY=1");
+    struct timespec last_heartbeat;
+    if (clock_gettime(CLOCK_MONOTONIC, &last_heartbeat) != 0) {
+        perror("clock_gettime");
+        close(wake[0]);
+        close(wake[1]);
+        device_outputs_close(&outputs);
+        if (log)
+            (void)fclose(log);
+        gate_store_free(&store);
+        return 1;
+    }
 #endif
     unsigned failures = 0;
     int done = 0, error = 0;
@@ -287,8 +298,18 @@ int main(int argc, char **argv) {
                                     {.fd = wake[0], .events = POLLIN}};
             int ready = poll(fds, 2, watchdog_ms);
 #ifdef HAVE_SYSTEMD
-            if (ready == 0)
+            struct timespec current;
+            if (clock_gettime(CLOCK_MONOTONIC, &current) != 0) {
+                error = 1;
+                stop_requested = 1;
+                break;
+            }
+            long elapsed_ms = (current.tv_sec - last_heartbeat.tv_sec) * 1000L +
+                              (current.tv_nsec - last_heartbeat.tv_nsec) / 1000000L;
+            if (elapsed_ms >= watchdog_ms) {
                 (void)sd_notify(0, "WATCHDOG=1");
+                last_heartbeat = current;
+            }
 #endif
             if (ready < 0 && errno == EINTR)
                 continue;
