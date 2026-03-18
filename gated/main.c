@@ -24,6 +24,7 @@ static volatile sig_atomic_t child_changed;
 static int wake_fd = -1;
 
 static void on_signal(int signal_number) {
+    int saved_errno = errno;
     if (signal_number == SIGTERM || signal_number == SIGINT)
         stop_requested = 1;
     if (signal_number == SIGHUP)
@@ -35,6 +36,7 @@ static void on_signal(int signal_number) {
         ssize_t ignored = write(wake_fd, &byte, 1);
         (void)ignored;
     }
+    errno = saved_errno;
 }
 
 static int install_signals(void) {
@@ -269,7 +271,6 @@ int main(int argc, char **argv) {
         watchdog_ms = (int)(watchdog_us / 2000ULL);
     if (watchdog_ms < 1)
         watchdog_ms = 1;
-    (void)sd_notify(0, "READY=1");
     struct timespec last_heartbeat;
     if (clock_gettime(CLOCK_MONOTONIC, &last_heartbeat) != 0) {
         perror("clock_gettime");
@@ -283,6 +284,7 @@ int main(int argc, char **argv) {
     }
 #endif
     unsigned failures = 0;
+    int ready_sent = 0;
     int done = 0, error = 0;
     while (!stop_requested && !done) {
         int stream = -1;
@@ -292,6 +294,14 @@ int main(int argc, char **argv) {
             error = 1;
             break;
         }
+#ifdef HAVE_SYSTEMD
+        if (!ready_sent) {
+            (void)sd_notify(0, "READY=1");
+            ready_sent = 1;
+        }
+#else
+        ready_sent = 1;
+#endif
         int eof = 0, child_reaped = 0, child_status = 0;
         while (!eof) {
             struct pollfd fds[2] = {{.fd = stream, .events = POLLIN | POLLHUP},

@@ -46,9 +46,11 @@ with tempfile.TemporaryDirectory() as directory:
         else:
             raise AssertionError('reader did not restart')
         scan('GP-000000000001', 'REJECT')
+        daemon.stdin.write(b"GP-000000000002")
         os.kill(daemon.pid, signal.SIGTERM)
         daemon.stdin.close()
         assert daemon.wait(timeout=3) == 0, daemon.stderr.read()
+        assert daemon.stdout.read() == b"", "partial scanner line was processed"
         print('supervisor: reload, used-state, restart, SIGTERM PASS')
     finally:
         if daemon.poll() is None:
