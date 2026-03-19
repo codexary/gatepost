@@ -3,6 +3,7 @@
 import os
 import pty
 import select
+import signal
 import socket
 import subprocess
 import sys
@@ -71,7 +72,30 @@ with tempfile.TemporaryDirectory() as directory:
     assert b'LIGHT GREEN\nRELAY OPEN 2000\n' in collected, collected
     assert b'LIGHT OFF\n' in collected, collected
     outputs.sendall(b'PASSED\n')
+    children = Path(f'/proc/{proc.pid}/task/{proc.pid}/children').read_text().split()
+    assert len(children) == 1
+    os.kill(int(children[0]), signal.SIGKILL)
     scanner.close()
+    scanner, _ = scan_listener.accept()
+    scanner.settimeout(5)
+    hello = b''
+    while not hello.endswith(b'\n'):
+        hello += scanner.recv(256)
+    assert hello == b'HELLO gate-3 scanner 1\n'
+    scanner.sendall(b'SCAN GP-000000000000\n')
+    collected = b''
+    limit = time.monotonic() + 3
+    while b'LIGHT RED\n' not in collected and time.monotonic() < limit:
+        collected += outputs.recv(256)
+    assert b'LIGHT RED\n' in collected, collected
+    output_listener.settimeout(.2)
+    try:
+        unexpected, _ = output_listener.accept()
+    except TimeoutError:
+        pass
+    else:
+        unexpected.close()
+        raise AssertionError('output connection was replaced on reader restart')
     outputs.close()
     proc.terminate()
     proc.communicate(timeout=3)

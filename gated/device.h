@@ -21,6 +21,7 @@ typedef struct {
 typedef struct {
     device_spec spec;
     int fd;
+    int wake_fd;
     char gate_id[64];
     long long retry_at_ms;
     char line[257];
@@ -47,6 +48,7 @@ typedef struct {
 int device_parse_scanner(const char *text, device_spec *out);
 int device_parse_outputs(const char *text, device_spec *out);
 int device_scanner_open(device_scanner *scanner, const device_spec *spec, const char *gate_id);
+void device_scanner_set_wake_fd(device_scanner *scanner, int fd);
 /* 1 is a complete scan, 0 is a timeout, -1 is EOF, -2 is a device error. */
 int device_scanner_next(device_scanner *scanner, char *barcode, size_t capacity, int timeout_ms);
 void device_scanner_close(device_scanner *scanner);

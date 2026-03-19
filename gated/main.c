@@ -70,13 +70,23 @@ static int reader(const char *scanner_text, const char *gate_id) {
     device_spec spec;
     if (device_parse_scanner(scanner_text, &spec) != 0)
         return 2;
-    if (install_signals() != 0)
+    int wake[2];
+    if (pipe2(wake, O_NONBLOCK | O_CLOEXEC) != 0)
         return 1;
+    wake_fd = wake[1];
+    if (install_signals() != 0) {
+        close(wake[0]);
+        close(wake[1]);
+        return 1;
+    }
     device_scanner scanner;
     if (device_scanner_open(&scanner, &spec, gate_id) != 0) {
         perror("scanner");
+        close(wake[0]);
+        close(wake[1]);
         return 1;
     }
+    device_scanner_set_wake_fd(&scanner, wake[0]);
     int status = 0;
     while (!stop_requested) {
         char barcode[GATE_BARCODE_MAX + 1];
@@ -94,6 +104,9 @@ static int reader(const char *scanner_text, const char *gate_id) {
         }
     }
     device_scanner_close(&scanner);
+    close(wake[0]);
+    close(wake[1]);
+    wake_fd = -1;
     return status;
 }
 
@@ -135,27 +148,50 @@ static int process_record(int fd, gate_store *store, FILE *log, device_outputs *
     return 1;
 }
 
+/* EOF on the close-on-exec pipe confirms that exec replaced the child image. */
 static pid_t start_reader(const char *program, const char *scanner_text, const char *gate_id,
                           device_outputs *outputs, int *read_fd) {
-    int channel[2];
-    if (pipe(channel) != 0)
+    int channel[2], exec_status[2];
+    if (pipe2(channel, O_CLOEXEC) != 0)
         return -1;
-    pid_t child = fork();
-    if (child < 0) {
+    if (pipe2(exec_status, O_CLOEXEC) != 0) {
         close(channel[0]);
         close(channel[1]);
         return -1;
     }
+    pid_t child = fork();
+    if (child < 0) {
+        close(channel[0]);
+        close(channel[1]);
+        close(exec_status[0]);
+        close(exec_status[1]);
+        return -1;
+    }
     if (child == 0) {
         close(channel[0]);
+        close(exec_status[0]);
         device_outputs_close(outputs);
         if (dup2(channel[1], STDOUT_FILENO) < 0)
             _exit(127);
         close(channel[1]);
         execl(program, program, "--reader", scanner_text, gate_id, (char *)NULL);
+        int failure = errno;
+        (void)write(exec_status[1], &failure, sizeof failure);
         _exit(127);
     }
     close(channel[1]);
+    close(exec_status[1]);
+    int failure = 0;
+    int result = read_full(exec_status[0], &failure, sizeof failure);
+    close(exec_status[0]);
+    if (result != 0) {
+        close(channel[0]);
+        int ignored;
+        while (waitpid(child, &ignored, 0) < 0 && errno == EINTR) {
+        }
+        errno = result == 1 ? failure : EIO;
+        return -1;
+    }
     *read_fd = channel[0];
     return child;
 }
@@ -282,17 +318,18 @@ int main(int argc, char **argv) {
         gate_store_free(&store);
         return 1;
     }
-#endif
-    unsigned failures = 0;
-#ifdef HAVE_SYSTEMD
     int ready_sent = 0;
 #endif
+    unsigned failures = 0;
     int done = 0, error = 0;
     while (!stop_requested && !done) {
         int stream = -1;
-        pid_t child = start_reader(argv[0], scanner_text, gate_id, &outputs, &stream);
+        const char *program = getenv("GATEPOST_READER_BINARY");
+        if (!program)
+            program = argv[0];
+        pid_t child = start_reader(program, scanner_text, gate_id, &outputs, &stream);
         if (child < 0) {
-            perror("fork/pipe");
+            perror("reader exec");
             error = 1;
             break;
         }
@@ -379,9 +416,9 @@ int main(int argc, char **argv) {
             error = 1;
             break;
         }
-        if (stop_requested)
+        if (stop_requested || error)
             break;
-        if (waited == child && WIFEXITED(status) && WEXITSTATUS(status) == 0)
+        if (WIFEXITED(status) && WEXITSTATUS(status) == 0)
             done = 1;
         else if (++failures >= 3) {
             (void)fprintf(stderr, "reader restart limit reached\n");

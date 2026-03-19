@@ -122,7 +122,7 @@ static int sim_connect(const device_spec *spec, const char *gate_id, const char 
 }
 
 int device_scanner_open(device_scanner *s, const device_spec *spec, const char *gate_id) {
-    *s = (device_scanner){.spec = *spec, .fd = -1};
+    *s = (device_scanner){.spec = *spec, .fd = -1, .wake_fd = -1};
     if (!gate_id || !*gate_id || strlen(gate_id) >= sizeof s->gate_id)
         return -1;
     for (const unsigned char *p = (const unsigned char *)gate_id; *p; ++p)
@@ -152,6 +152,7 @@ int device_scanner_open(device_scanner *s, const device_spec *spec, const char *
     }
     return 0;
 }
+void device_scanner_set_wake_fd(device_scanner *s, int fd) { s->wake_fd = fd; }
 
 static int scanner_connect(device_scanner *s) {
     if (s->fd >= 0)
@@ -168,15 +169,21 @@ static int scanner_connect(device_scanner *s) {
 
 int device_scanner_next(device_scanner *s, char *barcode, size_t capacity, int timeout_ms) {
     if (s->spec.kind == DEVICE_SIM_SCANNER && !scanner_connect(s)) {
-        (void)poll(NULL, 0, timeout_ms);
+        if (s->wake_fd >= 0) {
+            struct pollfd wake = {.fd = s->wake_fd, .events = POLLIN};
+            (void)poll(&wake, 1, timeout_ms);
+        } else
+            (void)poll(NULL, 0, timeout_ms);
         return 0;
     }
-    struct pollfd wait = {.fd = s->fd, .events = POLLIN};
-    int ready = poll(&wait, 1, timeout_ms);
+    struct pollfd wait[2] = {{.fd = s->fd, .events = POLLIN}, {.fd = s->wake_fd, .events = POLLIN}};
+    int ready = poll(wait, s->wake_fd >= 0 ? 2 : 1, timeout_ms);
     if (ready == 0 || (ready < 0 && errno == EINTR))
         return 0;
     if (ready < 0)
         return -2;
+    if (s->wake_fd >= 0 && wait[1].revents)
+        return 0;
     char byte;
     ssize_t n = read(s->fd, &byte, 1);
     if (n <= 0) {
@@ -194,9 +201,8 @@ int device_scanner_next(device_scanner *s, char *barcode, size_t capacity, int t
         return n == 0 ? -1 : -2;
     }
     if (byte != '\n') {
-        /* A simulator line may use 255 bytes before its terminating LF. */
-        size_t limit = s->spec.kind == DEVICE_SIM_SCANNER ? 255 : sizeof s->line - 1;
-        if (s->used < limit)
+        /* The LF is the 256th and final permitted wire byte. */
+        if (s->used < 255)
             s->line[s->used++] = byte;
         else
             s->overflow = 1;

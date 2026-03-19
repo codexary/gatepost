@@ -4,6 +4,7 @@ import os
 import pathlib
 import select
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -56,3 +57,43 @@ with tempfile.TemporaryDirectory() as directory:
         if daemon.poll() is None:
             daemon.kill()
             daemon.wait()
+
+    idle = subprocess.Popen([binary, tickets], stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        child = None
+        path = pathlib.Path(f'/proc/{idle.pid}/task/{idle.pid}/children')
+        for _ in range(100):
+            children = path.read_text().split()
+            if children:
+                child = int(children[0])
+                break
+            time.sleep(.01)
+        assert child is not None
+        time.sleep(.1)
+        start = time.monotonic()
+        os.kill(child, signal.SIGTERM)
+        assert idle.wait(timeout=1) == 0, idle.stderr.read()
+        assert time.monotonic() - start < .5
+    finally:
+        if idle.poll() is None:
+            idle.kill()
+            idle.wait()
+
+    notify_path = str(pathlib.Path(directory) / 'notify.sock')
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notify:
+        notify.bind(notify_path)
+        notify.settimeout(.25)
+        environment = dict(os.environ, NOTIFY_SOCKET=notify_path,
+                           GATEPOST_READER_BINARY='/nonexistent/gatepost-reader')
+        missing = subprocess.run([binary, tickets], input=b'', capture_output=True,
+                                 env=environment, timeout=3)
+        assert missing.returncode == 1
+        assert b'reader exec' in missing.stderr
+        messages = []
+        while True:
+            try:
+                messages.append(notify.recv(256))
+            except TimeoutError:
+                break
+        assert not any(b'READY=1' in message for message in messages), messages
