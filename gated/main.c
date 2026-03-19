@@ -284,7 +284,9 @@ int main(int argc, char **argv) {
     }
 #endif
     unsigned failures = 0;
+#ifdef HAVE_SYSTEMD
     int ready_sent = 0;
+#endif
     int done = 0, error = 0;
     while (!stop_requested && !done) {
         int stream = -1;
@@ -299,8 +301,6 @@ int main(int argc, char **argv) {
             (void)sd_notify(0, "READY=1");
             ready_sent = 1;
         }
-#else
-        ready_sent = 1;
 #endif
         int eof = 0, child_reaped = 0, child_status = 0;
         while (!eof) {
