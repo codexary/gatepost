@@ -36,6 +36,8 @@ printf 'GP-000000000000\nGP-000000000000\n' | build/debug/gated build/tickets.tx
 
 仓库中的门票均为测试数据，可用 `tools/gen_tickets.py` 生成。设备启动时选择扫描器与输出设备。标准输出给出放行结果，标准错误输出给出设备故障。可选的扫描日志文件逐行记录 `barcode=... result=...`，并保持文件打开以减少系统调用。在构建容器内运行 `scripts/scan-syscalls.sh` 和 `scripts/scan-latency.sh`，可查看系统调用与延迟；实测数据见[扫描路径测量](docs/perf/scan-syscalls.zh-CN.md)。
 
+`lab/sigterm_latency.py` 测量各扫描器后端的停止延迟：一组在读取进程空闲时随机发送 SIGTERM，计时到主进程退出；另一组用 gdb 将读取进程停在 `poll` 之前，发送 SIGTERM，从 gdb 脱离前的时间戳计时到读取进程退出。工具需要 gdb；先运行 `./scripts/dev.sh shell` 进入构建容器，再运行 `python3 lab/sigterm_latency.py build/debug/gated 50`。
+
 ## 文档
 
 另见[模拟器协议](docs/device/simulator-protocol.zh-CN.md)、[三号闸机崩溃排查](docs/debugging/gate3-crash.zh-CN.md)和[团队成员](docs/team.zh-CN.md)。

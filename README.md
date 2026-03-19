@@ -36,6 +36,8 @@ The two answers are `ACCEPT` and `REJECT`. Exit the container with `exit`. To se
 
 Tickets in this repository are synthetic; generate them with `tools/gen_tickets.py`. On a device, choose the scanner and outputs at startup. Standard output carries decisions and standard error carries device errors. An optional scan log path records `barcode=... result=...` on a buffered, long-lived file descriptor. Use `scripts/scan-syscalls.sh` and `scripts/scan-latency.sh` in the build container to inspect system calls and latency; see the [measurements](docs/perf/scan-syscalls.md).
 
+`lab/sigterm_latency.py` measures stop latency for each scanner backend: from SIGTERM to supervisor exit at random moments with an idle reader, and from just before gdb detaches to reader exit after queuing SIGTERM while the reader is stopped before `poll`. It needs gdb; open the build container with `./scripts/dev.sh shell`, then run `python3 lab/sigterm_latency.py build/debug/gated 50`.
+
 ## Documents
 
 See the [simulator protocol](docs/device/simulator-protocol.md), [Gate 3 crash investigation](docs/debugging/gate3-crash.md) and [team](docs/team.md).
