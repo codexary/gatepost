@@ -6,7 +6,9 @@ StartLimitBurst=3
 
 [Service]
 Type=notify
-ExecStart=/usr/local/bin/gated --scanner tty:/dev/ttyACM0 --outputs gpio:/dev/gpiochip0 --gate-id gate-1 /var/lib/gatepost/tickets.txt /var/log/gatepost/scans.log
+ExecStart=/usr/local/bin/gated --scanner tty:/dev/ttyACM0 \
+  --outputs gpio:/dev/gpiochip0 --gate-id gate-1 \
+  /var/lib/gatepost/tickets.txt /var/log/gatepost/scans.log
 Restart=on-failure
 RestartSec=2
 WatchdogSec=10

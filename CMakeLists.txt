@@ -41,5 +41,6 @@ find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(NAME device COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_device.py $<TARGET_FILE:gated>)
 add_test(NAME logging COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_logging.py $<TARGET_FILE:gated>)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  add_test(NAME supervisor COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_supervisor.py $<TARGET_FILE:gated>)
+  add_test(NAME supervisor COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_SOURCE_DIR}/tests/test_supervisor.py $<TARGET_FILE:gated>)
 endif()
