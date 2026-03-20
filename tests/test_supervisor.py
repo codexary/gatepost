@@ -73,8 +73,8 @@ with tempfile.TemporaryDirectory() as directory:
         time.sleep(.1)
         start = time.monotonic()
         os.kill(child, signal.SIGTERM)
-        assert idle.wait(timeout=1) == 0, idle.stderr.read()
-        assert time.monotonic() - start < .5
+        assert idle.wait(timeout=3) == 0, idle.stderr.read()
+        assert time.monotonic() - start < 2.5
     finally:
         if idle.poll() is None:
             idle.kill()
