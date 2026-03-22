@@ -30,7 +30,7 @@ The two answers are `ACCEPT` and `REJECT`. Exit the container with `exit`. To se
 
 ## How the parts fit
 
-`gated` reads one barcode per line from standard input by default. It writes one `ACCEPT` or `REJECT` answer per scan to standard output. A real scanner can use `--scanner tty:/dev/ttyACM0`; hardware outputs can use `--outputs gpio:/dev/gpiochip0`. GPIO offsets come from `GATEPOST_GPIO_GREEN`, `GATEPOST_GPIO_RED`, `GATEPOST_GPIO_RELAY` and `GATEPOST_GPIO_NET` (defaults 0–3). The GPIO backend is only compiled and type-checked in CI; device behaviour is verified with the simulator, not on a physical gate. `--scanner sim:HOST:PORT` and `--outputs sim:HOST:PORT` connect to the simulator. Set `--gate-id ID` to identify the gate. `GATEPOST_SCANNER`, `GATEPOST_OUTPUTS` and `GATEPOST_GATE_ID` are environment fallbacks.
+`gated` supervises a scanner reader process. The parent keeps the ticket store and used flags across reader restarts; a self-pipe wakes it for SIGCHLD, SIGHUP and SIGTERM. `READY=1` confirms the reader started and `exec` succeeded, not that hardware is connected. `lab/systemd/gated.service` adds restart limits, a watchdog and journal integration. `gated` reads one barcode per line from standard input by default. It writes one `ACCEPT` or `REJECT` answer per scan to standard output. A real scanner can use `--scanner tty:/dev/ttyACM0`; hardware outputs can use `--outputs gpio:/dev/gpiochip0`. GPIO offsets come from `GATEPOST_GPIO_GREEN`, `GATEPOST_GPIO_RED`, `GATEPOST_GPIO_RELAY` and `GATEPOST_GPIO_NET` (defaults 0–3). The GPIO backend is only compiled and type-checked in CI; device behaviour is verified with the simulator, not on a physical gate. `--scanner sim:HOST:PORT` and `--outputs sim:HOST:PORT` connect to the simulator. Set `--gate-id ID` to identify the gate. `GATEPOST_SCANNER`, `GATEPOST_OUTPUTS` and `GATEPOST_GATE_ID` are environment fallbacks.
 
 ## Operating it
 
@@ -40,4 +40,5 @@ Tickets in this repository are synthetic; generate them with `tools/gen_tickets.
 
 ## Documents
 
+See [scanner supervision](docs/debugging/scanner-supervision.md). 
 See the [simulator protocol](docs/device/simulator-protocol.md), [Gate 3 crash investigation](docs/debugging/gate3-crash.md) and [team](docs/team.md).
