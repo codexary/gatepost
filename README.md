@@ -40,5 +40,5 @@ Tickets in this repository are synthetic; generate them with `tools/gen_tickets.
 
 ## Documents
 
-See [scanner supervision](docs/debugging/scanner-supervision.md). 
+See [scanner supervision](docs/debugging/scanner-supervision.md).
 See the [simulator protocol](docs/device/simulator-protocol.md), [Gate 3 crash investigation](docs/debugging/gate3-crash.md) and [team](docs/team.md).
