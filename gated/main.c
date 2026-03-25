@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "device.h"
+#include "hub.h"
 #include "tickets.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -89,7 +90,7 @@ static int reader(const char *scanner_text, const char *gate_id) {
     device_scanner_set_wake_fd(&scanner, wake[0]);
     int status = 0;
     while (!stop_requested) {
-        char barcode[GATE_BARCODE_MAX + 1];
+        char barcode[GATE_BARCODE_MAX + 1] = {0};
         int result = device_scanner_next(&scanner, barcode, sizeof barcode, 100);
         if (result == -1)
             break;
@@ -127,8 +128,17 @@ static int read_full(int fd, void *buffer, size_t size) {
     return 1;
 }
 
+static int barcode_valid(const char *barcode) {
+    if (strlen(barcode) != 15 || strncmp(barcode, "GP-", 3) != 0)
+        return 0;
+    for (size_t i = 3; i < 15; ++i)
+        if (barcode[i] < '0' || barcode[i] > '9')
+            return 0;
+    return 1;
+}
+
 static int process_record(int fd, gate_store *store, FILE *log, device_outputs *outputs,
-                          unsigned hold_ms) {
+                          const hub_endpoint *hub, unsigned hold_ms) {
     unsigned char header[2];
     int result = read_full(fd, header, sizeof header);
     if (result <= 0)
@@ -136,11 +146,29 @@ static int process_record(int fd, gate_store *store, FILE *log, device_outputs *
     size_t size = (size_t)header[0] * 256 + header[1];
     if (size > GATE_BARCODE_MAX)
         return -1;
-    char barcode[GATE_BARCODE_MAX + 1];
+    char barcode[GATE_BARCODE_MAX + 1] = {0};
     if (size && read_full(fd, barcode, size) != 1)
         return -1;
     barcode[size] = '\0';
-    int accepted = size && gate_store_use(store, barcode);
+    gate_ticket *ticket = barcode_valid(barcode) ? gate_store_find(store, barcode) : NULL;
+    int accepted = 0;
+    if (ticket) {
+        if (hub) {
+            int remote = hub_scan(hub, barcode);
+            if (remote >= 0) {
+                if (device_outputs_network(outputs, 1) != 0)
+                    return -1;
+                accepted = remote;
+                ticket->used = true;
+            } else {
+                (void)fprintf(stderr, "hub unavailable; using local admission state\n");
+                if (device_outputs_network(outputs, 0) != 0)
+                    return -1;
+                accepted = gate_store_use(store, barcode);
+            }
+        } else
+            accepted = gate_store_use(store, barcode);
+    }
     if (log && fprintf(log, "barcode=%s result=%s\n", barcode, accepted ? "ACCEPT" : "REJECT") < 0)
         return -1;
     if (device_outputs_decide(outputs, accepted, hold_ms) != 0)
@@ -205,7 +233,7 @@ static void backoff(unsigned int failures) {
 
 static void usage(void) {
     (void)fprintf(stderr, "usage: gated [--scanner SPEC] [--outputs SPEC] [--gate-id ID] "
-                          "[--hold-ms MS] TICKETS [LOG]\n");
+                          "[--hold-ms MS] [--hub HOST:PORT] TICKETS [LOG]\n");
 }
 
 int main(int argc, char **argv) {
@@ -215,6 +243,7 @@ int main(int argc, char **argv) {
     const char *outputs_text = getenv("GATEPOST_OUTPUTS");
     const char *gate_id = getenv("GATEPOST_GATE_ID");
     const char *hold_text = getenv("GATEPOST_HOLD_MS");
+    const char *hub_text = getenv("GATEPOST_HUB");
     if (!scanner_text)
         scanner_text = "stdin";
     if (!outputs_text)
@@ -231,6 +260,8 @@ int main(int argc, char **argv) {
             gate_id = argv[++i];
         else if (!strcmp(argv[i], "--hold-ms") && i + 1 < argc)
             hold_text = argv[++i];
+        else if (!strcmp(argv[i], "--hub") && i + 1 < argc)
+            hub_text = argv[++i];
         else if (argv[i][0] != '-' && !tickets)
             tickets = argv[i];
         else if (argv[i][0] != '-' && !log_path)
@@ -258,6 +289,11 @@ int main(int argc, char **argv) {
     device_spec scanner_spec, output_spec;
     if (device_parse_scanner(scanner_text, &scanner_spec) != 0 ||
         device_parse_outputs(outputs_text, &output_spec) != 0) {
+        usage();
+        return 2;
+    }
+    hub_endpoint hub;
+    if (hub_text && hub_parse(hub_text, &hub) != 0) {
         usage();
         return 2;
     }
@@ -378,7 +414,8 @@ int main(int argc, char **argv) {
             if (stop_requested)
                 (void)kill(child, SIGTERM);
             if (fds[0].revents) {
-                int result = process_record(stream, &store, log, &outputs, hold_ms);
+                int result =
+                    process_record(stream, &store, log, &outputs, hub_text ? &hub : NULL, hold_ms);
                 if (result == 0)
                     eof = 1;
                 else if (result < 0) {

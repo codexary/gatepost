@@ -41,7 +41,7 @@ static int send_all(int fd, const char *message) {
     return 0;
 }
 
-/* One byte at a time keeps this temporary line protocol easy to inspect. */
+/* A bounded line makes requests easy to inspect and reject before parsing. */
 static int read_line(int fd, char *line, size_t capacity) {
     size_t used = 0;
     while (used + 1 < capacity) {
@@ -76,8 +76,7 @@ static void serve(hub *owner, int fd) {
             const char *ticket = line + 5;
             if (!*ticket || strlen(ticket) > GATE_BARCODE_MAX)
                 break;
-            if (send_all(fd, gate_store_find(&owner->store, ticket) ? "RECORDED\n" : "MISSING\n") !=
-                0)
+            if (send_all(fd, gate_store_use(&owner->store, ticket) ? "ACCEPT\n" : "REJECT\n") != 0)
                 break;
         } else
             break;
@@ -97,10 +96,15 @@ static void *connection_thread(void *argument) {
 static int queue_init(queue *q) {
     if (pthread_mutex_init(&q->mutex, NULL) != 0)
         return -1;
-    if (pthread_cond_init(&q->not_empty, NULL) != 0)
+    if (pthread_cond_init(&q->not_empty, NULL) != 0) {
+        pthread_mutex_destroy(&q->mutex);
         return -1;
-    if (pthread_cond_init(&q->not_full, NULL) != 0)
+    }
+    if (pthread_cond_init(&q->not_full, NULL) != 0) {
+        pthread_cond_destroy(&q->not_empty);
+        pthread_mutex_destroy(&q->mutex);
         return -1;
+    }
     return 0;
 }
 
@@ -108,27 +112,35 @@ static int queue_put(queue *q, int fd) {
     if (pthread_mutex_lock(&q->mutex) != 0)
         return -1;
     while (q->count == QUEUE_SIZE)
-        if (pthread_cond_wait(&q->not_full, &q->mutex) != 0)
+        if (pthread_cond_wait(&q->not_full, &q->mutex) != 0) {
+            pthread_mutex_unlock(&q->mutex);
             return -1;
+        }
     q->sockets[q->tail] = fd;
     q->tail = (q->tail + 1) % QUEUE_SIZE;
     ++q->count;
-    if (pthread_cond_signal(&q->not_empty) != 0)
+    int result = pthread_cond_signal(&q->not_empty);
+    if (pthread_mutex_unlock(&q->mutex) != 0)
         return -1;
-    return pthread_mutex_unlock(&q->mutex);
+    return result == 0 ? 0 : -1;
 }
 
 static int queue_get(queue *q) {
     if (pthread_mutex_lock(&q->mutex) != 0)
         return -1;
     while (q->count == 0)
-        if (pthread_cond_wait(&q->not_empty, &q->mutex) != 0)
+        if (pthread_cond_wait(&q->not_empty, &q->mutex) != 0) {
+            pthread_mutex_unlock(&q->mutex);
             return -1;
+        }
     int fd = q->sockets[q->head];
     q->head = (q->head + 1) % QUEUE_SIZE;
     --q->count;
-    if (pthread_cond_signal(&q->not_full) != 0 || pthread_mutex_unlock(&q->mutex) != 0)
+    int result = pthread_cond_signal(&q->not_full);
+    if (pthread_mutex_unlock(&q->mutex) != 0 || result != 0) {
+        close(fd);
         return -1;
+    }
     return fd;
 }
 
@@ -158,32 +170,33 @@ int main(int argc, char **argv) {
         perror("tickets");
         return 1;
     }
+    int listener = -1;
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
         perror("signal");
-        return 1;
+        goto finish;
     }
-    int listener = socket(AF_INET, SOCK_STREAM, 0);
+    listener = socket(AF_INET, SOCK_STREAM, 0);
     if (listener < 0) {
         perror("socket");
-        return 1;
+        goto finish;
     }
     int reuse = 1;
     if (setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof reuse) != 0) {
         perror("setsockopt");
-        return 1;
+        goto finish;
     }
     struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons((uint16_t)port)};
     address.sin_addr.s_addr = htonl(0x7f000001U);
     if (bind(listener, (struct sockaddr *)&address, sizeof address) != 0 ||
         listen(listener, 128) != 0) {
         perror("bind/listen");
-        return 1;
+        goto finish;
     }
     bool pooled = strcmp(argv[3], "pool") == 0;
     if (pooled) {
         if (queue_init(&owner.work) != 0) {
             perror("queue init");
-            return 1;
+            goto finish;
         }
         for (int i = 0; i < WORKERS; ++i) {
             pthread_t thread;
@@ -191,36 +204,39 @@ int main(int argc, char **argv) {
             if (rc) {
                 errno = rc;
                 perror("pthread_create");
-                return 1;
+                goto finish;
             }
             rc = pthread_detach(thread);
             if (rc) {
                 errno = rc;
                 perror("pthread_detach");
-                return 1;
+                goto finish;
             }
         }
     }
     printf("listening=127.0.0.1:%ld mode=%s workers=%d queue=%d\n", port, argv[3],
            pooled ? WORKERS : 0, pooled ? QUEUE_SIZE : 0);
     if (fflush(stdout) != 0)
-        return 1;
+        goto finish;
     for (;;) {
         int fd = accept(listener, NULL, NULL);
         if (fd < 0) {
             if (errno == EINTR)
                 continue;
             perror("accept");
-            return 1;
+            goto finish;
         }
         if (pooled) {
-            if (queue_put(&owner.work, fd) != 0)
-                return 1;
+            if (queue_put(&owner.work, fd) != 0) {
+                close(fd);
+                goto finish;
+            }
         } else {
             client *connection = malloc(sizeof *connection);
             if (!connection) {
                 perror("malloc");
-                return 1;
+                close(fd);
+                goto finish;
             }
             *connection = (client){.owner = &owner, .fd = fd};
             pthread_t thread;
@@ -228,14 +244,21 @@ int main(int argc, char **argv) {
             if (rc) {
                 errno = rc;
                 perror("pthread_create");
-                return 1;
+                close(fd);
+                free(connection);
+                goto finish;
             }
             rc = pthread_detach(thread);
             if (rc) {
                 errno = rc;
                 perror("pthread_detach");
-                return 1;
+                goto finish;
             }
         }
     }
+finish:
+    if (listener >= 0)
+        (void)close(listener);
+    gate_store_free(&owner.store);
+    return 1;
 }
