@@ -61,6 +61,23 @@ with tempfile.TemporaryDirectory() as directory:
                 attempted.close()
                 raise AssertionError('malformed barcode was sent to the hub')
 
+        unresolved = subprocess.Popen(
+            [gated, '--hub', 'no-hub.gatepost.invalid:43129', str(tickets)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            bufsize=0)
+        try:
+            time.sleep(.2)
+            for barcode in (b'GP-000000000002', b'GP-000000000003'):
+                start = time.monotonic()
+                unresolved.stdin.write(barcode + b'\n')
+                ready, _, _ = select.select([unresolved.stdout], [], [], .3)
+                assert ready, 'unresolvable hub delayed a scan beyond 300 ms'
+                assert unresolved.stdout.readline() == b'ACCEPT\n'
+                assert time.monotonic() - start < .3
+        finally:
+            unresolved.terminate()
+            unresolved.communicate(timeout=3)
+
         output_listener = socket.socket()
         output_listener.bind(('127.0.0.1', 0))
         output_listener.listen(1)
