@@ -1,15 +1,18 @@
 #define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "hub.h"
+#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
 #include <poll.h>
+#include <signal.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -38,6 +41,85 @@ int hub_parse(const char *text, hub_endpoint *endpoint) {
     return 0;
 }
 
+typedef struct {
+    struct sockaddr_storage addresses[HUB_ADDR_MAX];
+    socklen_t lengths[HUB_ADDR_MAX];
+    int count;
+} address_update;
+
+static void resolve_loop(const hub_endpoint *endpoint, int output) {
+    char port[6];
+    if (snprintf(port, sizeof port, "%u", endpoint->port) < 0)
+        return;
+    for (;;) {
+        long long deadline = now_ms() + HUB_RESOLVE_DEADLINE_MS;
+        struct addrinfo hints = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM};
+        struct addrinfo *resolved = NULL;
+        int result = getaddrinfo(endpoint->host, port, &hints, &resolved);
+        if (result == 0 && now_ms() <= deadline) {
+            address_update update = {0};
+            for (struct addrinfo *it = resolved; it && update.count < HUB_ADDR_MAX;
+                 it = it->ai_next) {
+                if (it->ai_addrlen > sizeof update.addresses[0])
+                    continue;
+                memcpy(&update.addresses[update.count], it->ai_addr, it->ai_addrlen);
+                update.lengths[update.count] = it->ai_addrlen;
+                ++update.count;
+            }
+            if (update.count && write(output, &update, sizeof update) < 0 && errno != EAGAIN)
+                break;
+        } else
+            (void)fprintf(stderr, "hub name resolution failed or timed out: %s\n", endpoint->host);
+        if (resolved)
+            freeaddrinfo(resolved);
+        struct timespec pause = {.tv_sec = 1};
+        while (nanosleep(&pause, &pause) < 0 && errno == EINTR) {
+        }
+    }
+}
+
+int hub_start(hub_endpoint *endpoint) {
+    endpoint->resolver_fd = -1;
+    endpoint->resolver_pid = -1;
+    endpoint->count = 0;
+    struct sockaddr_in numeric = {.sin_family = AF_INET};
+    numeric.sin_port = htons(endpoint->port);
+    if (inet_pton(AF_INET, endpoint->host, &numeric.sin_addr) == 1) {
+        memcpy(&endpoint->addresses[0], &numeric, sizeof numeric);
+        endpoint->lengths[0] = sizeof numeric;
+        endpoint->count = 1;
+    }
+    int channel[2];
+    if (pipe2(channel, O_NONBLOCK | O_CLOEXEC) != 0)
+        return -1;
+    pid_t child = fork();
+    if (child < 0) {
+        close(channel[0]);
+        close(channel[1]);
+        return -1;
+    }
+    if (child == 0) {
+        close(channel[0]);
+        resolve_loop(endpoint, channel[1]);
+        _exit(0);
+    }
+    close(channel[1]);
+    endpoint->resolver_fd = channel[0];
+    endpoint->resolver_pid = child;
+    return 0;
+}
+
+void hub_stop(hub_endpoint *endpoint) {
+    if (endpoint->resolver_fd >= 0)
+        (void)close(endpoint->resolver_fd);
+    if (endpoint->resolver_pid > 0) {
+        (void)kill(endpoint->resolver_pid, SIGTERM);
+        int status;
+        while (waitpid(endpoint->resolver_pid, &status, 0) < 0 && errno == EINTR) {
+        }
+    }
+}
+
 static int wait_fd(int fd, short events, long long deadline) {
     for (;;) {
         long long remaining = deadline - now_ms();
@@ -53,12 +135,12 @@ static int wait_fd(int fd, short events, long long deadline) {
     }
 }
 
-static int connect_one(const struct addrinfo *address, long long deadline) {
-    int fd = socket(address->ai_family, address->ai_socktype | SOCK_NONBLOCK | SOCK_CLOEXEC,
-                    address->ai_protocol);
+static int connect_one(const struct sockaddr_storage *address, socklen_t length,
+                       long long deadline) {
+    int fd = socket(address->ss_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (fd < 0)
         return -1;
-    int connected = connect(fd, address->ai_addr, address->ai_addrlen);
+    int connected = connect(fd, (const struct sockaddr *)address, length);
     if (connected < 0 && errno == EINPROGRESS) {
         if (wait_fd(fd, POLLOUT, deadline) == 0) {
             int error = 0;
@@ -73,24 +155,22 @@ static int connect_one(const struct addrinfo *address, long long deadline) {
     return -1;
 }
 
-int hub_scan(const hub_endpoint *endpoint, const char *barcode) {
+int hub_scan(hub_endpoint *endpoint, const char *barcode) {
     long long deadline = now_ms() + HUB_SCAN_DEADLINE_MS;
-    char port[6];
-    int length = snprintf(port, sizeof port, "%u", endpoint->port);
-    if (length < 0 || (size_t)length >= sizeof port)
-        return -1;
-    struct addrinfo hints = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM};
-    struct addrinfo *addresses = NULL;
-    if (getaddrinfo(endpoint->host, port, &hints, &addresses) != 0)
-        return -1;
+    address_update update;
+    while (read(endpoint->resolver_fd, &update, sizeof update) == sizeof update) {
+        memcpy(endpoint->addresses, update.addresses,
+               (size_t)update.count * sizeof update.addresses[0]);
+        memcpy(endpoint->lengths, update.lengths, (size_t)update.count * sizeof update.lengths[0]);
+        endpoint->count = update.count;
+    }
     int fd = -1;
-    for (struct addrinfo *it = addresses; it && fd < 0; it = it->ai_next)
-        fd = connect_one(it, deadline);
-    freeaddrinfo(addresses);
+    for (int i = 0; i < endpoint->count && fd < 0; ++i)
+        fd = connect_one(&endpoint->addresses[i], endpoint->lengths[i], deadline);
     if (fd < 0)
         return -1;
     char request[128];
-    length = snprintf(request, sizeof request, "SCAN %s\n", barcode);
+    int length = snprintf(request, sizeof request, "SCAN %s\n", barcode);
     if (length < 0 || (size_t)length >= sizeof request) {
         close(fd);
         return -1;

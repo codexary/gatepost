@@ -138,7 +138,7 @@ static int barcode_valid(const char *barcode) {
 }
 
 static int process_record(int fd, gate_store *store, FILE *log, device_outputs *outputs,
-                          const hub_endpoint *hub, unsigned hold_ms) {
+                          hub_endpoint *hub, unsigned hold_ms) {
     unsigned char header[2];
     int result = read_full(fd, header, sizeof header);
     if (result <= 0)
@@ -297,15 +297,23 @@ int main(int argc, char **argv) {
         usage();
         return 2;
     }
+    if (hub_text && hub_start(&hub) != 0) {
+        perror("hub resolver");
+        return 1;
+    }
     gate_store store = {0};
     if (gate_store_load(&store, tickets) != 0) {
         perror("tickets");
+        if (hub_text)
+            hub_stop(&hub);
         return 1;
     }
     FILE *log = log_path ? fopen(log_path, "a") : NULL;
     if (log_path && !log) {
         perror("log");
         gate_store_free(&store);
+        if (hub_text)
+            hub_stop(&hub);
         return 1;
     }
     device_outputs outputs;
@@ -314,6 +322,8 @@ int main(int argc, char **argv) {
         if (log)
             (void)fclose(log);
         gate_store_free(&store);
+        if (hub_text)
+            hub_stop(&hub);
         return 1;
     }
     int wake[2];
@@ -323,6 +333,8 @@ int main(int argc, char **argv) {
         if (log)
             (void)fclose(log);
         gate_store_free(&store);
+        if (hub_text)
+            hub_stop(&hub);
         return 1;
     }
     wake_fd = wake[1];
@@ -334,6 +346,8 @@ int main(int argc, char **argv) {
         if (log)
             (void)fclose(log);
         gate_store_free(&store);
+        if (hub_text)
+            hub_stop(&hub);
         return 1;
     }
     int watchdog_ms = 100;
@@ -352,6 +366,8 @@ int main(int argc, char **argv) {
         if (log)
             (void)fclose(log);
         gate_store_free(&store);
+        if (hub_text)
+            hub_stop(&hub);
         return 1;
     }
     int ready_sent = 0;
@@ -469,6 +485,8 @@ int main(int argc, char **argv) {
     wake_fd = -1;
     close(wake[0]);
     close(wake[1]);
+    if (hub_text)
+        hub_stop(&hub);
     device_outputs_close(&outputs);
     if (log && fclose(log) != 0) {
         perror("log close");
