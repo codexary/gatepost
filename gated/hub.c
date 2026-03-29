@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -47,31 +48,70 @@ typedef struct {
     int count;
 } address_update;
 
+static int resolve_one(const hub_endpoint *endpoint, const char *port, address_update *update) {
+    struct addrinfo hints = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM};
+    struct addrinfo *resolved = NULL;
+    if (getaddrinfo(endpoint->host, port, &hints, &resolved) != 0)
+        return -1;
+    *update = (address_update){0};
+    for (struct addrinfo *it = resolved; it && update->count < HUB_ADDR_MAX; it = it->ai_next) {
+        if (it->ai_addrlen > sizeof update->addresses[0])
+            continue;
+        memcpy(&update->addresses[update->count], it->ai_addr, it->ai_addrlen);
+        update->lengths[update->count] = it->ai_addrlen;
+        ++update->count;
+    }
+    freeaddrinfo(resolved);
+    return update->count ? 0 : -1;
+}
+
 static void resolve_loop(const hub_endpoint *endpoint, int output) {
     char port[6];
     if (snprintf(port, sizeof port, "%u", endpoint->port) < 0)
         return;
     for (;;) {
-        long long deadline = now_ms() + HUB_RESOLVE_DEADLINE_MS;
-        struct addrinfo hints = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM};
-        struct addrinfo *resolved = NULL;
-        int result = getaddrinfo(endpoint->host, port, &hints, &resolved);
-        if (result == 0 && now_ms() <= deadline) {
-            address_update update = {0};
-            for (struct addrinfo *it = resolved; it && update.count < HUB_ADDR_MAX;
-                 it = it->ai_next) {
-                if (it->ai_addrlen > sizeof update.addresses[0])
-                    continue;
-                memcpy(&update.addresses[update.count], it->ai_addr, it->ai_addrlen);
-                update.lengths[update.count] = it->ai_addrlen;
-                ++update.count;
-            }
-            if (update.count && write(output, &update, sizeof update) < 0 && errno != EAGAIN)
-                break;
+        int query[2];
+        if (pipe2(query, O_NONBLOCK | O_CLOEXEC) != 0)
+            break;
+        pid_t worker = fork();
+        if (worker < 0) {
+            close(query[0]);
+            close(query[1]);
+            break;
+        }
+        if (worker == 0) {
+            close(output);
+            close(query[0]);
+            // The timer also ends the lookup if its supervising resolver exits.
+            struct itimerval timer = {
+                .it_value = {.tv_usec = (suseconds_t)HUB_RESOLVE_DEADLINE_MS * 1000}};
+            if (setitimer(ITIMER_REAL, &timer, NULL) != 0)
+                _exit(1);
+            address_update update;
+            int result = resolve_one(endpoint, port, &update);
+            if (result == 0 && write(query[1], &update, sizeof update) == sizeof update)
+                _exit(0);
+            _exit(1);
+        }
+        close(query[1]);
+        struct pollfd wait = {.fd = query[0], .events = POLLIN};
+        int ready = poll(&wait, 1, HUB_RESOLVE_DEADLINE_MS);
+        address_update update;
+        ssize_t received = ready > 0 ? read(query[0], &update, sizeof update) : -1;
+        int output_failed = 0;
+        if (received == sizeof update) {
+            ssize_t sent = write(output, &update, sizeof update);
+            if (sent != sizeof update && !(sent < 0 && errno == EAGAIN))
+                output_failed = 1;
         } else
             (void)fprintf(stderr, "hub name resolution failed or timed out: %s\n", endpoint->host);
-        if (resolved)
-            freeaddrinfo(resolved);
+        (void)kill(worker, SIGKILL);
+        int status;
+        while (waitpid(worker, &status, 0) < 0 && errno == EINTR) {
+        }
+        close(query[0]);
+        if (output_failed)
+            break;
         struct timespec pause = {.tv_sec = 1};
         while (nanosleep(&pause, &pause) < 0 && errno == EINTR) {
         }
