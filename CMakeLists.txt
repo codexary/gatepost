@@ -49,4 +49,5 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_test(NAME supervisor COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_SOURCE_DIR}/tests/test_supervisor.py $<TARGET_FILE:gated>)
 endif()
-add_test(NAME hub_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_hub_integration.py $<TARGET_FILE:gated> $<TARGET_FILE:gate-hub>)
+add_test(NAME hub_integration COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/tests/test_hub_integration.py $<TARGET_FILE:gated> $<TARGET_FILE:gate-hub>)
