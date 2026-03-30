@@ -51,3 +51,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 add_test(NAME hub_integration COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_hub_integration.py $<TARGET_FILE:gated> $<TARGET_FILE:gate-hub>)
+add_test(NAME operator_logs COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/scripts/quick-start.py $<TARGET_FILE:gated> $<TARGET_FILE:gate-hub>)
+add_test(NAME hub_link_logs COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/tests/test_hub_link_logs.py $<TARGET_FILE:gated>)

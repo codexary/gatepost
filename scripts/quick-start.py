@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Run two gates, show a shared decision, then demonstrate offline admission."""
+import select
+import socket
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+def answer(gate, ticket):
+    gate.stdin.write((ticket + '\n').encode())
+    gate.stdin.flush()
+    ready, _, _ = select.select([gate.stdout], [], [], 3)
+    if not ready:
+        raise RuntimeError('gate did not answer')
+    return gate.stdout.readline().decode().strip()
+
+
+def stop(process):
+    if process.poll() is None:
+        process.terminate()
+    return process.communicate(timeout=5)
+
+
+def main():
+    gated, hub_binary = sys.argv[1:]
+    with tempfile.TemporaryDirectory() as directory:
+        tickets = Path(directory) / 'tickets.txt'
+        tickets.write_text('GP-000000000000\nGP-000000000001\n', encoding='ascii')
+        with socket.socket() as reservation:
+            reservation.bind(('127.0.0.1', 0))
+            port = reservation.getsockname()[1]
+        hub = subprocess.Popen([hub_binary, str(tickets), str(port), 'pool'],
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        gates = []
+        try:
+            if not hub.stdout.readline().startswith(b'listening='):
+                raise RuntimeError('hub failed to start')
+            for name in ('north', 'south'):
+                gates.append(subprocess.Popen(
+                    [gated, '--gate-id', name, '--hub', f'127.0.0.1:{port}', str(tickets)],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    bufsize=0))
+            first = answer(gates[0], 'GP-000000000000')
+            second = answer(gates[1], 'GP-000000000000')
+            print(f'north: {first}')
+            print(f'south: {second}')
+            _, hub_log = stop(hub)
+            offline = answer(gates[0], 'GP-000000000001')
+            print(f'north, hub stopped: {offline}')
+            _, north_log = stop(gates[0])
+            _, south_log = stop(gates[1])
+            hub_lines = hub_log.decode().splitlines()
+            north_lines = north_log.decode().splitlines()
+            south_lines = south_log.decode().splitlines()
+            assert [first, second, offline] == ['ACCEPT', 'REJECT', 'ACCEPT']
+            assert len([line for line in hub_lines if 'event=scan ' in line]) == 2
+            assert any('gate=north' in line and 'result=ACCEPT' in line for line in hub_lines)
+            assert any('gate=south' in line and 'result=REJECT' in line for line in hub_lines)
+            assert len([line for line in hub_lines if 'event=connection_open ' in line]) == 2
+            assert len([line for line in hub_lines if 'event=connection_close ' in line]) == 2
+            assert sum('state=online' in line for line in north_lines) == 1
+            assert sum('state=online' in line for line in south_lines) == 1
+            assert sum('state=offline reason=refused' in line for line in north_lines) == 1
+            print('hub: two scan decisions and two connection open/close pairs logged')
+            print('north: state=online, then state=offline reason=refused logged')
+        finally:
+            for gate in gates:
+                if gate.poll() is None:
+                    stop(gate)
+            if hub.poll() is None:
+                stop(hub)
+
+
+if __name__ == '__main__':
+    main()

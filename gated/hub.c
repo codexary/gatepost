@@ -163,14 +163,18 @@ void hub_stop(hub_endpoint *endpoint) {
 static int wait_fd(int fd, short events, long long deadline) {
     for (;;) {
         long long remaining = deadline - now_ms();
-        if (remaining <= 0)
+        if (remaining <= 0) {
+            errno = ETIMEDOUT;
             return -1;
+        }
         struct pollfd item = {.fd = fd, .events = events};
         int ready = poll(&item, 1, (int)remaining);
         if (ready > 0)
             return 0;
         if (ready < 0 && errno == EINTR)
             continue;
+        if (ready == 0)
+            errno = ETIMEDOUT;
         return -1;
     }
 }
@@ -185,8 +189,12 @@ static int connect_one(const struct sockaddr_storage *address, socklen_t length,
         if (wait_fd(fd, POLLOUT, deadline) == 0) {
             int error = 0;
             socklen_t length = sizeof error;
-            if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) == 0 && !error)
-                connected = 0;
+            if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) == 0) {
+                if (!error)
+                    connected = 0;
+                else
+                    errno = error;
+            }
         }
     }
     if (connected == 0)
@@ -207,10 +215,15 @@ int hub_scan(hub_endpoint *endpoint, const char *barcode) {
     int fd = -1;
     for (int i = 0; i < endpoint->count && fd < 0; ++i)
         fd = connect_one(&endpoint->addresses[i], endpoint->lengths[i], deadline);
-    if (fd < 0)
+    if (fd < 0) {
+        endpoint->last_reason = endpoint->count == 0    ? "resolver"
+                                : errno == ECONNREFUSED ? "refused"
+                                                        : "timeout";
         return -1;
+    }
     char request[128];
-    int length = snprintf(request, sizeof request, "SCAN %s\n", barcode);
+    int length = snprintf(request, sizeof request, "SCAN %s %s\n", endpoint->gate_id, barcode);
+    endpoint->last_reason = "timeout";
     if (length < 0 || (size_t)length >= sizeof request) {
         close(fd);
         return -1;

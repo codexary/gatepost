@@ -8,6 +8,9 @@
 enum { HUB_SCAN_DEADLINE_MS = 300, HUB_RESOLVE_DEADLINE_MS = 300, HUB_ADDR_MAX = 4 };
 typedef struct {
     char host[128];
+    char gate_id[64];
+    const char *last_reason;
+    int link_state;
     uint16_t port;
     struct sockaddr_storage addresses[HUB_ADDR_MAX];
     socklen_t lengths[HUB_ADDR_MAX];

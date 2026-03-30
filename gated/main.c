@@ -156,12 +156,24 @@ static int process_record(int fd, gate_store *store, FILE *log, device_outputs *
         if (hub) {
             int remote = hub_scan(hub, barcode);
             if (remote >= 0) {
+                if (hub->link_state != 1) {
+                    (void)fprintf(stderr,
+                                  "time=%ld level=INFO gate=%s event=hub_link state=online\n",
+                                  (long)time(NULL), hub->gate_id);
+                    hub->link_state = 1;
+                }
                 if (device_outputs_network(outputs, 1) != 0)
                     return -1;
                 accepted = remote;
                 ticket->used = true;
             } else {
-                (void)fprintf(stderr, "hub unavailable; using local admission state\n");
+                if (hub->link_state != -1) {
+                    (void)fprintf(
+                        stderr,
+                        "time=%ld level=WARN gate=%s event=hub_link state=offline reason=%s\n",
+                        (long)time(NULL), hub->gate_id, hub->last_reason);
+                    hub->link_state = -1;
+                }
                 if (device_outputs_network(outputs, 0) != 0)
                     return -1;
                 accepted = gate_store_use(store, barcode);
@@ -296,6 +308,10 @@ int main(int argc, char **argv) {
     if (hub_text && hub_parse(hub_text, &hub) != 0) {
         usage();
         return 2;
+    }
+    if (hub_text) {
+        if (snprintf(hub.gate_id, sizeof hub.gate_id, "%s", gate_id) >= (int)sizeof hub.gate_id)
+            return 2;
     }
     if (hub_text && hub_start(&hub) != 0) {
         perror("hub resolver");

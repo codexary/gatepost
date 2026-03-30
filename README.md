@@ -15,14 +15,13 @@ Install Docker. From the repository root, build the debug binaries and open the 
 ./scripts/dev.sh shell
 ```
 
-Inside the container, make a synthetic ticket list and scan the same ticket twice:
+Inside the container, run the two gate walk-through:
 
 ```sh
-python3 tools/gen_tickets.py 10 build/tickets.txt
-printf 'GP-000000000000\nGP-000000000000\n' | build/debug/gated build/tickets.txt
+python3 scripts/quick-start.py build/debug/gated build/debug/gate-hub
 ```
 
-The two answers are `ACCEPT` and `REJECT`. Exit the container with `exit`. To see a gate's lights and turnstile, use the team's separate `gatepost-sim` repository with the [simulator protocol](docs/device/simulator-protocol.md).
+The hub starts, and the north and south gates scan the same synthetic ticket. The answers are `ACCEPT` then `REJECT`. The script stops the hub, scans a second ticket at the north gate, and shows its offline `ACCEPT` and link log. Exit the container with `exit`. For lights and turnstile movement, use the team's separate `gatepost-sim` repository with the [simulator protocol](docs/device/simulator-protocol.md).
 
 ## Build and test
 
@@ -32,9 +31,11 @@ The two answers are `ACCEPT` and `REJECT`. Exit the container with `exit`. To se
 
 `gated` supervises a scanner reader process. The parent keeps the ticket store and used flags across reader restarts; a self-pipe wakes it for SIGCHLD, SIGHUP and SIGTERM. `READY=1` confirms the reader started and `exec` succeeded, not that hardware is connected. `lab/systemd/gated.service` adds restart limits, a watchdog and journal integration. `gated` reads one barcode per line from standard input by default. It writes one `ACCEPT` or `REJECT` answer per scan to standard output. A real scanner can use `--scanner tty:/dev/ttyACM0`; hardware outputs can use `--outputs gpio:/dev/gpiochip0`. GPIO offsets come from `GATEPOST_GPIO_GREEN`, `GATEPOST_GPIO_RED`, `GATEPOST_GPIO_RELAY` and `GATEPOST_GPIO_NET` (defaults 0–3). The GPIO backend is only compiled and type-checked in CI; device behaviour is verified with the simulator, not on a physical gate. `--scanner sim:HOST:PORT` and `--outputs sim:HOST:PORT` connect to the simulator. Set `--gate-id ID` to identify the gate. `GATEPOST_SCANNER`, `GATEPOST_OUTPUTS` and `GATEPOST_GATE_ID` are environment fallbacks.
 
+`gate-hub TICKETS PORT per-connection|pool` listens on loopback. It accepts `LOOKUP barcode` and `SCAN gate-id barcode` lines. In `per-connection` mode it starts a thread for each client; `pool` uses eight worker threads and a 64-connection queue. `gated --hub HOST:PORT` asks the hub for a known ticket; the hub's first admission wins across gates. A resolver process refreshes the hub address outside the scan path. Requests and lookups stop after 300 ms. When the hub cannot answer, each gate uses its own used set. During an outage, two gates can each admit the same ticket once; later offline reporting detects this for staff.
+
 ## Operating it
 
-Tickets in this repository are synthetic; generate them with `tools/gen_tickets.py`. On a device, choose the scanner and outputs at startup. Standard output carries decisions and standard error carries device errors. An optional scan log path records `barcode=... result=...` on a buffered, long-lived file descriptor. Use `scripts/scan-syscalls.sh` and `scripts/scan-latency.sh` in the build container to inspect system calls and latency; see the [measurements](docs/perf/scan-syscalls.md).
+Tickets in this repository are synthetic; generate them with `tools/gen_tickets.py`. On a device, choose the scanner and outputs at startup. Standard output carries decisions and standard error carries device errors. The hub writes one `event=scan` line to standard error for each scan, with `time` (Unix microseconds), `level`, `gate`, `ticket`, `result` and `decision_us` (elapsed microseconds). It also logs `event=connection_open` and `event=connection_close` with the peer address; the gate is `unknown` until a `SCAN` identifies it. `gated` writes one `event=hub_link` line to standard error when its hub link becomes `online` or `offline`; offline reasons are `refused`, `timeout` or `resolver`. It does not repeat the line for scans while the state is unchanged. A local decision still appears on standard output and in the optional scan log. An optional scan log path records `barcode=... result=...` on a buffered, long-lived file descriptor. Use `scripts/scan-syscalls.sh` and `scripts/scan-latency.sh` in the build container to inspect system calls and latency; see the [measurements](docs/perf/scan-syscalls.md).
 
 `lab/sigterm_latency.py` measures stop latency for each scanner backend: from SIGTERM to supervisor exit at random moments with an idle reader, and from just before gdb detaches to reader exit after queuing SIGTERM while the reader is stopped before `poll`. It needs gdb; open the build container with `./scripts/dev.sh shell`, then run `python3 lab/sigterm_latency.py build/debug/gated 50`.
 

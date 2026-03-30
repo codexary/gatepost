@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 enum { LINE_SIZE = 128, QUEUE_SIZE = 64, WORKERS = 8 };
@@ -26,6 +27,29 @@ typedef struct {
     hub *owner;
     int fd;
 } client;
+
+static long long timestamp_us(clockid_t clock) {
+    struct timespec value;
+    if (clock_gettime(clock, &value) != 0)
+        return 0;
+    return (long long)value.tv_sec * 1000000 + value.tv_nsec / 1000;
+}
+
+static void log_connection(const char *event, const char *gate, const char *peer) {
+    flockfile(stderr);
+    (void)fprintf(stderr, "time=%lld level=INFO event=%s gate=%s peer=%s\n",
+                  timestamp_us(CLOCK_REALTIME), event, gate, peer);
+    funlockfile(stderr);
+}
+
+static void log_scan(const char *gate, const char *ticket, const char *result, long long started) {
+    flockfile(stderr);
+    (void)fprintf(stderr,
+                  "time=%lld level=INFO event=scan gate=%s ticket=%s result=%s decision_us=%lld\n",
+                  timestamp_us(CLOCK_REALTIME), gate, ticket, result,
+                  timestamp_us(CLOCK_MONOTONIC) - started);
+    funlockfile(stderr);
+}
 
 static int send_all(int fd, const char *message) {
     size_t left = strlen(message);
@@ -64,6 +88,29 @@ static int read_line(int fd, char *line, size_t capacity) {
 
 static void serve(hub *owner, int fd) {
     char line[LINE_SIZE] = {0};
+    char gate[64] = "unknown";
+    char peer[INET6_ADDRSTRLEN + 8] = "unknown";
+    struct sockaddr_storage address;
+    socklen_t address_length = sizeof address;
+    if (getpeername(fd, (struct sockaddr *)&address, &address_length) == 0) {
+        const void *ip = NULL;
+        unsigned port = 0;
+        if (address.ss_family == AF_INET) {
+            const struct sockaddr_in *v4 = (const struct sockaddr_in *)&address;
+            ip = &v4->sin_addr;
+            port = ntohs(v4->sin_port);
+        } else if (address.ss_family == AF_INET6) {
+            const struct sockaddr_in6 *v6 = (const struct sockaddr_in6 *)&address;
+            ip = &v6->sin6_addr;
+            port = ntohs(v6->sin6_port);
+        }
+        if (ip) {
+            char host[INET6_ADDRSTRLEN];
+            if (inet_ntop(address.ss_family, ip, host, sizeof host))
+                (void)snprintf(peer, sizeof peer, "%s:%u", host, port);
+        }
+    }
+    log_connection("connection_open", gate, peer);
     int result;
     while ((result = read_line(fd, line, sizeof line)) == 1) {
         if (strncmp(line, "LOOKUP ", 7) == 0) {
@@ -73,15 +120,29 @@ static void serve(hub *owner, int fd) {
             if (send_all(fd, gate_store_find(&owner->store, ticket) ? "FOUND\n" : "MISSING\n") != 0)
                 break;
         } else if (strncmp(line, "SCAN ", 5) == 0) {
-            const char *ticket = line + 5;
-            if (!*ticket || strlen(ticket) > GATE_BARCODE_MAX)
+            long long started = timestamp_us(CLOCK_MONOTONIC);
+            char *ticket = line + 5;
+            char *space = strchr(ticket, ' ');
+            if (space) {
+                *space = '\0';
+                if (!*ticket || strlen(ticket) >= sizeof gate)
+                    break;
+                memcpy(gate, ticket, strlen(ticket) + 1);
+                ticket = space + 1;
+            }
+            if (!*ticket || strlen(ticket) > GATE_BARCODE_MAX) {
+                log_scan(gate, ticket, "ERROR", started);
                 break;
-            if (send_all(fd, gate_store_use(&owner->store, ticket) ? "ACCEPT\n" : "REJECT\n") != 0)
+            }
+            bool accepted = gate_store_use(&owner->store, ticket);
+            log_scan(gate, ticket, accepted ? "ACCEPT" : "REJECT", started);
+            if (send_all(fd, accepted ? "ACCEPT\n" : "REJECT\n") != 0)
                 break;
         } else
             break;
     }
     (void)result;
+    log_connection("connection_close", gate, peer);
     if (close(fd) != 0)
         perror("close client");
 }
