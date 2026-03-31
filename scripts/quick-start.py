@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run two gates, show a shared decision, then demonstrate offline admission."""
+import re
 import select
 import socket
 import subprocess
@@ -56,11 +57,27 @@ def main():
             south_lines = south_log.decode().splitlines()
             assert [first, second, offline] == ['ACCEPT', 'REJECT', 'ACCEPT']
             assert len([line for line in hub_lines if 'event=scan ' in line]) == 2
+            scan_lines = [line for line in hub_lines if 'event=scan ' in line]
+            for line in scan_lines:
+                assert re.fullmatch(
+                    r'time=\d+ level=INFO event=scan gate=(north|south) '
+                    r'ticket=GP-000000000000 result=(ACCEPT|REJECT) decision_us=\d+',
+                    line), line
+            for line in hub_lines:
+                if 'event=connection_' in line:
+                    assert re.fullmatch(
+                        r'time=\d+ level=INFO event=connection_(open|close) '
+                        r'gate=(unknown|north|south) peer=127\.0\.0\.1:\d+', line), line
             assert any('gate=north' in line and 'result=ACCEPT' in line for line in hub_lines)
             assert any('gate=south' in line and 'result=REJECT' in line for line in hub_lines)
             assert len([line for line in hub_lines if 'event=connection_open ' in line]) == 2
             assert len([line for line in hub_lines if 'event=connection_close ' in line]) == 2
             assert sum('state=online' in line for line in north_lines) == 1
+            for line in north_lines + south_lines:
+                if 'event=hub_link' in line:
+                    assert re.fullmatch(
+                        r'time=\d+ level=(INFO|WARN) gate=(north|south) '
+                        r'event=hub_link state=(online|offline)( reason=refused)?', line), line
             assert sum('state=online' in line for line in south_lines) == 1
             assert sum('state=offline reason=refused' in line for line in north_lines) == 1
             print('hub: two scan decisions and two connection open/close pairs logged')
