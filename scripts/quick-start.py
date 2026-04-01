@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Run two gates, show a shared decision, then demonstrate offline admission."""
+import os
 import re
 import select
 import socket
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -16,6 +18,20 @@ def answer(gate, ticket):
     if not ready:
         raise RuntimeError('gate did not answer')
     return gate.stdout.readline().decode().strip()
+
+
+
+def wait_for_closes(hub):
+    """Let the hub finish writing both connection records before shutdown."""
+    deadline = time.monotonic() + 3
+    log = b''
+    while log.count(b'event=connection_close ') < 2:
+        ready, _, _ = select.select([hub.stderr], [], [],
+                                    max(0, deadline - time.monotonic()))
+        if not ready:
+            raise RuntimeError('hub did not log both closed connections')
+        log += os.read(hub.stderr.fileno(), 4096)
+    return log
 
 
 def stop(process):
@@ -47,7 +63,9 @@ def main():
             second = answer(gates[1], 'GP-000000000000')
             print(f'north: {first}')
             print(f'south: {second}')
-            _, hub_log = stop(hub)
+            early_hub_log = wait_for_closes(hub)
+            _, remaining_hub_log = stop(hub)
+            hub_log = early_hub_log + remaining_hub_log
             offline = answer(gates[0], 'GP-000000000001')
             print(f'north, hub stopped: {offline}')
             _, north_log = stop(gates[0])
