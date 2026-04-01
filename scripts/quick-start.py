@@ -94,12 +94,14 @@ def main():
             for line in north_lines + south_lines:
                 if 'event=hub_link' in line:
                     assert re.fullmatch(
-                        r'time=\d+ level=(INFO|WARN) gate=(north|south) '
-                        r'event=hub_link state=(online|offline)( reason=refused)?', line), line
+                        r'time=\d+ level=(INFO|WARN) event=hub_link '
+                        r'gate=(north|south) state=(online|offline)( reason=refused)?',
+                        line), line
             assert sum('state=online' in line for line in south_lines) == 1
             assert sum('state=offline reason=refused' in line for line in north_lines) == 1
-            print('hub: two scan decisions and two connection open/close pairs logged')
-            print('north: state=online, then state=offline reason=refused logged')
+            for line in hub_lines + north_lines + south_lines:
+                if 'event=scan ' in line or 'event=connection_' in line or 'event=hub_link ' in line:
+                    print(line)
         finally:
             for gate in gates:
                 if gate.poll() is None:

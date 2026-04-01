@@ -131,5 +131,5 @@ with tempfile.TemporaryDirectory() as directory:
         scanner.close()
         proc.terminate()
         _, stderr = proc.communicate(timeout=3)
-        assert stderr.count(b'invalid simulator scan line') == 5, stderr
-        assert stderr.count(b'overlong scanner line') == 1, stderr
+        assert stderr.count(b'event=scanner_line gate=gate-1 result=invalid') == 5, stderr
+        assert stderr.count(b'event=scanner_line gate=gate-1 result=overlong') == 1, stderr

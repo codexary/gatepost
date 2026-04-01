@@ -1,6 +1,7 @@
 #define _DEFAULT_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "device.h"
+#include "log.h"
 #include "tickets.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -162,7 +163,7 @@ static int scanner_connect(device_scanner *s) {
     s->fd = sim_connect(&s->spec, s->gate_id, "scanner");
     if (s->fd < 0) {
         s->retry_at_ms = now_ms() + 1000;
-        fprintf(stderr, "scanner disconnected\n");
+        gate_log("WARN", "device_link", "gate=%s device=scanner state=disconnected", s->gate_id);
     }
     return s->fd >= 0;
 }
@@ -195,7 +196,8 @@ int device_scanner_next(device_scanner *s, char *barcode, size_t capacity, int t
             s->retry_at_ms = now_ms() + 1000;
             s->used = 0;
             s->overflow = 0;
-            fprintf(stderr, "scanner disconnected\n");
+            gate_log("WARN", "device_link", "gate=%s device=scanner state=disconnected",
+                     s->gate_id);
             return 0;
         }
         return n == 0 ? -1 : -2;
@@ -209,7 +211,7 @@ int device_scanner_next(device_scanner *s, char *barcode, size_t capacity, int t
         return 0;
     }
     if (s->spec.kind == DEVICE_SIM_SCANNER && s->overflow) {
-        fprintf(stderr, "overlong scanner line\n");
+        gate_log("WARN", "scanner_line", "gate=%s result=overlong", s->gate_id);
         s->used = 0;
         s->overflow = 0;
         return 0;
@@ -220,13 +222,13 @@ int device_scanner_next(device_scanner *s, char *barcode, size_t capacity, int t
     int valid = !s->overflow;
     if (s->spec.kind == DEVICE_SIM_SCANNER) {
         if (s->used < 5 || memcmp(s->line, "SCAN ", 5) != 0) {
-            fprintf(stderr, "unknown scanner line: %s\n", s->line);
+            gate_log("WARN", "scanner_line", "gate=%s result=unknown", s->gate_id);
             valid = 0;
         } else {
             for (size_t i = 0; i < s->used; ++i) {
                 unsigned char ch = (unsigned char)s->line[i];
                 if (ch == '\r' || ch == '\0' || ch > 127 || (i >= 5 && (ch <= 32 || ch >= 127))) {
-                    fprintf(stderr, "invalid simulator scan line\n");
+                    gate_log("WARN", "scanner_line", "gate=%s result=invalid", s->gate_id);
                     valid = 0;
                     break;
                 }
@@ -266,12 +268,14 @@ static int output_send(device_outputs *o, const char *line) {
         o->fd = sim_connect(&o->spec, o->gate_id, "outputs");
         if (o->fd < 0) {
             o->retry_at_ms = now_ms() + 1000;
-            fprintf(stderr, "outputs disconnected\n");
+            gate_log("WARN", "device_link", "gate=%s device=outputs state=disconnected",
+                     o->gate_id);
         } else if (send_line(o->fd, o->net_led ? "LED NET ON\n" : "LED NET OFF\n") != 0) {
             close(o->fd);
             o->fd = -1;
             o->retry_at_ms = now_ms() + 1000;
-            fprintf(stderr, "outputs disconnected\n");
+            gate_log("WARN", "device_link", "gate=%s device=outputs state=disconnected",
+                     o->gate_id);
         }
     }
     if (o->fd < 0)
@@ -281,7 +285,7 @@ static int output_send(device_outputs *o, const char *line) {
     close(o->fd);
     o->fd = -1;
     o->retry_at_ms = now_ms() + 1000;
-    fprintf(stderr, "outputs disconnected\n");
+    gate_log("WARN", "device_link", "gate=%s device=outputs state=disconnected", o->gate_id);
     return 0;
 }
 #ifdef HAVE_GPIOD
@@ -323,7 +327,7 @@ int device_outputs_open(device_outputs *o, const device_spec *spec, const char *
             }
         }
 #else
-        fprintf(stderr, "gpio backend unavailable in this build\n");
+        gate_log("ERROR", "device_open", "gate=%s device=gpio reason=unavailable", o->gate_id);
         return -1;
 #endif
     }
@@ -388,9 +392,9 @@ int device_outputs_tick(device_outputs *o) {
                 if (buffer[i] == '\n') {
                     o->incoming[o->incoming_used] = '\0';
                     if (!o->incoming_overflow && strcmp(o->incoming, "PASSED") == 0)
-                        fprintf(stderr, "gate=%s passed\n", o->gate_id);
+                        gate_log("INFO", "turnstile", "gate=%s action=passed", o->gate_id);
                     else
-                        fprintf(stderr, "unknown outputs line\n");
+                        gate_log("WARN", "outputs_line", "gate=%s result=unknown", o->gate_id);
                     o->incoming_used = 0;
                     o->incoming_overflow = 0;
                 } else if (o->incoming_used < 255)
@@ -402,7 +406,8 @@ int device_outputs_tick(device_outputs *o) {
             close(o->fd);
             o->fd = -1;
             o->retry_at_ms = now_ms() + 1000;
-            fprintf(stderr, "outputs disconnected\n");
+            gate_log("WARN", "device_link", "gate=%s device=outputs state=disconnected",
+                     o->gate_id);
         }
     }
     return 0;

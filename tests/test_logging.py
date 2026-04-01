@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory() as directory:
     result = subprocess.run([binary, str(tickets), '/dev/full'], input=scan,
                             capture_output=True, timeout=5)
     assert result.returncode == 1, (result.returncode, result.stderr)
-    assert b'log close' in result.stderr
+    assert b'operation=log_close' in result.stderr
 
     with open('/dev/full', 'wb') as full:
         result = subprocess.run([binary, str(tickets), str(log)], input=scan,

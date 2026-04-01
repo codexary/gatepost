@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "hub.h"
+#include "log.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -69,6 +70,7 @@ static void resolve_loop(const hub_endpoint *endpoint, int output) {
     char port[6];
     if (snprintf(port, sizeof port, "%u", endpoint->port) < 0)
         return;
+    int resolution_failed = 0;
     for (;;) {
         int query[2];
         if (pipe2(query, O_NONBLOCK | O_CLOEXEC) != 0)
@@ -100,11 +102,17 @@ static void resolve_loop(const hub_endpoint *endpoint, int output) {
         ssize_t received = ready > 0 ? read(query[0], &update, sizeof update) : -1;
         int output_failed = 0;
         if (received == sizeof update) {
+            if (resolution_failed)
+                gate_log("INFO", "hub_resolver", "host=%s state=resolved", endpoint->host);
+            resolution_failed = 0;
             ssize_t sent = write(output, &update, sizeof update);
             if (sent != sizeof update && !(sent < 0 && errno == EAGAIN))
                 output_failed = 1;
-        } else
-            (void)fprintf(stderr, "hub name resolution failed or timed out: %s\n", endpoint->host);
+        } else {
+            if (!resolution_failed)
+                gate_log("WARN", "hub_resolver", "host=%s state=failed", endpoint->host);
+            resolution_failed = 1;
+        }
         (void)kill(worker, SIGKILL);
         int status;
         while (waitpid(worker, &status, 0) < 0 && errno == EINTR) {

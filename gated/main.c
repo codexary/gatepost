@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "device.h"
 #include "hub.h"
+#include "log.h"
 #include "tickets.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -82,7 +83,7 @@ static int reader(const char *scanner_text, const char *gate_id) {
     }
     device_scanner scanner;
     if (device_scanner_open(&scanner, &spec, gate_id) != 0) {
-        perror("scanner");
+        gate_log_errno("scanner");
         close(wake[0]);
         close(wake[1]);
         return 1;
@@ -95,7 +96,7 @@ static int reader(const char *scanner_text, const char *gate_id) {
         if (result == -1)
             break;
         if (result == -2) {
-            perror("scanner read");
+            gate_log_errno("scanner_read");
             status = 1;
             break;
         }
@@ -157,9 +158,7 @@ static int process_record(int fd, gate_store *store, FILE *log, device_outputs *
             int remote = hub_scan(hub, barcode);
             if (remote >= 0) {
                 if (hub->link_state != 1) {
-                    (void)fprintf(stderr,
-                                  "time=%ld level=INFO gate=%s event=hub_link state=online\n",
-                                  (long)time(NULL), hub->gate_id);
+                    gate_log("INFO", "hub_link", "gate=%s state=online", hub->gate_id);
                     hub->link_state = 1;
                 }
                 if (device_outputs_network(outputs, 1) != 0)
@@ -168,10 +167,8 @@ static int process_record(int fd, gate_store *store, FILE *log, device_outputs *
                 ticket->used = true;
             } else {
                 if (hub->link_state != -1) {
-                    (void)fprintf(
-                        stderr,
-                        "time=%ld level=WARN gate=%s event=hub_link state=offline reason=%s\n",
-                        (long)time(NULL), hub->gate_id, hub->last_reason);
+                    gate_log("WARN", "hub_link", "gate=%s state=offline reason=%s", hub->gate_id,
+                             hub->last_reason);
                     hub->link_state = -1;
                 }
                 if (device_outputs_network(outputs, 0) != 0)
@@ -314,19 +311,19 @@ int main(int argc, char **argv) {
             return 2;
     }
     if (hub_text && hub_start(&hub) != 0) {
-        perror("hub resolver");
+        gate_log_errno("hub_resolver");
         return 1;
     }
     gate_store store = {0};
     if (gate_store_load(&store, tickets) != 0) {
-        perror("tickets");
+        gate_log_errno("tickets");
         if (hub_text)
             hub_stop(&hub);
         return 1;
     }
     FILE *log = log_path ? fopen(log_path, "a") : NULL;
     if (log_path && !log) {
-        perror("log");
+        gate_log_errno("log");
         gate_store_free(&store);
         if (hub_text)
             hub_stop(&hub);
@@ -334,7 +331,7 @@ int main(int argc, char **argv) {
     }
     device_outputs outputs;
     if (device_outputs_open(&outputs, &output_spec, gate_id) != 0) {
-        perror("outputs");
+        gate_log_errno("outputs");
         if (log)
             (void)fclose(log);
         gate_store_free(&store);
@@ -344,7 +341,7 @@ int main(int argc, char **argv) {
     }
     int wake[2];
     if (pipe2(wake, O_NONBLOCK | O_CLOEXEC) != 0) {
-        perror("pipe");
+        gate_log_errno("pipe");
         device_outputs_close(&outputs);
         if (log)
             (void)fclose(log);
@@ -355,7 +352,7 @@ int main(int argc, char **argv) {
     }
     wake_fd = wake[1];
     if (install_signals() != 0) {
-        perror("signals");
+        gate_log_errno("signals");
         close(wake[0]);
         close(wake[1]);
         device_outputs_close(&outputs);
@@ -375,7 +372,7 @@ int main(int argc, char **argv) {
         watchdog_ms = 1;
     struct timespec last_heartbeat;
     if (clock_gettime(CLOCK_MONOTONIC, &last_heartbeat) != 0) {
-        perror("clock_gettime");
+        gate_log_errno("clock_gettime");
         close(wake[0]);
         close(wake[1]);
         device_outputs_close(&outputs);
@@ -397,7 +394,7 @@ int main(int argc, char **argv) {
             program = argv[0];
         pid_t child = start_reader(program, scanner_text, gate_id, &outputs, &stream);
         if (child < 0) {
-            perror("reader exec");
+            gate_log_errno("reader_exec");
             error = 1;
             break;
         }
@@ -429,7 +426,7 @@ int main(int argc, char **argv) {
             if (ready < 0 && errno == EINTR)
                 continue;
             if (ready < 0) {
-                perror("poll");
+                gate_log_errno("poll");
                 error = 1;
                 stop_requested = 1;
                 break;
@@ -441,7 +438,7 @@ int main(int argc, char **argv) {
             if (reload_requested) {
                 reload_requested = 0;
                 if (gate_store_load(&store, tickets) != 0)
-                    perror("ticket reload");
+                    gate_log_errno("ticket_reload");
             }
             if (stop_requested)
                 (void)kill(child, SIGTERM);
@@ -481,7 +478,7 @@ int main(int argc, char **argv) {
             } while (waited < 0 && errno == EINTR);
         }
         if (waited < 0) {
-            perror("waitpid");
+            gate_log_errno("waitpid");
             error = 1;
             break;
         }
@@ -490,7 +487,7 @@ int main(int argc, char **argv) {
         if (WIFEXITED(status) && WEXITSTATUS(status) == 0)
             done = 1;
         else if (++failures >= 3) {
-            (void)fprintf(stderr, "reader restart limit reached\n");
+            gate_log("ERROR", "reader", "state=restart_limit");
             error = 1;
         } else
             backoff(failures);
@@ -505,7 +502,7 @@ int main(int argc, char **argv) {
         hub_stop(&hub);
     device_outputs_close(&outputs);
     if (log && fclose(log) != 0) {
-        perror("log close");
+        gate_log_errno("log_close");
         error = 1;
     }
     gate_store_free(&store);

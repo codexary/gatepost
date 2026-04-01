@@ -5,6 +5,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -41,6 +42,15 @@ with tempfile.TemporaryDirectory() as directory:
     line, errors = run_gate(sys.argv[1], tickets, 'no-hub.gatepost.invalid:43129')
     assert 'state=offline reason=resolver' in line, (
         f'expected state=offline reason=resolver; line={line!r}; gate stderr={errors!r}')
+    gate = subprocess.Popen([sys.argv[1], '--hub', 'no-hub.gatepost.invalid:43129',
+                             str(tickets)], stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    time.sleep(3)
+    gate.terminate()
+    _, errors = gate.communicate(timeout=5)
+    assert errors.count(b'event=hub_resolver ') == 1, (
+        f'expected one event=hub_resolver occurrence; '
+        f'count={errors.count(b"event=hub_resolver ")}; gate stderr={errors!r}')
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', 0))
         listener.listen(2)

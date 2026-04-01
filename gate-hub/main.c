@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#include "log.h"
 #include "tickets.h"
 #include <arpa/inet.h>
 #include <errno.h>
@@ -144,7 +145,7 @@ static void serve(hub *owner, int fd) {
     (void)result;
     log_connection("connection_close", gate, peer);
     if (close(fd) != 0)
-        perror("close client");
+        gate_log_errno("close_client");
 }
 
 static void *connection_thread(void *argument) {
@@ -228,35 +229,35 @@ int main(int argc, char **argv) {
         return 2;
     hub owner = {0};
     if (gate_store_load(&owner.store, argv[1]) != 0) {
-        perror("tickets");
+        gate_log_errno("tickets");
         return 1;
     }
     int listener = -1;
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
-        perror("signal");
+        gate_log_errno("signal");
         goto finish;
     }
     listener = socket(AF_INET, SOCK_STREAM, 0);
     if (listener < 0) {
-        perror("socket");
+        gate_log_errno("socket");
         goto finish;
     }
     int reuse = 1;
     if (setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof reuse) != 0) {
-        perror("setsockopt");
+        gate_log_errno("setsockopt");
         goto finish;
     }
     struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons((uint16_t)port)};
     address.sin_addr.s_addr = htonl(0x7f000001U);
     if (bind(listener, (struct sockaddr *)&address, sizeof address) != 0 ||
         listen(listener, 128) != 0) {
-        perror("bind/listen");
+        gate_log_errno("bind_listen");
         goto finish;
     }
     bool pooled = strcmp(argv[3], "pool") == 0;
     if (pooled) {
         if (queue_init(&owner.work) != 0) {
-            perror("queue init");
+            gate_log_errno("queue_init");
             goto finish;
         }
         for (int i = 0; i < WORKERS; ++i) {
@@ -264,13 +265,13 @@ int main(int argc, char **argv) {
             int rc = pthread_create(&thread, NULL, pool_worker, &owner);
             if (rc) {
                 errno = rc;
-                perror("pthread_create");
+                gate_log_errno("pthread_create");
                 goto finish;
             }
             rc = pthread_detach(thread);
             if (rc) {
                 errno = rc;
-                perror("pthread_detach");
+                gate_log_errno("pthread_detach");
                 goto finish;
             }
         }
@@ -284,7 +285,7 @@ int main(int argc, char **argv) {
         if (fd < 0) {
             if (errno == EINTR)
                 continue;
-            perror("accept");
+            gate_log_errno("accept");
             goto finish;
         }
         if (pooled) {
@@ -295,7 +296,7 @@ int main(int argc, char **argv) {
         } else {
             client *connection = malloc(sizeof *connection);
             if (!connection) {
-                perror("malloc");
+                gate_log_errno("malloc");
                 close(fd);
                 goto finish;
             }
@@ -304,7 +305,7 @@ int main(int argc, char **argv) {
             int rc = pthread_create(&thread, NULL, connection_thread, connection);
             if (rc) {
                 errno = rc;
-                perror("pthread_create");
+                gate_log_errno("pthread_create");
                 close(fd);
                 free(connection);
                 goto finish;
@@ -312,7 +313,7 @@ int main(int argc, char **argv) {
             rc = pthread_detach(thread);
             if (rc) {
                 errno = rc;
-                perror("pthread_detach");
+                gate_log_errno("pthread_detach");
                 goto finish;
             }
         }

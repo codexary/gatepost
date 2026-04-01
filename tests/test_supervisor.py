@@ -89,7 +89,7 @@ with tempfile.TemporaryDirectory() as directory:
         missing = subprocess.run([binary, tickets], input=b'', capture_output=True,
                                  env=environment, timeout=3)
         assert missing.returncode == 1
-        assert b'reader exec' in missing.stderr
+        assert b'operation=reader_exec' in missing.stderr
         messages = []
         while True:
             try:
