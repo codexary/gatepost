@@ -21,7 +21,24 @@ Inside the container, run the two gate walk-through:
 python3 scripts/quick-start.py build/debug/gated build/debug/gate-hub
 ```
 
-The hub starts, and the north and south gates scan the same synthetic ticket. The answers are `ACCEPT` then `REJECT`. The script stops the hub, scans a second ticket at the north gate, and shows its offline `ACCEPT` and link log. Exit the container with `exit`. For lights and turnstile movement, use the team's separate `gatepost-sim` repository with the [simulator protocol](docs/device/simulator-protocol.md).
+The hub starts, and the north and south gates scan the same synthetic ticket. The answers are `ACCEPT` then `REJECT`. The script stops the hub, scans a second ticket at the north gate, and shows its offline `ACCEPT` and link log. An observed run in the build container printed the decision and the actual daemon log lines:
+
+```text
+north: ACCEPT
+south: REJECT
+north, hub stopped: ACCEPT
+time=1775170804235529 level=INFO event=connection_open gate=unknown peer=127.0.0.1:46658
+time=1775170804235538 level=INFO event=scan gate=north ticket=GP-000000000000 result=ACCEPT decision_us=1
+time=1775170804235578 level=INFO event=connection_close gate=north peer=127.0.0.1:46658
+time=1775170804235703 level=INFO event=connection_open gate=unknown peer=127.0.0.1:46660
+time=1775170804235709 level=INFO event=scan gate=south ticket=GP-000000000000 result=REJECT decision_us=0
+time=1775170804235747 level=INFO event=connection_close gate=south peer=127.0.0.1:46660
+time=1775170804235570 level=INFO event=hub_link gate=north state=online
+time=1775170804236133 level=WARN event=hub_link gate=north state=offline reason=refused
+time=1775170804235739 level=INFO event=hub_link gate=south state=online
+```
+
+Exit the container with `exit`. For lights and turnstile movement, use the team's separate `gatepost-sim` repository with the [simulator protocol](docs/device/simulator-protocol.md).
 
 ## Build and test
 
@@ -35,7 +52,7 @@ The hub starts, and the north and south gates scan the same synthetic ticket. Th
 
 ## Operating it
 
-Tickets in this repository are synthetic; generate them with `tools/gen_tickets.py`. On a device, choose the scanner and outputs at startup. Standard output carries decisions and standard error carries device errors. The hub writes one `event=scan` line to standard error for each scan, with `time` (Unix microseconds), `level`, `gate`, `ticket`, `result` and `decision_us` (elapsed microseconds). It also logs `event=connection_open` and `event=connection_close` with the peer address; the gate is `unknown` until a `SCAN` identifies it. `gated` writes one `event=hub_link` line to standard error when its hub link becomes `online` or `offline`; offline reasons are `refused`, `timeout` or `resolver`. It does not repeat the line for scans while the state is unchanged. A local decision still appears on standard output and in the optional scan log. An optional scan log path records `barcode=... result=...` on a buffered, long-lived file descriptor. Use `scripts/scan-syscalls.sh` and `scripts/scan-latency.sh` in the build container to inspect system calls and latency; see the [measurements](docs/perf/scan-syscalls.md).
+Tickets in this repository are synthetic; generate them with `tools/gen_tickets.py`. On a device, choose the scanner and outputs at startup. Standard output carries decisions and standard error carries device errors. The hub writes one `event=scan` line to standard error for each scan, with `time` (Unix microseconds), `level`, `gate`, `ticket`, `result` and `decision_us` (elapsed microseconds). It also logs `event=connection_open` and `event=connection_close` with the peer address; the gate is `unknown` until a `SCAN` identifies it. `gated` writes one `event=hub_link` line to standard error when its hub link becomes `online` or `offline`; offline reasons are `refused`, `timeout` or `resolver`. The resolver logs `event=hub_resolver` only when DNS changes between `failed` and `resolved`. All daemon diagnostics use space-separated `key=value` fields, `time` as Unix microseconds, and `level` and `event` fields. It does not repeat the line for scans while the state is unchanged. A local decision still appears on standard output and in the optional scan log. An optional scan log path records `barcode=... result=...` on a buffered, long-lived file descriptor. Use `scripts/scan-syscalls.sh` and `scripts/scan-latency.sh` in the build container to inspect system calls and latency; see the [measurements](docs/perf/scan-syscalls.md).
 
 `lab/sigterm_latency.py` measures stop latency for each scanner backend: from SIGTERM to supervisor exit at random moments with an idle reader, and from just before gdb detaches to reader exit after queuing SIGTERM while the reader is stopped before `poll`. It needs gdb; open the build container with `./scripts/dev.sh shell`, then run `python3 lab/sigterm_latency.py build/debug/gated 50`.
 

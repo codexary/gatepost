@@ -21,7 +21,24 @@ Gatepost 是 Elsworne 的场馆入场系统。闸机上的 Linux 设备运行 `g
 python3 scripts/quick-start.py build/debug/gated build/debug/gate-hub
 ```
 
-程序启动场馆 `hub`，让北门和南门扫描同一张测试票，结果依次为 `ACCEPT`、`REJECT`。接着它停止 `hub`，让北门扫描另一张票，显示断网时的 `ACCEPT` 和连接状态日志。输入 `exit` 离开容器。要观察指示灯和转闸动作，可使用团队的独立仓库 `gatepost-sim`；通信格式见[模拟器协议](docs/device/simulator-protocol.zh-CN.md)。
+程序启动场馆 `hub`，让北门和南门扫描同一张测试票，结果依次为 `ACCEPT`、`REJECT`。接着它停止 `hub`，让北门扫描另一张票，显示断网时的 `ACCEPT` 和连接状态日志。构建容器中的一次实际运行输出了决定和守护进程的原始日志：
+
+```text
+north: ACCEPT
+south: REJECT
+north, hub stopped: ACCEPT
+time=1775170804235529 level=INFO event=connection_open gate=unknown peer=127.0.0.1:46658
+time=1775170804235538 level=INFO event=scan gate=north ticket=GP-000000000000 result=ACCEPT decision_us=1
+time=1775170804235578 level=INFO event=connection_close gate=north peer=127.0.0.1:46658
+time=1775170804235703 level=INFO event=connection_open gate=unknown peer=127.0.0.1:46660
+time=1775170804235709 level=INFO event=scan gate=south ticket=GP-000000000000 result=REJECT decision_us=0
+time=1775170804235747 level=INFO event=connection_close gate=south peer=127.0.0.1:46660
+time=1775170804235570 level=INFO event=hub_link gate=north state=online
+time=1775170804236133 level=WARN event=hub_link gate=north state=offline reason=refused
+time=1775170804235739 level=INFO event=hub_link gate=south state=online
+```
+
+输入 `exit` 离开容器。要观察指示灯和转闸动作，可使用团队的独立仓库 `gatepost-sim`；通信格式见[模拟器协议](docs/device/simulator-protocol.zh-CN.md)。
 
 ## 构建与测试
 
@@ -35,7 +52,7 @@ python3 scripts/quick-start.py build/debug/gated build/debug/gate-hub
 
 ## 运行与排查
 
-仓库中的门票均为测试数据，可用 `tools/gen_tickets.py` 生成。设备启动时选择扫描器与输出设备。标准输出给出放行结果，标准错误输出给出设备故障。`hub` 向标准错误输出写日志：每次扫描一行 `event=scan`，其中 `time` 是 Unix 时间戳（微秒），`level` 是级别，`gate` 是闸机，`ticket` 是票号，`result` 是决定，`decision_us` 是决定耗时（微秒）。连接建立和关闭各有一行，记录对端地址；收到 `SCAN` 前，闸机标识为 `unknown`。`gated` 只在连接状态改变时向标准错误输出写一行 `event=hub_link`；状态为 `online` 或 `offline`，断开原因是 `refused`、`timeout` 或 `resolver`。持续断开时不会每次扫描重复记录。闸机独立作出的决定仍写入标准输出和可选的扫描日志。可选的扫描日志文件逐行记录 `barcode=... result=...`，并保持文件打开以减少系统调用。在构建容器内运行 `scripts/scan-syscalls.sh` 和 `scripts/scan-latency.sh`，可查看系统调用与延迟；实测数据见[扫描路径测量](docs/perf/scan-syscalls.zh-CN.md)。
+仓库中的门票均为测试数据，可用 `tools/gen_tickets.py` 生成。设备启动时选择扫描器与输出设备。标准输出给出放行结果，标准错误输出给出设备故障。`hub` 向标准错误输出写日志：每次扫描一行 `event=scan`，其中 `time` 是 Unix 时间戳（微秒），`level` 是级别，`gate` 是闸机，`ticket` 是票号，`result` 是决定，`decision_us` 是决定耗时（微秒）。连接建立和关闭各有一行，记录对端地址；收到 `SCAN` 前，闸机标识为 `unknown`。`gated` 只在连接状态改变时向标准错误输出写一行 `event=hub_link`；状态为 `online` 或 `offline`，断开原因是 `refused`、`timeout` 或 `resolver`。地址解析进程仅在状态切换为 `failed` 或 `resolved` 时记录 `event=hub_resolver`。两个守护进程的诊断日志均使用空格分隔的 `key=value` 字段，`time` 为 Unix 时间戳（微秒），并包含 `level` 与 `event`。持续断开时不会每次扫描重复记录。闸机独立作出的决定仍写入标准输出和可选的扫描日志。可选的扫描日志文件逐行记录 `barcode=... result=...`，并保持文件打开以减少系统调用。在构建容器内运行 `scripts/scan-syscalls.sh` 和 `scripts/scan-latency.sh`，可查看系统调用与延迟；实测数据见[扫描路径测量](docs/perf/scan-syscalls.zh-CN.md)。
 
 `lab/sigterm_latency.py` 测量各扫描器后端的停止延迟：一组在读取进程空闲时随机发送 SIGTERM，计时到主进程退出；另一组用 gdb 将读取进程停在 `poll` 之前，发送 SIGTERM，从 gdb 脱离前的时间戳计时到读取进程退出。工具需要 gdb；先运行 `./scripts/dev.sh shell` 进入构建容器，再运行 `python3 lab/sigterm_latency.py build/debug/gated 50`。
 
