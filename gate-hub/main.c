@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#include "admission.h"
 #include "log.h"
 #include "tickets.h"
 #include <arpa/inet.h>
@@ -22,6 +23,8 @@ typedef struct {
 } queue;
 typedef struct {
     gate_store store;
+    admission *entries;
+    size_t initialized;
     queue work;
 } hub;
 typedef struct {
@@ -135,7 +138,8 @@ static void serve(hub *owner, int fd) {
                 log_scan(gate, ticket, "ERROR", started);
                 break;
             }
-            bool accepted = gate_store_use(&owner->store, ticket);
+            gate_ticket *found = gate_store_find(&owner->store, ticket);
+            bool accepted = found && admission_scan(&owner->entries[found - owner->store.items]);
             log_scan(gate, ticket, accepted ? "ACCEPT" : "REJECT", started);
             if (send_all(fd, accepted ? "ACCEPT\n" : "REJECT\n") != 0)
                 break;
@@ -228,11 +232,23 @@ int main(int argc, char **argv) {
     if (errno || !end || *end || port < 1 || port > 65535)
         return 2;
     hub owner = {0};
+    int listener = -1;
     if (gate_store_load(&owner.store, argv[1]) != 0) {
         gate_log_errno("tickets");
         return 1;
     }
-    int listener = -1;
+    owner.entries = calloc(owner.store.count ? owner.store.count : 1, sizeof *owner.entries);
+    if (!owner.entries) {
+        perror("calloc");
+        goto finish;
+    }
+    for (size_t i = 0; i < owner.store.count; ++i) {
+        if (admission_init(&owner.entries[i]) != 0) {
+            perror("admission_init");
+            goto finish;
+        }
+        ++owner.initialized;
+    }
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
         gate_log_errno("signal");
         goto finish;
@@ -321,6 +337,9 @@ int main(int argc, char **argv) {
 finish:
     if (listener >= 0)
         (void)close(listener);
+    for (size_t i = 0; i < owner.initialized; ++i)
+        admission_destroy(&owner.entries[i]);
+    free(owner.entries);
     gate_store_free(&owner.store);
     return 1;
 }
