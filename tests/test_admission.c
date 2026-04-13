@@ -9,15 +9,16 @@ typedef struct {
     admission *ticket;
     pthread_barrier_t *start;
     int accepted;
+    bool cas;
 } worker;
 static void *scan(void *arg) {
     worker *w = arg;
     (void)pthread_barrier_wait(w->start);
-    w->accepted = admission_scan(w->ticket);
+    w->accepted = w->cas ? admission_scan_cas(w->ticket) : admission_scan(w->ticket);
     return NULL;
 }
 int main(void) {
-    for (int round = 0; round < ROUNDS; ++round) {
+    for (int round = 0; round < ROUNDS * 2; ++round) {
         admission ticket;
         pthread_barrier_t start;
         if (admission_init(&ticket) || pthread_barrier_init(&start, NULL, SCANNERS))
@@ -25,7 +26,8 @@ int main(void) {
         pthread_t threads[SCANNERS];
         worker workers[SCANNERS];
         for (int i = 0; i < SCANNERS; ++i) {
-            workers[i] = (worker){.ticket = &ticket, .start = &start, .accepted = 0};
+            workers[i] =
+                (worker){.ticket = &ticket, .start = &start, .accepted = 0, .cas = round >= ROUNDS};
             if (pthread_create(&threads[i], NULL, scan, &workers[i]))
                 return 2;
         }
@@ -42,6 +44,6 @@ int main(void) {
             return 1;
         }
     }
-    puts("rounds=1000 accepted=1 each");
+    puts("rounds=1000 mutex+1000 cas accepted=1 each");
     return 0;
 }
