@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "admission.h"
 #include "log.h"
+#include "metrics.h"
 #include "tickets.h"
 #include <arpa/inet.h>
 #include <errno.h>
@@ -25,6 +26,7 @@ typedef struct {
     gate_store store;
     admission *entries;
     size_t initialized;
+    hub_metrics metrics;
     queue work;
 } hub;
 typedef struct {
@@ -140,8 +142,16 @@ static void serve(hub *owner, int fd) {
             }
             gate_ticket *found = gate_store_find(&owner->store, ticket);
             bool accepted = found && admission_scan(&owner->entries[found - owner->store.items]);
+            metrics_record(&owner->metrics, NULL);
             log_scan(gate, ticket, accepted ? "ACCEPT" : "REJECT", started);
             if (send_all(fd, accepted ? "ACCEPT\n" : "REJECT\n") != 0)
+                break;
+        } else if (strcmp(line, "STATS") == 0) {
+            unsigned scans, tickets;
+            char reply[64];
+            metrics_snapshot(&owner->metrics, NULL, &scans, &tickets);
+            if (snprintf(reply, sizeof reply, "scans=%u tickets=%u\n", scans, tickets) < 0 ||
+                send_all(fd, reply) != 0)
                 break;
         } else
             break;
@@ -249,6 +259,11 @@ int main(int argc, char **argv) {
         }
         ++owner.initialized;
     }
+    if (metrics_init(&owner.metrics) != 0) {
+        perror("metrics_init");
+        goto finish;
+    }
+    owner.metrics.tickets = (unsigned)owner.store.count;
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
         gate_log_errno("signal");
         goto finish;
