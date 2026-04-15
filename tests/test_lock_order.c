@@ -30,10 +30,7 @@ int main(int argc, char **argv) {
         printf("scans=%u tickets=%u\n", scans, tickets);
         return 0;
     }
-    pthread_barrier_t pause;
-    if (pthread_barrier_init(&pause, NULL, 2))
-        return 2;
-    task work = {.metrics = &metrics, .pause = &pause};
+    task work = {.metrics = &metrics, .pause = NULL};
     pthread_t a, b;
     if (pthread_create(&a, NULL, record, &work) || pthread_create(&b, NULL, snapshot, &work))
         return 2;

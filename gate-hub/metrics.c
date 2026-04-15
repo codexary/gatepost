@@ -20,12 +20,12 @@ void metrics_record(hub_metrics *metrics, pthread_barrier_t *pause) {
 }
 void metrics_snapshot(hub_metrics *metrics, pthread_barrier_t *pause, unsigned *scans,
                       unsigned *tickets) {
-    (void)pthread_mutex_lock(&metrics->stats_lock);
+    (void)pthread_mutex_lock(&metrics->store_lock);
     if (pause)
         (void)pthread_barrier_wait(pause);
-    (void)pthread_mutex_lock(&metrics->store_lock);
+    (void)pthread_mutex_lock(&metrics->stats_lock);
     *scans = metrics->scans;
     *tickets = metrics->tickets;
-    (void)pthread_mutex_unlock(&metrics->store_lock);
     (void)pthread_mutex_unlock(&metrics->stats_lock);
+    (void)pthread_mutex_unlock(&metrics->store_lock);
 }
