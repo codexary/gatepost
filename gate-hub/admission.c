@@ -1,27 +1,43 @@
 #define _POSIX_C_SOURCE 200809L
 #include "admission.h"
 
-int admission_init(admission *ticket) {
-    ticket->entered = false;
-    atomic_init(&ticket->entered_atomic, false);
-    return pthread_mutex_init(&ticket->lock, NULL);
+int admission_init(admission *ticket, admission_mode mode) {
+    if (mode != ADMISSION_MUTEX && mode != ADMISSION_CAS)
+        return -1;
+    ticket->mode = mode;
+    atomic_init(&ticket->entered, false);
+    pthread_mutexattr_t attrs;
+    if (pthread_mutexattr_init(&attrs) != 0)
+        return -1;
+    int result = pthread_mutexattr_settype(&attrs, PTHREAD_MUTEX_ERRORCHECK);
+    if (result == 0)
+        result = pthread_mutex_init(&ticket->lock, &attrs);
+    if (pthread_mutexattr_destroy(&attrs) != 0)
+        return -1;
+    return result == 0 ? 0 : -1;
 }
 
-bool admission_scan(admission *ticket) {
+admission_result admission_scan_as(admission *ticket, admission_mode mode) {
+    if (mode != ticket->mode)
+        return ADMISSION_ERROR;
+    if (mode == ADMISSION_CAS) {
+        bool expected = false;
+        return atomic_compare_exchange_strong_explicit(&ticket->entered, &expected, true,
+                                                       memory_order_acq_rel, memory_order_acquire)
+                   ? ADMISSION_ACCEPT
+                   : ADMISSION_REJECT;
+    }
     if (pthread_mutex_lock(&ticket->lock) != 0)
-        return false;
-    bool admitted = !ticket->entered;
-    if (admitted)
-        ticket->entered = true;
+        return ADMISSION_ERROR;
+    bool entered = atomic_load_explicit(&ticket->entered, memory_order_relaxed);
+    if (!entered)
+        atomic_store_explicit(&ticket->entered, true, memory_order_relaxed);
     if (pthread_mutex_unlock(&ticket->lock) != 0)
-        return false;
-    return admitted;
+        return ADMISSION_ERROR;
+    return entered ? ADMISSION_REJECT : ADMISSION_ACCEPT;
 }
 
-bool admission_scan_cas(admission *ticket) {
-    bool expected = false;
-    return atomic_compare_exchange_strong_explicit(&ticket->entered_atomic, &expected, true,
-                                                   memory_order_acq_rel, memory_order_acquire);
+admission_result admission_scan(admission *ticket) {
+    return admission_scan_as(ticket, ticket->mode);
 }
-
 void admission_destroy(admission *ticket) { (void)pthread_mutex_destroy(&ticket->lock); }

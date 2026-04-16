@@ -8,7 +8,7 @@ typedef struct {
     unsigned tickets;
 } hub_metrics;
 int metrics_init(hub_metrics *metrics);
-void metrics_record(hub_metrics *metrics, pthread_barrier_t *pause);
-void metrics_snapshot(hub_metrics *metrics, pthread_barrier_t *pause, unsigned *scans,
-                      unsigned *tickets);
+int metrics_record(hub_metrics *metrics, pthread_barrier_t *pause);
+int metrics_snapshot(hub_metrics *metrics, pthread_barrier_t *pause, unsigned *scans,
+                     unsigned *tickets);
 #endif

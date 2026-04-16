@@ -7,15 +7,11 @@
 enum { THREADS = 8, ATTEMPTS = 100000 };
 typedef struct {
     admission *ticket;
-    int cas;
 } task;
 static void *run(void *argument) {
     task *work = argument;
     for (int i = 0; i < ATTEMPTS; ++i)
-        if (work->cas)
-            (void)admission_scan_cas(work->ticket);
-        else
-            (void)admission_scan(work->ticket);
+        (void)admission_scan(work->ticket);
     return NULL;
 }
 static double seconds(void) {
@@ -28,8 +24,8 @@ int main(void) {
     for (int cas = 0; cas <= 1; ++cas) {
         admission ticket;
         pthread_t threads[THREADS];
-        task work = {.ticket = &ticket, .cas = cas};
-        if (admission_init(&ticket))
+        task work = {.ticket = &ticket};
+        if (admission_init(&ticket, cas ? ADMISSION_CAS : ADMISSION_MUTEX))
             return 1;
         double start = seconds();
         for (int i = 0; i < THREADS; ++i)

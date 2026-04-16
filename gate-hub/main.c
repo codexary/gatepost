@@ -26,6 +26,7 @@ typedef struct {
     gate_store store;
     admission *entries;
     size_t initialized;
+    admission_mode admission_mode;
     hub_metrics metrics;
     queue work;
 } hub;
@@ -141,15 +142,30 @@ static void serve(hub *owner, int fd) {
                 break;
             }
             gate_ticket *found = gate_store_find(&owner->store, ticket);
-            bool accepted = found && admission_scan(&owner->entries[found - owner->store.items]);
-            metrics_record(&owner->metrics, NULL);
-            log_scan(gate, ticket, accepted ? "ACCEPT" : "REJECT", started);
-            if (send_all(fd, accepted ? "ACCEPT\n" : "REJECT\n") != 0)
+            admission_result decision =
+                found ? admission_scan(&owner->entries[found - owner->store.items])
+                      : ADMISSION_REJECT;
+            const char *reply = decision == ADMISSION_ERROR    ? "ERROR\n"
+                                : decision == ADMISSION_ACCEPT ? "ACCEPT\n"
+                                                               : "REJECT\n";
+            if (metrics_record(&owner->metrics, NULL) != 0)
+                reply = "ERROR\n";
+            log_scan(gate, ticket,
+                     decision == ADMISSION_ERROR      ? "ERROR"
+                     : strcmp(reply, "ACCEPT\n") == 0 ? "ACCEPT"
+                     : strcmp(reply, "ERROR\n") == 0  ? "ERROR"
+                                                      : "REJECT",
+                     started);
+            if (send_all(fd, reply) != 0)
                 break;
         } else if (strcmp(line, "STATS") == 0) {
             unsigned scans, tickets;
             char reply[64];
-            metrics_snapshot(&owner->metrics, NULL, &scans, &tickets);
+            if (metrics_snapshot(&owner->metrics, NULL, &scans, &tickets) != 0) {
+                if (send_all(fd, "ERROR\n") != 0)
+                    break;
+                continue;
+            }
             if (snprintf(reply, sizeof reply, "scans=%u tickets=%u\n", scans, tickets) < 0 ||
                 send_all(fd, reply) != 0)
                 break;
@@ -242,6 +258,7 @@ int main(int argc, char **argv) {
     if (errno || !end || *end || port < 1 || port > 65535)
         return 2;
     hub owner = {0};
+    owner.admission_mode = ADMISSION_MUTEX;
     int listener = -1;
     if (gate_store_load(&owner.store, argv[1]) != 0) {
         gate_log_errno("tickets");
@@ -249,18 +266,18 @@ int main(int argc, char **argv) {
     }
     owner.entries = calloc(owner.store.count ? owner.store.count : 1, sizeof *owner.entries);
     if (!owner.entries) {
-        perror("calloc");
+        gate_log_errno("calloc");
         goto finish;
     }
     for (size_t i = 0; i < owner.store.count; ++i) {
-        if (admission_init(&owner.entries[i]) != 0) {
-            perror("admission_init");
+        if (admission_init(&owner.entries[i], owner.admission_mode) != 0) {
+            gate_log_errno("admission_init");
             goto finish;
         }
         ++owner.initialized;
     }
     if (metrics_init(&owner.metrics) != 0) {
-        perror("metrics_init");
+        gate_log_errno("metrics_init");
         goto finish;
     }
     owner.metrics.tickets = (unsigned)owner.store.count;
