@@ -149,12 +149,12 @@ static void serve(hub *owner, int fd) {
                                 : decision == ADMISSION_ACCEPT ? "ACCEPT\n"
                                                                : "REJECT\n";
             if (metrics_record(&owner->metrics, NULL) != 0)
-                reply = "ERROR\n";
+                gate_log("ERROR", "metrics_record", "state=failed total=%u",
+                         atomic_load(&owner->metrics.record_failures));
             log_scan(gate, ticket,
-                     decision == ADMISSION_ERROR      ? "ERROR"
-                     : strcmp(reply, "ACCEPT\n") == 0 ? "ACCEPT"
-                     : strcmp(reply, "ERROR\n") == 0  ? "ERROR"
-                                                      : "REJECT",
+                     decision == ADMISSION_ERROR    ? "ERROR"
+                     : decision == ADMISSION_ACCEPT ? "ACCEPT"
+                                                    : "REJECT",
                      started);
             if (send_all(fd, reply) != 0)
                 break;

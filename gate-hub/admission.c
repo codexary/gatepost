@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "admission.h"
+#include <stdio.h>
 
 int admission_init(admission *ticket, admission_mode mode) {
     if (mode != ADMISSION_MUTEX && mode != ADMISSION_CAS)
@@ -33,7 +34,7 @@ admission_result admission_scan_as(admission *ticket, admission_mode mode) {
     if (!entered)
         atomic_store_explicit(&ticket->entered, true, memory_order_relaxed);
     if (pthread_mutex_unlock(&ticket->lock) != 0)
-        return ADMISSION_ERROR;
+        (void)fprintf(stderr, "admission unlock failed after decision\n");
     return entered ? ADMISSION_REJECT : ADMISSION_ACCEPT;
 }
 
