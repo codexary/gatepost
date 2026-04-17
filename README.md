@@ -50,6 +50,8 @@ Exit the container with `exit`. For lights and turnstile movement, use the team'
 
 `gate-hub TICKETS PORT per-connection|pool` listens on loopback. It accepts `LOOKUP barcode` and `SCAN gate-id barcode` lines. In `per-connection` mode it starts a thread for each client; `pool` uses eight worker threads and a 64-connection queue. `gated --hub HOST:PORT` asks the hub for a known ticket; the hub's first admission wins across gates. A resolver process refreshes the hub address outside the scan path. Requests and lookups stop after 300 ms. When the hub cannot answer, each gate uses its own used set. During an outage, two gates can each admit the same ticket once; later offline reporting detects this for staff.
 
+The hub protects each ticket's admission state with a mutex; a separate atomic CAS mode is used in the admission benchmark. The store lock precedes the statistics lock. A statistics failure is logged but does not undo an admission or change its answer. `scripts/two-gates-race.py`, `scripts/admission-tsan.sh` and `scripts/lock-order-helgrind.sh` reproduce and check the concurrency failures.
+
 ## Operating it
 
 Tickets in this repository are synthetic; generate them with `tools/gen_tickets.py`. On a device, choose the scanner and outputs at startup. Standard output carries decisions and standard error carries device errors. The hub writes one `event=scan` line to standard error for each scan, with `time` (Unix microseconds), `level`, `gate`, `ticket`, `result` and `decision_us` (elapsed microseconds). It also logs `event=connection_open` and `event=connection_close` with the peer address; the gate is `unknown` until a `SCAN` identifies it. `gated` writes one `event=hub_link` line to standard error when its hub link becomes `online` or `offline`; offline reasons are `refused`, `timeout` or `resolver`. The resolver logs `event=hub_resolver` only when DNS changes between `failed` and `resolved`. All daemon diagnostics use space-separated `key=value` fields, `time` as Unix microseconds, and `level` and `event` fields. It does not repeat the line for scans while the state is unchanged. A local decision still appears on standard output and in the optional scan log. An optional scan log path records `barcode=... result=...` on a buffered, long-lived file descriptor. Use `scripts/scan-syscalls.sh` and `scripts/scan-latency.sh` in the build container to inspect system calls and latency; see the [measurements](docs/perf/scan-syscalls.md).
@@ -58,5 +60,4 @@ Tickets in this repository are synthetic; generate them with `tools/gen_tickets.
 
 ## Documents
 
-See [scanner supervision](docs/debugging/scanner-supervision.md).
-See the [simulator protocol](docs/device/simulator-protocol.md), [Gate 3 crash investigation](docs/debugging/gate3-crash.md) and [team](docs/team.md).
+See [scanner supervision](docs/debugging/scanner-supervision.md), [lock order](docs/concurrency/lock-order.md), the [simulator protocol](docs/device/simulator-protocol.md), [Gate 3 crash investigation](docs/debugging/gate3-crash.md) and [team](docs/team.md).
