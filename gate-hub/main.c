@@ -295,13 +295,6 @@ int main(int argc, char **argv) {
         gate_log_errno("setsockopt");
         goto finish;
     }
-    struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons((uint16_t)port)};
-    address.sin_addr.s_addr = htonl(0x7f000001U);
-    if (bind(listener, (struct sockaddr *)&address, sizeof address) != 0 ||
-        listen(listener, 128) != 0) {
-        gate_log_errno("bind_listen");
-        goto finish;
-    }
     bool pooled = strcmp(argv[3], "pool") == 0;
     if (pooled) {
         if (queue_init(&owner.work) != 0) {
@@ -323,6 +316,13 @@ int main(int argc, char **argv) {
                 goto finish;
             }
         }
+    }
+    struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons((uint16_t)port)};
+    address.sin_addr.s_addr = htonl(0x7f000001U);
+    if (bind(listener, (struct sockaddr *)&address, sizeof address) != 0 ||
+        listen(listener, 128) != 0) {
+        gate_log_errno("bind_listen");
+        goto finish;
     }
     printf("listening=127.0.0.1:%ld mode=%s workers=%d queue=%d\n", port, argv[3],
            pooled ? WORKERS : 0, pooled ? QUEUE_SIZE : 0);
@@ -369,9 +369,6 @@ int main(int argc, char **argv) {
 finish:
     if (listener >= 0)
         (void)close(listener);
-    for (size_t i = 0; i < owner.initialized; ++i)
-        admission_destroy(&owner.entries[i]);
-    free(owner.entries);
-    gate_store_free(&owner.store);
-    return 1;
+    /* Keep worker-owned state live until process exit. */
+    exit(1);
 }
