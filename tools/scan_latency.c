@@ -2,6 +2,7 @@
 #include <errno.h>
 #include <inttypes.h>
 #include <math.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,8 +27,8 @@ static double percentile(const double *x, size_t n, double p) {
     return x[i < n ? i : n - 1];
 }
 int main(int argc, char **argv) {
-    if (argc != 5) {
-        fprintf(stderr, "usage: scan_latency GATED TICKETS LOG N\n");
+    if (argc < 5 || argc > 6) {
+        fprintf(stderr, "usage: scan_latency GATED TICKETS LOG N [inline|background]\n");
         return 2;
     }
     char *end = NULL;
@@ -57,7 +58,10 @@ int main(int argc, char **argv) {
         close(input[1]);
         close(output[0]);
         close(output[1]);
-        execl(argv[1], argv[1], argv[2], argv[3], (char *)NULL);
+        if (argc == 6)
+            execl(argv[1], argv[1], argv[2], argv[3], argv[5], (char *)NULL);
+        else
+            execl(argv[1], argv[1], argv[2], argv[3], (char *)NULL);
         _exit(127);
     }
     close(input[0]);
@@ -69,6 +73,10 @@ int main(int argc, char **argv) {
     }
     char reply[32];
     for (unsigned long i = 0; i < count; ++i) {
+        if (argc == 6 && i == count / 4 && kill(child, SIGHUP) != 0) {
+            perror("kill");
+            return 1;
+        }
         double start = now_us();
         if (fprintf(to, "GP-%012lu\n", i) < 0 || fflush(to) != 0 ||
             !fgets(reply, sizeof reply, from)) {

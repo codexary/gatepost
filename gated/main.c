@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -24,6 +25,45 @@ static volatile sig_atomic_t stop_requested;
 static volatile sig_atomic_t reload_requested;
 static volatile sig_atomic_t child_changed;
 static int wake_fd = -1;
+
+static long long elapsed_us(struct timespec start, struct timespec end) {
+    return ((long long)(end.tv_sec - start.tv_sec) * 1000000000LL + end.tv_nsec - start.tv_nsec) /
+           1000;
+}
+
+static int ticket_order(const void *left, const void *right) {
+    const gate_ticket *a = left, *b = right;
+    return strcmp(a->barcode, b->barcode);
+}
+
+/* Rebuild a sorted ticket list and spend CPU on its synthetic index. */
+static int sync_rewrite(const char *source, const char *destination) {
+    gate_store next = {0};
+    if (gate_store_load(&next, source) != 0)
+        return -1;
+    qsort(next.items, next.count, sizeof *next.items, ticket_order);
+    volatile unsigned long index = 0;
+    for (unsigned repeat = 0; repeat < 800; ++repeat)
+        for (size_t i = 0; i < next.count; ++i)
+            for (const unsigned char *p = (const unsigned char *)next.items[i].barcode; *p; ++p)
+                index = index * 33U + *p;
+    (void)index;
+    FILE *output = fopen(destination, "w");
+    if (!output) {
+        gate_store_free(&next);
+        return -1;
+    }
+    int failed = 0;
+    for (size_t i = 0; i < next.count; ++i)
+        if (fprintf(output, "%s\n", next.items[i].barcode) < 0) {
+            failed = 1;
+            break;
+        }
+    if (fclose(output) != 0)
+        failed = 1;
+    gate_store_free(&next);
+    return failed ? -1 : 0;
+}
 
 static void on_signal(int signal_number) {
     int saved_errno = errno;
@@ -259,7 +299,7 @@ int main(int argc, char **argv) {
         outputs_text = "stdout";
     if (!gate_id)
         gate_id = "gate-1";
-    const char *tickets = NULL, *log_path = NULL;
+    const char *tickets = NULL, *log_path = NULL, *sync_mode = NULL;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--scanner") && i + 1 < argc)
             scanner_text = argv[++i];
@@ -275,6 +315,9 @@ int main(int argc, char **argv) {
             tickets = argv[i];
         else if (argv[i][0] != '-' && !log_path)
             log_path = argv[i];
+        else if (argv[i][0] != '-' && !sync_mode &&
+                 (!strcmp(argv[i], "inline") || !strcmp(argv[i], "background")))
+            sync_mode = argv[i];
         else {
             usage();
             return 2;
@@ -314,6 +357,12 @@ int main(int argc, char **argv) {
         gate_log_errno("hub_resolver");
         return 1;
     }
+    if (!sync_mode && log_path &&
+        (!strcmp(log_path, "inline") || !strcmp(log_path, "background"))) {
+        sync_mode = log_path;
+        log_path = NULL;
+    }
+    int background = sync_mode && !strcmp(sync_mode, "background");
     gate_store store = {0};
     if (gate_store_load(&store, tickets) != 0) {
         gate_log_errno("tickets");
@@ -339,6 +388,14 @@ int main(int argc, char **argv) {
             hub_stop(&hub);
         return 1;
     }
+    char sync_path[] = "/tmp/gatepost-sync-XXXXXX";
+    int sync_fd = mkstemp(sync_path);
+    if (sync_fd < 0 || close(sync_fd) != 0) {
+        perror("mkstemp");
+        return 1;
+    }
+    pid_t sync_pid = -1;
+    int sync_pending = 0;
     int wake[2];
     if (pipe2(wake, O_NONBLOCK | O_CLOEXEC) != 0) {
         gate_log_errno("pipe");
@@ -437,8 +494,37 @@ int main(int argc, char **argv) {
             }
             if (reload_requested) {
                 reload_requested = 0;
-                if (gate_store_load(&store, tickets) != 0)
-                    gate_log_errno("ticket_reload");
+                if (!sync_mode) {
+                    if (gate_store_load(&store, tickets) != 0)
+                        gate_log_errno("ticket_reload");
+                } else if (background) {
+                    if (sync_pid != -1)
+                        sync_pending = 1;
+                    else {
+                        sync_pid = fork();
+                        if (sync_pid == 0) {
+                            if (setpriority(PRIO_PROCESS, 0, 10) != 0)
+                                _exit(1);
+                            gate_log("INFO", "ticket_sync", "state=child_started");
+                            _exit(sync_rewrite(tickets, sync_path) == 0 ? 0 : 1);
+                        }
+                        if (sync_pid < 0)
+                            gate_log_errno("sync_fork");
+                    }
+                } else {
+                    gate_log("INFO", "ticket_sync", "state=inline_started");
+                    struct timespec start, rebuilt, installed;
+                    if (clock_gettime(CLOCK_MONOTONIC, &start) != 0 ||
+                        sync_rewrite(tickets, sync_path) != 0 ||
+                        clock_gettime(CLOCK_MONOTONIC, &rebuilt) != 0 ||
+                        gate_store_load(&store, sync_path) != 0 ||
+                        clock_gettime(CLOCK_MONOTONIC, &installed) != 0)
+                        gate_log_errno("ticket_sync");
+                    else
+                        gate_log("INFO", "ticket_sync",
+                                 "state=inline_complete rebuild_us=%lld install_us=%lld",
+                                 elapsed_us(start, rebuilt), elapsed_us(rebuilt, installed));
+                }
             }
             if (stop_requested)
                 (void)kill(child, SIGTERM);
@@ -461,11 +547,26 @@ int main(int argc, char **argv) {
             if (child_changed) {
                 int status;
                 pid_t reaped;
-                while ((reaped = waitpid(-1, &status, WNOHANG)) > 0)
+                while ((reaped = waitpid(-1, &status, WNOHANG)) > 0) {
                     if (reaped == child) {
                         child_reaped = 1;
                         child_status = status;
                     }
+                    if (reaped == sync_pid) {
+                        sync_pid = -1;
+                        if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+                            if (gate_store_load(&store, sync_path) != 0)
+                                perror("sync install");
+                            else
+                                fprintf(stderr, "sync background complete\n");
+                        } else
+                            fprintf(stderr, "ticket sync failed\n");
+                        if (sync_pending) {
+                            sync_pending = 0;
+                            reload_requested = 1;
+                        }
+                    }
+                }
                 child_changed = 0;
             }
         }
@@ -505,6 +606,12 @@ int main(int argc, char **argv) {
         gate_log_errno("log_close");
         error = 1;
     }
+    if (sync_pid > 0) {
+        (void)kill(sync_pid, SIGTERM);
+        (void)waitpid(sync_pid, NULL, 0);
+    }
+    if (unlink(sync_path) != 0)
+        gate_log_errno("sync_unlink");
     gate_store_free(&store);
     return error || (!done && !stop_requested) ? 1 : 0;
 }
