@@ -75,3 +75,7 @@ add_test(NAME metrics_failure COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_metrics_failure.py $<TARGET_FILE:gate-hub-test>)
 add_test(NAME hub_shutdown COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_hub_shutdown.py $<TARGET_FILE:gate-hub>)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_test(NAME sync_pending COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_SOURCE_DIR}/tests/test_sync_pending.py $<TARGET_FILE:gated>)
+endif()
