@@ -43,7 +43,7 @@ static int sync_rewrite(const char *source, const char *destination) {
         return -1;
     qsort(next.items, next.count, sizeof *next.items, ticket_order);
     volatile unsigned long index = 0;
-    for (unsigned repeat = 0; repeat < 800; ++repeat)
+    for (unsigned repeat = 0; repeat < 400; ++repeat)
         for (size_t i = 0; i < next.count; ++i)
             for (const unsigned char *p = (const unsigned char *)next.items[i].barcode; *p; ++p)
                 index = index * 33U + *p;

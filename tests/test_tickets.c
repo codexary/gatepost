@@ -36,9 +36,27 @@ static void read_error_closes_file(void) {
     }
     TEST_ASSERT_EQUAL_INT(before, open_descriptor_count());
 }
+static void unsorted_reindex(void) {
+    const char *path = "/tmp/gatepost-unsorted-tickets.txt";
+    FILE *f = fopen(path, "w");
+    TEST_ASSERT(f);
+    TEST_ASSERT(fputs("GP-Z\nGP-A\nGP-M\n", f) >= 0);
+    TEST_ASSERT(fclose(f) == 0);
+    gate_store store = {0};
+    TEST_ASSERT(gate_store_load(&store, path) == 0);
+    TEST_ASSERT(gate_store_find(&store, "GP-A"));
+    TEST_ASSERT(gate_store_find(&store, "GP-M"));
+    TEST_ASSERT(gate_store_find(&store, "GP-Z"));
+    TEST_ASSERT(gate_store_use(&store, "GP-M"));
+    TEST_ASSERT(gate_store_load(&store, path) == 0);
+    TEST_ASSERT(!gate_store_use(&store, "GP-M"));
+    gate_store_free(&store);
+    TEST_ASSERT(remove(path) == 0);
+}
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(ticket_flow);
     RUN_TEST(read_error_closes_file);
+    RUN_TEST(unsorted_reindex);
     return UNITY_END();
 }

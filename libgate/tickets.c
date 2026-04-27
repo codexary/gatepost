@@ -3,6 +3,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+static int ticket_order(const void *left, const void *right) {
+    const gate_ticket *a = left, *b = right;
+    return strcmp(a->barcode, b->barcode);
+}
+
 void gate_store_free(gate_store *store) {
     free(store->items);
     *store = (gate_store){0};
@@ -44,15 +49,25 @@ int gate_store_load(gate_store *store, const char *path) {
         gate_store_free(&next);
         return -1;
     }
+    if (next.count > 1)
+        qsort(next.items, next.count, sizeof *next.items, ticket_order);
     gate_store_free(store);
     *store = next;
     return 0;
 }
 
 gate_ticket *gate_store_find(gate_store *store, const char *barcode) {
-    for (size_t i = 0; i < store->count; ++i)
-        if (strcmp(store->items[i].barcode, barcode) == 0)
-            return &store->items[i];
+    size_t low = 0, high = store->count;
+    while (low < high) {
+        size_t middle = low + (high - low) / 2;
+        int comparison = strcmp(store->items[middle].barcode, barcode);
+        if (comparison == 0)
+            return &store->items[middle];
+        if (comparison < 0)
+            low = middle + 1;
+        else
+            high = middle;
+    }
     return NULL;
 }
 

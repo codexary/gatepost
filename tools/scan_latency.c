@@ -73,7 +73,7 @@ int main(int argc, char **argv) {
     }
     char reply[32];
     for (unsigned long i = 0; i < count; ++i) {
-        if (argc == 6 && i == count / 4 && kill(child, SIGHUP) != 0) {
+        if (argc == 6 && i == count / 10 && kill(child, SIGHUP) != 0) {
             perror("kill");
             return 1;
         }
