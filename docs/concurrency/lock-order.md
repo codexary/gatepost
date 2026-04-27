@@ -10,3 +10,6 @@ hold one lock while waiting for the other. `tests/test_lock_order.c` in the
 commit that took the two locks in the opposite order demonstrates that hang, and `scripts/lock-order-helgrind.sh` reports the
 inversion. Admission's per-ticket mutex is never held while acquiring either
 of these locks.
+A lookup or scan first acquires `store_lock`; a scan may then
+acquire a per-ticket admission mutex. No path acquires `store_lock` while
+holding a ticket mutex.

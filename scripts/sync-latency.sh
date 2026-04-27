@@ -13,4 +13,5 @@ printf "cpu.max="; cat /sys/fs/cgroup/cpu.max
 python3 tools/gen_tickets.py 5000 /tmp/sync-tickets.txt
 build/release/scan_latency build/release/gated /tmp/sync-tickets.txt /tmp/sync-inline.log 5000 inline
 build/release/scan_latency build/release/gated /tmp/sync-tickets.txt /tmp/sync-background.log 5000 background
+printf "cpu.stat after runs:\n"; cat /sys/fs/cgroup/cpu.stat
 '

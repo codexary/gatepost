@@ -124,7 +124,12 @@ static void serve(hub *owner, int fd) {
             const char *ticket = line + 7;
             if (!*ticket || strlen(ticket) > GATE_BARCODE_MAX)
                 break;
-            if (send_all(fd, gate_store_find(&owner->store, ticket) ? "FOUND\n" : "MISSING\n") != 0)
+            if (pthread_mutex_lock(&owner->metrics.store_lock) != 0)
+                break;
+            bool found = gate_store_find(&owner->store, ticket) != NULL;
+            if (pthread_mutex_unlock(&owner->metrics.store_lock) != 0)
+                break;
+            if (send_all(fd, found ? "FOUND\n" : "MISSING\n") != 0)
                 break;
         } else if (strncmp(line, "SCAN ", 5) == 0) {
             long long started = timestamp_us(CLOCK_MONOTONIC);
@@ -141,10 +146,14 @@ static void serve(hub *owner, int fd) {
                 log_scan(gate, ticket, "ERROR", started);
                 break;
             }
+            if (pthread_mutex_lock(&owner->metrics.store_lock) != 0)
+                break;
             gate_ticket *found = gate_store_find(&owner->store, ticket);
             admission_result decision =
                 found ? admission_scan(&owner->entries[found - owner->store.items])
                       : ADMISSION_REJECT;
+            if (pthread_mutex_unlock(&owner->metrics.store_lock) != 0)
+                break;
             const char *reply = decision == ADMISSION_ERROR    ? "ERROR\n"
                                 : decision == ADMISSION_ACCEPT ? "ACCEPT\n"
                                                                : "REJECT\n";

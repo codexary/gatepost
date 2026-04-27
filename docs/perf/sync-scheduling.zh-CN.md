@@ -13,13 +13,17 @@ lab container，相对于其他 container，不会在同一 container 内单独�
 
 | 模式 | n | p50 us | p95 us | p99 us | max us |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| inline | 5000 | 25.8 | 33.7 | 61.7 | 53848.8 |
-| background，nice 10 | 5000 | 23.6 | 31.2 | 36.7 | 15446.6 |
+| inline | 5000 | 26.2 | 39.0 | 68.3 | 52404.1 |
+| background，nice 10 | 5000 | 25.0 | 31.2 | 37.8 | 14055.3 |
 
-background child 把这次观察到的最长暂停从 54 ms 降到 15 ms，p95 和 p99
-也较低。安装重建后的 ticket list 仍让 parent 暂停；15 ms 的最大值反映了这项
+background child 把这次观察到的最长暂停从 52 ms 降到 14 ms，p95 和 p99
+也较低。安装重建后的 ticket list 仍让 parent 暂停；14 ms 的最大值反映了这项
 成本。这只是各运行一次，不代表稳定的性能优势。复现脚本是
 `scripts/sync-latency.sh`。
+
+两次运行后，container 报告 `nr_periods=4`、`nr_throttled=1` 和
+`throttled_usec=23529`。这些是 cgroup 的累计值，说明发生过 quota throttling，
+不能指出它影响了哪一次 scan。
 
 `SCHED_FIFO` 会让可运行的 real-time sync thread 优先于普通 scan 工作运行，
 直到它阻塞或主动让出 CPU。CPU-heavy sync 可能使 scan 和运维线程得不到 CPU，
