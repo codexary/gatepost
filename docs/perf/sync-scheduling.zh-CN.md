@@ -2,8 +2,9 @@
 
 # Ticket sync 期间的 scan latency
 
-合成的 5,000 张 ticket list 在第 1,250 次 scan 后收到 SIGHUP，随后排序、重写并
-重新建立 index。重新建立 index 的步骤特意消耗 CPU。两次运行使用同一 release
+合成的 5,000 张 ticket list 在第 500 次 scan 后收到 SIGHUP，随后排序、重写并
+重新建立 index。重新建立 index 的步骤特意消耗 CPU。安装后的 store 按 ticket
+排序并使用 binary-search lookup。两次运行使用同一 release
 build，Linux container 限制为一个 CPU（`cpu.max=100000 100000`）。
 `--cpu-shares=128` 对应 cgroup v2 的 `cpu.weight=21`；这个 weight 作用于整个
 lab container，相对于其他 container，不会在同一 container 内单独提高 scan 的
@@ -12,11 +13,11 @@ lab container，相对于其他 container，不会在同一 container 内单独�
 
 | 模式 | n | p50 us | p95 us | p99 us | max us |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| inline | 5000 | 35.2 | 44.3 | 50.1 | 139794.8 |
-| background，nice 10 | 5000 | 35.6 | 49.8 | 52.5 | 41679.5 |
+| inline | 5000 | 25.8 | 33.7 | 61.7 | 53848.8 |
+| background，nice 10 | 5000 | 23.6 | 31.2 | 36.7 | 15446.6 |
 
-background child 把这次观察到的最长暂停从 140 ms 降到 42 ms，但 p95 和 p99
-略高。安装重建后的 ticket list 仍让 parent 暂停；42 ms 的最大值反映了这项
+background child 把这次观察到的最长暂停从 54 ms 降到 15 ms，p95 和 p99
+也较低。安装重建后的 ticket list 仍让 parent 暂停；15 ms 的最大值反映了这项
 成本。这只是各运行一次，不代表稳定的性能优势。复现脚本是
 `scripts/sync-latency.sh`。
 
