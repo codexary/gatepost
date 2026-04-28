@@ -47,9 +47,9 @@ def main():
             os.kill(daemon.pid, signal.SIGHUP)
             events.wait_line("state=child_started")
             os.kill(daemon.pid, signal.SIGHUP)
-            events.wait_line("sync background complete")
+            events.wait_line("state=background_complete")
             events.wait_line("state=child_started")
-            events.wait_line("sync background complete")
+            events.wait_line("state=background_complete")
         finally:
             daemon.send_signal(signal.SIGTERM)
             daemon.communicate(timeout=10)

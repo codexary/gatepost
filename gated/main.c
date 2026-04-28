@@ -392,7 +392,7 @@ int main(int argc, char **argv) {
     char sync_path[] = "/tmp/gatepost-sync-XXXXXX";
     int sync_fd = mkstemp(sync_path);
     if (sync_fd < 0 || close(sync_fd) != 0) {
-        perror("mkstemp");
+        gate_log_errno("sync_tempfile");
         return 1;
     }
     pid_t sync_pid = -1;
@@ -556,12 +556,17 @@ int main(int argc, char **argv) {
                     if (reaped == sync_pid) {
                         sync_pid = -1;
                         if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
-                            if (gate_store_load(&store, sync_path) != 0)
-                                perror("sync install");
+                            struct timespec start, installed;
+                            if (clock_gettime(CLOCK_MONOTONIC, &start) != 0 ||
+                                gate_store_load(&store, sync_path) != 0 ||
+                                clock_gettime(CLOCK_MONOTONIC, &installed) != 0)
+                                gate_log_errno("sync_install");
                             else
-                                fprintf(stderr, "sync background complete\n");
+                                gate_log("INFO", "ticket_sync",
+                                         "state=background_complete install_us=%lld",
+                                         elapsed_us(start, installed));
                         } else
-                            fprintf(stderr, "ticket sync failed\n");
+                            gate_log("ERROR", "ticket_sync", "state=failed");
                         if (sync_pending) {
                             sync_pending = 0;
                             reload_requested = 1;
