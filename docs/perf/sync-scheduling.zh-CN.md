@@ -8,21 +8,21 @@
 build，Linux container 限制为一个 CPU（`cpu.max=100000 100000`）。
 `--cpu-shares=128` 对应 cgroup v2 的 `cpu.weight=21`；这个 weight 作用于整个
 lab container，相对于其他 container，不会在同一 container 内单独提高 scan 的
-优先级。background child 使用 `setpriority(PRIO_PROCESS, 0, 10)`，日志确认
-`nice=10`。host kernel 为 `7.0.14-linuxkit`（arm64 Docker Desktop VM）。
+优先级。后台子进程使用 `setpriority(PRIO_PROCESS, 0, 10)`。测量环境为
+Apple 芯片上的 aarch64 Docker Desktop 虚拟机，内核为 `7.0.14-linuxkit`。
 
 | 模式 | n | p50 us | p95 us | p99 us | max us |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| inline | 5000 | 10.9 | 122.2 | 288.9 | 55573.4 |
-| background, nice 10 | 5000 | 10.4 | 91.8 | 207.3 | 31349.0 |
+| inline | 5000 | 30.0 | 55.1 | 90.0 | 56749.2 |
+| background, nice 10 | 5000 | 31.2 | 65.2 | 102.9 | 5581.3 |
 
-background child 把这次观察到的最长暂停从 56 ms 降到 31 ms，p95 和 p99
-也较低。安装重建后的 ticket list 仍让 parent 暂停；31 ms 的最大值反映了这项
+后台子进程把这次观察到的最长暂停从 56.7 ms 降到 5.6 ms，但 p95 和 p99
+略高。安装重建后的票单仍让主进程暂停；5.6 ms 的最大值反映了这项
 成本。这只是各运行一次，不代表稳定的性能优势。复现脚本是
 `scripts/sync-latency.sh`。
 
-两次运行后，container 报告 `nr_periods=7`、`nr_throttled=1` 和
-`throttled_usec=62242`。这些是 cgroup 的累计值，说明发生过 quota throttling，
+两次运行后，容器报告 `nr_periods=8`、`nr_throttled=1` 和
+`throttled_usec=11228`。这些是 cgroup 的累计值，说明发生过配额节流，
 不能指出它影响了哪一次 scan。
 
 `SCHED_FIFO` 会让可运行的 real-time sync thread 优先于普通 scan 工作运行，
