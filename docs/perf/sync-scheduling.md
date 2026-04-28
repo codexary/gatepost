@@ -14,17 +14,17 @@ The background child used `setpriority(PRIO_PROCESS, 0, 10)`; the log confirmed
 
 | mode | n | p50 us | p95 us | p99 us | max us |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| inline | 5000 | 26.2 | 39.0 | 68.3 | 52404.1 |
-| background, nice 10 | 5000 | 25.0 | 31.2 | 37.8 | 14055.3 |
+| inline | 5000 | 10.9 | 122.2 | 288.9 | 55573.4 |
+| background, nice 10 | 5000 | 10.4 | 91.8 | 207.3 | 31349.0 |
 
-The background child reduced the worst observed pause from 52 ms to 14 ms.
+The background child reduced the worst observed pause from 56 ms to 31 ms.
 Its p95 and p99 were also lower in this run. Installing the rebuilt list
-still pauses the parent; the 14 ms maximum shows that cost has not gone away.
+still pauses the parent; the 31 ms maximum shows that cost has not gone away.
 These are single runs, not a claim of repeatable superiority. The script is
 `scripts/sync-latency.sh`.
 
-The container reported `nr_periods=4`, `nr_throttled=1`, and
-`throttled_usec=23529` after both runs. These are cumulative cgroup values;
+The container reported `nr_periods=7`, `nr_throttled=1`, and
+`throttled_usec=62242` after both runs. These are cumulative cgroup values;
 they show quota throttling occurred, not which scan it affected.
 
 `SCHED_FIFO` would let a runnable real-time sync thread outrank normal scan
