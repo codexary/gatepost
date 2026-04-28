@@ -41,7 +41,8 @@ static int sync_rewrite(const char *source, const char *destination) {
     gate_store next = {0};
     if (gate_store_load(&next, source) != 0)
         return -1;
-    qsort(next.items, next.count, sizeof *next.items, ticket_order);
+    if (next.count > 0)
+        qsort(next.items, next.count, sizeof *next.items, ticket_order);
     volatile unsigned long index = 0;
     for (unsigned repeat = 0; repeat < 400; ++repeat)
         for (size_t i = 0; i < next.count; ++i)
