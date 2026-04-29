@@ -78,6 +78,8 @@ add_test(NAME hub_shutdown COMMAND ${Python3_EXECUTABLE}
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_test(NAME sync_pending COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_SOURCE_DIR}/tests/test_sync_pending.py $<TARGET_FILE:gated>)
+  add_test(NAME sync_reap COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_SOURCE_DIR}/tests/test_sync_reap.py $<TARGET_FILE:gated>)
   add_test(NAME sync_empty COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_SOURCE_DIR}/tests/test_sync_empty.py $<TARGET_FILE:gated>)
 endif()
