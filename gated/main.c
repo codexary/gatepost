@@ -555,6 +555,8 @@ int main(int argc, char **argv) {
                 (void)kill(child, SIGTERM);
             }
             if (child_changed) {
+                /* Clear first so a SIGCHLD during draining remains pending. */
+                child_changed = 0;
                 int status;
                 pid_t reaped;
                 while ((reaped = waitpid(-1, &status, WNOHANG)) > 0) {
@@ -582,7 +584,6 @@ int main(int argc, char **argv) {
                         }
                     }
                 }
-                child_changed = 0;
             }
         }
         close(stream);
