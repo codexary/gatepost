@@ -53,10 +53,31 @@ static void unsorted_reindex(void) {
     gate_store_free(&store);
     TEST_ASSERT(remove(path) == 0);
 }
+static void sorted_and_duplicate_lists(void) {
+    const char *path = "/tmp/gatepost-sorted-tickets.txt";
+    FILE *file = fopen(path, "w");
+    TEST_ASSERT_NOT_NULL(file);
+    TEST_ASSERT(fputs("GP-A\nGP-M\nGP-Z\n", file) >= 0);
+    TEST_ASSERT_EQUAL_INT(0, fclose(file));
+    gate_store store = {0};
+    TEST_ASSERT_EQUAL_INT(0, gate_store_load(&store, path));
+    TEST_ASSERT_EQUAL_STRING("GP-A", store.items[0].barcode);
+    TEST_ASSERT_EQUAL_STRING("GP-Z", store.items[2].barcode);
+    file = fopen(path, "w");
+    TEST_ASSERT_NOT_NULL(file);
+    TEST_ASSERT(fputs("GP-Z\nGP-A\nGP-A\n", file) >= 0);
+    TEST_ASSERT_EQUAL_INT(0, fclose(file));
+    TEST_ASSERT(gate_store_load(&store, path) != 0);
+    TEST_ASSERT_EQUAL_INT(3, (int)store.count);
+    TEST_ASSERT_NOT_NULL(gate_store_find(&store, "GP-M"));
+    gate_store_free(&store);
+    TEST_ASSERT_EQUAL_INT(0, remove(path));
+}
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(ticket_flow);
     RUN_TEST(read_error_closes_file);
     RUN_TEST(unsorted_reindex);
+    RUN_TEST(sorted_and_duplicate_lists);
     return UNITY_END();
 }

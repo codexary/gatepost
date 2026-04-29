@@ -31,26 +31,27 @@ static long long elapsed_us(struct timespec start, struct timespec end) {
            1000;
 }
 
-static int ticket_order(const void *left, const void *right) {
-    const gate_ticket *a = left, *b = right;
-    return strcmp(a->barcode, b->barcode);
-}
-
-/* Rebuild a sorted ticket list and spend CPU on its synthetic index. */
+/* Validate and atomically install a sorted ticket list. */
 static int sync_rewrite(const char *source, const char *destination) {
     gate_store next = {0};
     if (gate_store_load(&next, source) != 0)
         return -1;
-    if (next.count > 0)
-        qsort(next.items, next.count, sizeof *next.items, ticket_order);
-    volatile unsigned long index = 0;
-    for (unsigned repeat = 0; repeat < 400; ++repeat)
-        for (size_t i = 0; i < next.count; ++i)
-            for (const unsigned char *p = (const unsigned char *)next.items[i].barcode; *p; ++p)
-                index = index * 33U + *p;
-    (void)index;
-    FILE *output = fopen(destination, "w");
+    size_t length = strlen(destination);
+    char *temporary = malloc(length + sizeof ".XXXXXX");
+    if (!temporary) {
+        gate_store_free(&next);
+        return -1;
+    }
+    memcpy(temporary, destination, length);
+    memcpy(temporary + length, ".XXXXXX", sizeof ".XXXXXX");
+    int fd = mkstemp(temporary);
+    FILE *output = fd < 0 ? NULL : fdopen(fd, "w");
     if (!output) {
+        if (fd >= 0) {
+            close(fd);
+            unlink(temporary);
+        }
+        free(temporary);
         gate_store_free(&next);
         return -1;
     }
@@ -60,8 +61,15 @@ static int sync_rewrite(const char *source, const char *destination) {
             failed = 1;
             break;
         }
+    if (fflush(output) != 0 || fsync(fd) != 0)
+        failed = 1;
     if (fclose(output) != 0)
         failed = 1;
+    if (!failed && rename(temporary, destination) != 0)
+        failed = 1;
+    if (failed)
+        (void)unlink(temporary);
+    free(temporary);
     gate_store_free(&next);
     return failed ? -1 : 0;
 }
@@ -506,7 +514,8 @@ int main(int argc, char **argv) {
                         if (sync_pid == 0) {
                             if (setpriority(PRIO_PROCESS, 0, 10) != 0)
                                 _exit(1);
-                            gate_log("INFO", "ticket_sync", "state=child_started");
+                            gate_log("INFO", "ticket_sync", "state=child_started pid=%ld",
+                                     (long)getpid());
                             _exit(sync_rewrite(tickets, sync_path) == 0 ? 0 : 1);
                         }
                         if (sync_pid < 0)

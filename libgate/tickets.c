@@ -1,4 +1,5 @@
 #include "tickets.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,10 +19,12 @@ int gate_store_load(gate_store *store, const char *path) {
     if (!file)
         return -1;
     gate_store next = {0};
+    bool sorted = true;
     char line[256];
     while (fgets(line, sizeof line, file)) {
         size_t length = strcspn(line, "\r\n");
         if (length == 0 || length > GATE_BARCODE_MAX || (line[length] == '\0' && !feof(file))) {
+            errno = EINVAL;
             gate_store_free(&next);
             fclose(file);
             return -1;
@@ -40,6 +43,8 @@ int gate_store_load(gate_store *store, const char *path) {
         }
         gate_ticket *ticket = &next.items[next.count++];
         memcpy(ticket->barcode, line, length + 1);
+        if (next.count > 1 && strcmp(next.items[next.count - 2].barcode, line) > 0)
+            sorted = false;
         gate_ticket *previous = gate_store_find(store, line);
         ticket->used = previous ? previous->used : false;
     }
@@ -49,8 +54,15 @@ int gate_store_load(gate_store *store, const char *path) {
         gate_store_free(&next);
         return -1;
     }
-    if (next.count > 1)
+    if (!sorted)
         qsort(next.items, next.count, sizeof *next.items, ticket_order);
+    for (size_t i = 1; i < next.count; ++i) {
+        if (strcmp(next.items[i - 1].barcode, next.items[i].barcode) == 0) {
+            errno = EINVAL;
+            gate_store_free(&next);
+            return -1;
+        }
+    }
     gate_store_free(store);
     *store = next;
     return 0;

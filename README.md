@@ -52,7 +52,7 @@ Exit the container with `exit`. For lights and turnstile movement, use the team'
 
 The hub protects each ticket's admission state with a mutex; a separate atomic CAS mode is used in the admission benchmark. The store lock precedes the statistics lock. A statistics failure is logged but does not undo an admission or change its answer. `scripts/two-gates-race.py`, `scripts/admission-tsan.sh` and `scripts/lock-order-helgrind.sh` reproduce and check the concurrency failures.
 
-On SIGHUP, `gated TICKETS LOG inline|background` rebuilds the ticket list. `inline` pauses scans while rebuilding; `background` builds in a child at nice 10 and installs the result between scans. `scripts/sync-latency.sh` compares their scan latency under a one-CPU limit.
+On SIGHUP, `gated TICKETS LOG inline|background` rebuilds the ticket list. `inline` pauses scans while rebuilding; `background` builds in a child at nice 10 and installs the result between scans. The loader validates each barcode, rejects duplicate barcodes, sorts unsorted input, and skips sorting input already in order. The rebuilt file is written to a temporary file, synced to disk, then renamed into place. `scripts/sync-latency.sh` compares scan latency under a one-CPU limit.
 
 ## Operating it
 

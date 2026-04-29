@@ -52,7 +52,7 @@ time=1775170804235739 level=INFO event=hub_link gate=south state=online
 
 `hub` 用 `mutex` 保护每张票的入场状态；入场性能测试另有基于原子操作 CAS 的模式。票单锁必须先于统计锁获取。统计失败会留下错误日志，但不会撤销已放行的记录，也不会改变扫描结果。`scripts/two-gates-race.py`、`scripts/admission-tsan.sh` 和 `scripts/lock-order-helgrind.sh` 可重现并检查这些并发问题。
 
-收到 SIGHUP 后，`gated TICKETS LOG inline|background` 会重建票单。`inline` 会暂停扫描；`background` 使用 nice 值为 10 的子进程构建，并在两次扫描之间安装。`scripts/sync-latency.sh` 可在单 CPU 限制下比较扫描延迟。
+收到 SIGHUP 后，`gated TICKETS LOG inline|background` 会重建票单。`inline` 会暂停扫描；`background` 使用 nice 值为 10 的子进程构建，并在两次扫描之间安装。载入器会验证条码，拒绝重复条码；乱序票单会排序，已有序的票单则跳过排序。重建结果先写入临时文件并同步到磁盘，再通过重命名安装。`scripts/sync-latency.sh` 可在单 CPU 限制下比较扫描延迟。
 
 ## 运行与排查
 
