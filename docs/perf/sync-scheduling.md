@@ -2,32 +2,30 @@ English | [简体中文](sync-scheduling.zh-CN.md)
 
 # Scan latency during ticket sync
 
-The synthetic 5,000-ticket list is sorted, rewritten and re-indexed after a
-SIGHUP at scan 500 of 5,000. The re-index pass deliberately spends CPU on
-the barcode bytes. The installed store keeps sorted tickets for binary-search
-lookup. Both runs used the same release build in a Linux container
-limited to one CPU (`cpu.max=100000 100000`). `--cpu-shares=128` produced cgroup
-v2 `cpu.weight=21`; this weight applies to the whole lab container relative to
-other containers, so it does not independently prioritize sync within it.
-The background child used `setpriority(PRIO_PROCESS, 0, 10)`.
-Kernel and machine: `7.0.14-linuxkit`, aarch64 Docker Desktop VM on Apple silicon.
+A one-CPU Docker Desktop Linux aarch64 container ran the release build with
+200,000 synthetic tickets in reverse order. The gate scanned the first 5,000
+barcodes and received SIGHUP at scan 500. Rebuilding validates and sorts the
+list, rejects duplicate barcodes, and atomically writes the sorted file. The
+parent checks the sorted result in one pass and skips sorting it again. The two
+modes used the same input and ran once each, sequentially.
 
-| mode | n | p50 us | p95 us | p99 us | max us |
+Kernel: `7.0.14-linuxkit`; machine: Apple silicon host, Docker Desktop Linux
+aarch64. The container reported `cpu.max=100000 100000` and `cpu.weight=21`.
+The latter is the container's weight relative to competing cgroups, not an
+intra-container scheduling setting. The live child process reported
+`child_nice=10` through `/proc/229/stat` during the background run.
+
+| Mode | n | p50 µs | p95 µs | p99 µs | max µs |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| inline | 5000 | 30.0 | 55.1 | 90.0 | 56749.2 |
-| background, nice 10 | 5000 | 31.2 | 65.2 | 102.9 | 5581.3 |
+| Inline | 5000 | 34.2 | 43.2 | 58.0 | 47200.4 |
+| Background | 5000 | 34.7 | 43.5 | 54.0 | 36387.8 |
 
-The background child reduced the worst observed pause from 56.7 ms to 5.6 ms.
-Its p95 and p99 were higher in this run. Installing the rebuilt list still
-pauses the parent; the 5.6 ms maximum shows that cost has not gone away.
-These are single runs, not a claim of repeatable superiority. The script is
-`scripts/sync-latency.sh`.
+The background run had a lower worst observed pause, 36.4 ms versus 47.2 ms.
+The parent still paused to parse and install the sorted list. One run per mode
+does not establish a repeatable latency benefit. Rerun it with
+`sh scripts/sync-latency.sh`.
 
-The container reported `nr_periods=8`, `nr_throttled=1`, and
-`throttled_usec=11228` after both runs. These are cumulative cgroup values;
-they show quota throttling occurred, not which scan it affected.
-
-`SCHED_FIFO` would let a runnable real-time sync thread outrank normal scan
-work until it blocks or yields. A CPU-heavy sync could starve scans and even
-operational threads, contrary to the latency goal. It also normally requires
-elevated privileges unavailable to this lab container, so it was not measured.
+After both runs, `cpu.stat` reported `nr_periods=24`, `nr_throttled=15`, and
+`throttled_usec=8064819`. These are cumulative for the container and cannot
+identify which scan was throttled. A real-time sync policy such as `SCHED_FIFO`
+was not measured; it could preempt scans for long enough to hurt the deadline.
