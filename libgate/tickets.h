@@ -4,7 +4,7 @@
 #include <stddef.h>
 #define GATE_BARCODE_MAX 63
 typedef struct {
-    char barcode[GATE_BARCODE_MAX + 1];
+    char *barcode;
     bool used;
 } gate_ticket;
 typedef struct {

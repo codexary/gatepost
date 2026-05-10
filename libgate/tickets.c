@@ -42,6 +42,12 @@ int gate_store_load(gate_store *store, const char *path) {
             next.capacity = capacity;
         }
         gate_ticket *ticket = &next.items[next.count++];
+        ticket->barcode = malloc(length + 1);
+        if (!ticket->barcode) {
+            gate_store_free(&next);
+            fclose(file);
+            return -1;
+        }
         memcpy(ticket->barcode, line, length + 1);
         if (next.count > 1 && strcmp(next.items[next.count - 2].barcode, line) > 0)
             sorted = false;
