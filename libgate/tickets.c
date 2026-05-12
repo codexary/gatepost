@@ -10,6 +10,8 @@ static int ticket_order(const void *left, const void *right) {
 }
 
 void gate_store_free(gate_store *store) {
+    for (size_t i = 0; i < store->count; ++i)
+        free(store->items[i].barcode);
     free(store->items);
     *store = (gate_store){0};
 }
