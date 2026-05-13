@@ -1,5 +1,6 @@
 #include "tickets.h"
 #include <errno.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,8 +11,7 @@ static int ticket_order(const void *left, const void *right) {
 }
 
 void gate_store_free(gate_store *store) {
-    for (size_t i = 0; i < store->count; ++i)
-        free(store->items[i].barcode);
+    free(store->arena);
     free(store->items);
     *store = (gate_store){0};
 }
@@ -23,6 +23,33 @@ int gate_store_load(gate_store *store, const char *path) {
     gate_store next = {0};
     bool sorted = true;
     char line[256];
+    size_t bytes = 0;
+    while (fgets(line, sizeof line, file)) {
+        size_t length = strcspn(line, "\r\n");
+        if (length == 0 || length > GATE_BARCODE_MAX || (line[length] == '\0' && !feof(file)) ||
+            bytes > SIZE_MAX - length - 1) {
+            fclose(file);
+            return -1;
+        }
+        bytes += length + 1;
+        if (next.capacity == SIZE_MAX / sizeof *next.items) {
+            fclose(file);
+            return -1;
+        }
+        next.capacity++;
+    }
+    if (ferror(file) || fseek(file, 0, SEEK_SET) != 0) {
+        fclose(file);
+        return -1;
+    }
+    next.items = calloc(next.capacity ? next.capacity : 1, sizeof *next.items);
+    next.arena = malloc(bytes ? bytes : 1);
+    if (!next.items || !next.arena) {
+        gate_store_free(&next);
+        fclose(file);
+        return -1;
+    }
+    char *cursor = next.arena;
     while (fgets(line, sizeof line, file)) {
         size_t length = strcspn(line, "\r\n");
         if (length == 0 || length > GATE_BARCODE_MAX || (line[length] == '\0' && !feof(file))) {
@@ -32,27 +59,17 @@ int gate_store_load(gate_store *store, const char *path) {
             return -1;
         }
         line[length] = '\0';
-        if (next.count == next.capacity) {
-            size_t capacity = next.capacity ? next.capacity * 2 : 16;
-            gate_ticket *items = realloc(next.items, capacity * sizeof *items);
-            if (!items) {
-                gate_store_free(&next);
-                fclose(file);
-                return -1;
-            }
-            next.items = items;
-            next.capacity = capacity;
-        }
-        gate_ticket *ticket = &next.items[next.count++];
-        ticket->barcode = malloc(length + 1);
-        if (!ticket->barcode) {
+        if (next.count >= next.capacity || length + 1 > bytes - (size_t)(cursor - next.arena)) {
             gate_store_free(&next);
             fclose(file);
             return -1;
         }
+        gate_ticket *ticket = &next.items[next.count++];
+        ticket->barcode = cursor;
         memcpy(ticket->barcode, line, length + 1);
         if (next.count > 1 && strcmp(next.items[next.count - 2].barcode, line) > 0)
             sorted = false;
+        cursor += length + 1;
         gate_ticket *previous = gate_store_find(store, line);
         ticket->used = previous ? previous->used : false;
     }
