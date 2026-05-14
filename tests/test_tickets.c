@@ -1,7 +1,10 @@
+#define _POSIX_C_SOURCE 200809L
 #include "tickets.h"
 #include "unity.h"
 #include <dirent.h>
+#include <errno.h>
 #include <stdio.h>
+#include <unistd.h>
 void setUp(void) {}
 void tearDown(void) {}
 static void ticket_flow(void) {
@@ -53,6 +56,32 @@ static void unsorted_reindex(void) {
     gate_store_free(&store);
     TEST_ASSERT(remove(path) == 0);
 }
+static void budget_rejects_oversize_file(void) {
+    const char *path = "/tmp/gatepost-oversize-tickets.txt";
+    FILE *file = fopen(path, "wb");
+    TEST_ASSERT_NOT_NULL(file);
+    TEST_ASSERT_EQUAL_INT(0, ftruncate(fileno(file), 128L * 1024L * 1024L));
+    TEST_ASSERT_EQUAL_INT(0, fclose(file));
+    gate_store store = {0};
+    TEST_ASSERT(gate_store_load(&store, path) != 0);
+    TEST_ASSERT_EQUAL_INT(EFBIG, errno);
+    gate_store_free(&store);
+    TEST_ASSERT_EQUAL_INT(0, remove(path));
+}
+static void reload_preserves_admission(void) {
+    const char *path = "/tmp/gatepost-reload-tickets.txt";
+    FILE *file = fopen(path, "wb");
+    TEST_ASSERT_NOT_NULL(file);
+    TEST_ASSERT(fputs("GP-000000000000\n", file) >= 0);
+    TEST_ASSERT_EQUAL_INT(0, fclose(file));
+    gate_store store = {0};
+    TEST_ASSERT_EQUAL_INT(0, gate_store_load(&store, path));
+    TEST_ASSERT(gate_store_use(&store, "GP-000000000000"));
+    TEST_ASSERT_EQUAL_INT(0, gate_store_load(&store, path));
+    TEST_ASSERT(!gate_store_use(&store, "GP-000000000000"));
+    gate_store_free(&store);
+    TEST_ASSERT_EQUAL_INT(0, remove(path));
+}
 static void sorted_and_duplicate_lists(void) {
     const char *path = "/tmp/gatepost-sorted-tickets.txt";
     FILE *file = fopen(path, "w");
@@ -78,6 +107,8 @@ int main(void) {
     RUN_TEST(ticket_flow);
     RUN_TEST(read_error_closes_file);
     RUN_TEST(unsorted_reindex);
+    RUN_TEST(budget_rejects_oversize_file);
+    RUN_TEST(reload_preserves_admission);
     RUN_TEST(sorted_and_duplicate_lists);
     return UNITY_END();
 }

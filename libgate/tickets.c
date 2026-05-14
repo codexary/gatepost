@@ -1,9 +1,11 @@
+#define _POSIX_C_SOURCE 200809L
 #include "tickets.h"
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 static int ticket_order(const void *left, const void *right) {
     const gate_ticket *a = left, *b = right;
@@ -16,75 +18,101 @@ void gate_store_free(gate_store *store) {
     *store = (gate_store){0};
 }
 
+#define GATE_STORE_BUDGET (128u * 1024u * 1024u)
+
 int gate_store_load(gate_store *store, const char *path) {
-    FILE *file = fopen(path, "r");
+    FILE *file = fopen(path, "rb");
     if (!file)
         return -1;
-    gate_store next = {0};
-    bool sorted = true;
-    char line[256];
-    size_t bytes = 0;
-    while (fgets(line, sizeof line, file)) {
-        size_t length = strcspn(line, "\r\n");
-        if (length == 0 || length > GATE_BARCODE_MAX || (line[length] == '\0' && !feof(file)) ||
-            bytes > SIZE_MAX - length - 1) {
-            fclose(file);
-            return -1;
-        }
-        bytes += length + 1;
-        if (next.capacity == SIZE_MAX / sizeof *next.items) {
-            fclose(file);
-            return -1;
-        }
-        next.capacity++;
+    struct stat before, after;
+    int fd = fileno(file);
+    if (fd < 0 || fstat(fd, &before) != 0 || !S_ISREG(before.st_mode) || before.st_size < 0) {
+        fclose(file);
+        errno = EINVAL;
+        return -1;
     }
-    if (ferror(file) || fseek(file, 0, SEEK_SET) != 0) {
+    size_t old_bytes = store->capacity * sizeof *store->items;
+    if (store->arena && store->count)
+        for (size_t i = 0; i < store->count; ++i)
+            old_bytes += strlen(store->items[i].barcode) + 1;
+    if ((uintmax_t)before.st_size >= GATE_STORE_BUDGET ||
+        old_bytes > GATE_STORE_BUDGET - (size_t)before.st_size - 1) {
+        fclose(file);
+        errno = EFBIG;
+        fprintf(stderr, "ticket store exceeds 128 MiB device budget\n");
+        return -1;
+    }
+    size_t bytes = (size_t)before.st_size;
+    char *data = malloc(bytes + 1);
+    if (!data) {
         fclose(file);
         return -1;
     }
-    next.items = calloc(next.capacity ? next.capacity : 1, sizeof *next.items);
-    next.arena = malloc(bytes ? bytes : 1);
-    if (!next.items || !next.arena) {
-        gate_store_free(&next);
-        fclose(file);
-        return -1;
-    }
-    char *cursor = next.arena;
-    while (fgets(line, sizeof line, file)) {
-        size_t length = strcspn(line, "\r\n");
-        if (length == 0 || length > GATE_BARCODE_MAX || (line[length] == '\0' && !feof(file))) {
-            errno = EINVAL;
-            gate_store_free(&next);
-            fclose(file);
-            return -1;
-        }
-        line[length] = '\0';
-        if (next.count >= next.capacity || length + 1 > bytes - (size_t)(cursor - next.arena)) {
-            gate_store_free(&next);
-            fclose(file);
-            return -1;
-        }
-        gate_ticket *ticket = &next.items[next.count++];
-        ticket->barcode = cursor;
-        memcpy(ticket->barcode, line, length + 1);
-        if (next.count > 1 && strcmp(next.items[next.count - 2].barcode, line) > 0)
-            sorted = false;
-        cursor += length + 1;
-        gate_ticket *previous = gate_store_find(store, line);
-        ticket->used = previous ? previous->used : false;
-    }
+    size_t read_bytes = fread(data, 1, bytes, file);
+    int extra = fgetc(file);
     int read_error = ferror(file);
+    int stat_error = fstat(fd, &after);
     int close_error = fclose(file);
-    if (read_error || close_error != 0) {
-        gate_store_free(&next);
+    if (read_bytes != bytes || extra != EOF || read_error || stat_error || close_error ||
+        before.st_size != after.st_size || before.st_mtim.tv_sec != after.st_mtim.tv_sec ||
+        before.st_mtim.tv_nsec != after.st_mtim.tv_nsec) {
+        free(data);
+        errno = EAGAIN;
         return -1;
+    }
+    data[bytes] = '\0';
+    size_t count = 0;
+    for (size_t start = 0; start < bytes;) {
+        size_t end = start;
+        while (end < bytes && data[end] != '\n')
+            ++end;
+        size_t length = end - start;
+        if (length && data[start + length - 1] == '\r')
+            --length;
+        if (!length || length > GATE_BARCODE_MAX || memchr(data + start, '\0', length)) {
+            free(data);
+            errno = EINVAL;
+            return -1;
+        }
+        ++count;
+        start = end < bytes ? end + 1 : bytes;
+    }
+    size_t slots = count ? count : 1;
+    if (slots > (GATE_STORE_BUDGET - old_bytes - bytes - 1) / sizeof(gate_ticket)) {
+        free(data);
+        errno = EFBIG;
+        fprintf(stderr, "ticket store exceeds 128 MiB device budget\n");
+        return -1;
+    }
+    gate_store next = {.arena = data, .capacity = slots};
+    bool sorted = true;
+    next.items = calloc(slots, sizeof *next.items);
+    if (!next.items) {
+        free(data);
+        return -1;
+    }
+    for (size_t start = 0; start < bytes;) {
+        size_t end = start;
+        while (end < bytes && data[end] != '\n')
+            ++end;
+        size_t length = end - start;
+        if (length && data[start + length - 1] == '\r')
+            --length;
+        data[start + length] = '\0';
+        gate_ticket *ticket = &next.items[next.count++];
+        ticket->barcode = data + start;
+        if (next.count > 1 && strcmp(next.items[next.count - 2].barcode, ticket->barcode) > 0)
+            sorted = false;
+        gate_ticket *previous = gate_store_find(store, ticket->barcode);
+        ticket->used = previous ? previous->used : false;
+        start = end < bytes ? end + 1 : bytes;
     }
     if (!sorted)
         qsort(next.items, next.count, sizeof *next.items, ticket_order);
     for (size_t i = 1; i < next.count; ++i) {
         if (strcmp(next.items[i - 1].barcode, next.items[i].barcode) == 0) {
-            errno = EINVAL;
             gate_store_free(&next);
+            errno = EINVAL;
             return -1;
         }
     }
