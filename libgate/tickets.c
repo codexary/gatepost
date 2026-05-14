@@ -18,7 +18,7 @@ void gate_store_free(gate_store *store) {
     *store = (gate_store){0};
 }
 
-#define GATE_STORE_BUDGET (128u * 1024u * 1024u)
+#define GATE_STORE_BUDGET ((size_t)128 * 1024 * 1024)
 
 int gate_store_load(gate_store *store, const char *path) {
     FILE *file = fopen(path, "rb");
