@@ -12,6 +12,7 @@ typedef struct {
     size_t count;
     size_t capacity;
     char *arena;
+    size_t arena_bytes;
 } gate_store;
 int gate_store_load(gate_store *store, const char *path);
 void gate_store_free(gate_store *store);

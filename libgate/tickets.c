@@ -18,7 +18,9 @@ void gate_store_free(gate_store *store) {
     *store = (gate_store){0};
 }
 
+#ifndef GATE_STORE_BUDGET
 #define GATE_STORE_BUDGET ((size_t)128 * 1024 * 1024)
+#endif
 
 int gate_store_load(gate_store *store, const char *path) {
     FILE *file = fopen(path, "rb");
@@ -32,9 +34,12 @@ int gate_store_load(gate_store *store, const char *path) {
         return -1;
     }
     size_t old_bytes = store->capacity * sizeof *store->items;
-    if (store->arena && store->count)
-        for (size_t i = 0; i < store->count; ++i)
-            old_bytes += strlen(store->items[i].barcode) + 1;
+    if (store->arena_bytes > GATE_STORE_BUDGET - old_bytes) {
+        fclose(file);
+        errno = EFBIG;
+        return -1;
+    }
+    old_bytes += store->arena_bytes;
     if ((uintmax_t)before.st_size >= GATE_STORE_BUDGET ||
         old_bytes > GATE_STORE_BUDGET - (size_t)before.st_size - 1) {
         fclose(file);
@@ -84,7 +89,7 @@ int gate_store_load(gate_store *store, const char *path) {
         fprintf(stderr, "ticket store exceeds 128 MiB device budget\n");
         return -1;
     }
-    gate_store next = {.arena = data, .capacity = slots};
+    gate_store next = {.arena = data, .arena_bytes = bytes + 1, .capacity = slots};
     bool sorted = true;
     next.items = calloc(slots, sizeof *next.items);
     if (!next.items) {
