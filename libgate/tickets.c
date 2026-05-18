@@ -44,7 +44,6 @@ int gate_store_load(gate_store *store, const char *path) {
         old_bytes > GATE_STORE_BUDGET - (size_t)before.st_size - 1) {
         fclose(file);
         errno = EFBIG;
-        fprintf(stderr, "ticket store exceeds 128 MiB device budget\n");
         return -1;
     }
     size_t bytes = (size_t)before.st_size;
@@ -86,7 +85,6 @@ int gate_store_load(gate_store *store, const char *path) {
     if (slots > (GATE_STORE_BUDGET - old_bytes - bytes - 1) / sizeof(gate_ticket)) {
         free(data);
         errno = EFBIG;
-        fprintf(stderr, "ticket store exceeds 128 MiB device budget\n");
         return -1;
     }
     gate_store next = {.arena = data, .arena_bytes = bytes + 1, .capacity = slots};
