@@ -6,7 +6,14 @@ The synthetic 30,000-ticket churn run cycles through 30,000, 10,000 and 20,000 t
 
 In the first per-barcode version (`feat(gated): allocate barcode records during ticket reload`), each barcode is separately allocated and `gate_store_free` drops the array without freeing its barcodes. LeakSanitizer reported **76 bytes in 13 allocations** from `gate_store_load` in `test_tickets`. Memcheck independently reported **76 bytes in 13 definitely lost blocks**. After the missing free loop was added, Memcheck reported **0 bytes in 0 blocks** and the ASan test suite passed. To reproduce both reports, check out `test(gated): reproduce reload leak with LSan and Memcheck` and run `sh scripts/ticket-leaks.sh`.
 
-With the leak fixed but individual barcode allocations, a previous 30,000-ticket run had RSS **2696, 3892, 4080, 3892 kB** and glibc free space **15, 1750, 1738, 1746 kB**. With one barcode arena per list, a clean-worktree run on kernel `7.0.14-linuxkit`, aarch64 Docker Desktop VM on Apple silicon, measured RSS **2228, 1676, 2376, 3392 kB** and glibc free space **126, 285, 756, 1536 kB** across 30,000, 10,000, 20,000 and 30,000-ticket loads. These are different runs, so the difference is illustrative rather than a controlled comparison. The list builds fully before replacing the old one; peak reload memory includes both lists.
+In one experiment, the individual-allocation version with the leak fixed and the version with one barcode arena per list each ran `memory_churn 21 30000` for 21 reload cycles. Both used the same tool and container image on Docker Desktop on an Apple silicon host (Linux `7.0.14-linuxkit`, aarch64, glibc 2.36). Cycles 0–3 loaded 30,000, 10,000, 20,000 and 30,000 tickets respectively, with these results in kB:
+
+| Allocation strategy | RSS (cycles 0, 1, 2, 3) | glibc free space (cycles 0, 1, 2, 3) |
+| --- | --- | --- |
+| Individual allocations, leak fixed | 2696, 2696, 2852, 3640 | 15, 1050, 756, 1234 |
+| One barcode arena per list | 2216, 1592, 1892, 2832 | 126, 125, 128, 756 |
+
+These are separate runs of the two versions in the same environment, comparing the same cycles and ticket counts; RSS still varies with the machine and allocator state. These samples were taken after each reload and do not measure peak reload memory. The new list builds fully before replacing the old one, so both lists occupy memory during a reload.
 
 For a 512 MiB device, the operating system, scanner, logging and other services need an explicit reserve. Our planning budget is 256 MiB for those consumers, 128 MiB for page cache and transient work, and **128 MiB maximum for `gated`**. This is a planning allocation, not a measured peak guarantee. The 30,000-ticket result fits comfortably; later paging tests test the 500,000-ticket file and its actual working set. A deployment must reject lists or refuse reload when the full new list plus the old one would exceed the gate's 128 MiB cgroup limit.
 
