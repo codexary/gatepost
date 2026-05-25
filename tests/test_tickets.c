@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#include "mapped.h"
 #include "tickets.h"
 #include "unity.h"
 #include <dirent.h>
@@ -102,6 +103,27 @@ static void sorted_and_duplicate_lists(void) {
     gate_store_free(&store);
     TEST_ASSERT_EQUAL_INT(0, remove(path));
 }
+static void mapped_lookup(void) {
+    const char *path = "/tmp/gatepost-test-mapped.gpb";
+    FILE *f = fopen(path, "wb");
+    TEST_ASSERT(f);
+    unsigned char header[32] = {'G', 'P', 'S', 'T', '0', '0', '0', '1', 2,
+                                0,   0,   0,   0,   0,   0,   0,   128};
+    unsigned char first[128] = "GP-A", second[128] = "GP-Z";
+    TEST_ASSERT(fwrite(header, 1, sizeof header, f) == sizeof header);
+    TEST_ASSERT(fwrite(first, 1, sizeof first, f) == sizeof first);
+    TEST_ASSERT(fwrite(second, 1, sizeof second, f) == sizeof second);
+    TEST_ASSERT(fclose(f) == 0);
+    gate_mapped mapped = {0};
+    TEST_ASSERT(gate_mapped_open(&mapped, path, false) == 0);
+    TEST_ASSERT(mapped.count == 2);
+    TEST_ASSERT(gate_mapped_use(&mapped, "GP-Z"));
+    TEST_ASSERT(!gate_mapped_use(&mapped, "GP-Z"));
+    TEST_ASSERT(gate_mapped_use(&mapped, "GP-A"));
+    TEST_ASSERT(!gate_mapped_use(&mapped, "GP-X"));
+    gate_mapped_close(&mapped);
+    TEST_ASSERT(remove(path) == 0);
+}
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(ticket_flow);
@@ -110,5 +132,6 @@ int main(void) {
     RUN_TEST(budget_rejects_oversize_file);
     RUN_TEST(reload_preserves_admission);
     RUN_TEST(sorted_and_duplicate_lists);
+    RUN_TEST(mapped_lookup);
     return UNITY_END();
 }

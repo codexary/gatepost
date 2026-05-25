@@ -3,6 +3,7 @@
 #include "device.h"
 #include "hub.h"
 #include "log.h"
+#include "mapped.h"
 #include "tickets.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -187,8 +188,8 @@ static int barcode_valid(const char *barcode) {
     return 1;
 }
 
-static int process_record(int fd, gate_store *store, FILE *log, device_outputs *outputs,
-                          hub_endpoint *hub, unsigned hold_ms) {
+static int process_record(int fd, gate_store *store, gate_mapped *mapped, FILE *log,
+                          device_outputs *outputs, hub_endpoint *hub, unsigned hold_ms) {
     unsigned char header[2];
     int result = read_full(fd, header, sizeof header);
     if (result <= 0)
@@ -200,9 +201,12 @@ static int process_record(int fd, gate_store *store, FILE *log, device_outputs *
     if (size && read_full(fd, barcode, size) != 1)
         return -1;
     barcode[size] = '\0';
-    gate_ticket *ticket = barcode_valid(barcode) ? gate_store_find(store, barcode) : NULL;
+    gate_ticket *ticket =
+        barcode_valid(barcode) && !mapped->map ? gate_store_find(store, barcode) : NULL;
+    int known = barcode_valid(barcode) &&
+                (mapped->map ? gate_mapped_contains(mapped, barcode) : ticket != NULL);
     int accepted = 0;
-    if (ticket) {
+    if (known) {
         if (hub) {
             int remote = hub_scan(hub, barcode);
             if (remote >= 0) {
@@ -213,7 +217,10 @@ static int process_record(int fd, gate_store *store, FILE *log, device_outputs *
                 if (device_outputs_network(outputs, 1) != 0)
                     return -1;
                 accepted = remote;
-                ticket->used = true;
+                if (mapped->map)
+                    (void)gate_mapped_use(mapped, barcode);
+                else
+                    ticket->used = true;
             } else {
                 if (hub->link_state != -1) {
                     gate_log("WARN", "hub_link", "gate=%s state=offline reason=%s", hub->gate_id,
@@ -222,10 +229,12 @@ static int process_record(int fd, gate_store *store, FILE *log, device_outputs *
                 }
                 if (device_outputs_network(outputs, 0) != 0)
                     return -1;
-                accepted = gate_store_use(store, barcode);
+                accepted =
+                    mapped->map ? gate_mapped_use(mapped, barcode) : gate_store_use(store, barcode);
             }
         } else
-            accepted = gate_store_use(store, barcode);
+            accepted =
+                mapped->map ? gate_mapped_use(mapped, barcode) : gate_store_use(store, barcode);
     }
     if (log && fprintf(log, "barcode=%s result=%s\n", barcode, accepted ? "ACCEPT" : "REJECT") < 0)
         return -1;
@@ -373,7 +382,11 @@ int main(int argc, char **argv) {
     }
     int background = sync_mode && !strcmp(sync_mode, "background");
     gate_store store = {0};
-    if (gate_store_load(&store, tickets) != 0) {
+    gate_mapped mapped = {0};
+    size_t path_length = strlen(tickets);
+    int binary = path_length >= 4 && strcmp(tickets + path_length - 4, ".gpb") == 0;
+    if ((binary ? gate_mapped_open(&mapped, tickets, false) : gate_store_load(&store, tickets)) !=
+        0) {
         gate_log_errno("tickets");
         if (hub_text)
             hub_stop(&hub);
@@ -503,7 +516,15 @@ int main(int argc, char **argv) {
             }
             if (reload_requested) {
                 reload_requested = 0;
-                if (!sync_mode) {
+                if (binary) {
+                    gate_mapped next = {0};
+                    if (gate_mapped_open(&next, tickets, false) != 0)
+                        perror("ticket reload");
+                    else {
+                        gate_mapped_close(&mapped);
+                        mapped = next;
+                    }
+                } else if (!sync_mode) {
                     if (gate_store_load(&store, tickets) != 0)
                         gate_log_errno("ticket_reload");
                 } else if (background) {
@@ -539,8 +560,8 @@ int main(int argc, char **argv) {
             if (stop_requested)
                 (void)kill(child, SIGTERM);
             if (fds[0].revents) {
-                int result =
-                    process_record(stream, &store, log, &outputs, hub_text ? &hub : NULL, hold_ms);
+                int result = process_record(stream, &store, &mapped, log, &outputs,
+                                            hub_text ? &hub : NULL, hold_ms);
                 if (result == 0)
                     eof = 1;
                 else if (result < 0) {
@@ -629,5 +650,6 @@ int main(int argc, char **argv) {
     if (unlink(sync_path) != 0)
         gate_log_errno("sync_unlink");
     gate_store_free(&store);
+    gate_mapped_close(&mapped);
     return error || (!done && !stop_requested) ? 1 : 0;
 }

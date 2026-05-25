@@ -1,0 +1,132 @@
+#define _POSIX_C_SOURCE 200809L
+#include "mapped.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define HEADER_SIZE 32U
+#define RECORD_SIZE 128U
+
+static uint64_t read_le64(const unsigned char *p) {
+    uint64_t n = 0;
+    for (unsigned i = 0; i < 8; ++i)
+        n |= (uint64_t)p[i] << (8 * i);
+    return n;
+}
+
+int gate_mapped_open(gate_mapped *store, const char *path, bool drop_cache) {
+    int fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return -1;
+    unsigned char header[HEADER_SIZE];
+    ssize_t got = pread(fd, header, sizeof header, 0);
+    struct stat st;
+    if (got < 0 || fstat(fd, &st) != 0) {
+        int error = errno;
+        close(fd);
+        errno = error;
+        return -1;
+    }
+    if (got != (ssize_t)sizeof header || memcmp(header, "GPST0001", 8) != 0 ||
+        header[16] != RECORD_SIZE || header[17] != 0 || header[18] != 0 || header[19] != 0) {
+        close(fd);
+        errno = EINVAL;
+        return -1;
+    }
+    uint64_t count = read_le64(header + 8);
+    if (count > (SIZE_MAX - HEADER_SIZE) / RECORD_SIZE ||
+        st.st_size != (off_t)(HEADER_SIZE + count * RECORD_SIZE)) {
+        close(fd);
+        errno = EINVAL;
+        return -1;
+    }
+#ifdef POSIX_FADV_DONTNEED
+    if (drop_cache) {
+        /* posix_fadvise returns its error number and leaves errno alone. */
+        int error = posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+        if (error != 0) {
+            close(fd);
+            errno = error;
+            return -1;
+        }
+    }
+#else
+    (void)drop_cache;
+#endif
+    size_t length = HEADER_SIZE + (size_t)count * RECORD_SIZE;
+    const unsigned char *map = mmap(NULL, length, PROT_READ, MAP_PRIVATE, fd, 0);
+    int close_result = close(fd);
+    if (map == MAP_FAILED)
+        return -1;
+    if (close_result != 0) {
+        munmap((void *)map, length);
+        return -1;
+    }
+    unsigned char *used = calloc(((size_t)count + 7) / 8, 1);
+    if (!used) {
+        munmap((void *)map, length);
+        return -1;
+    }
+    *store = (gate_mapped){.map = map, .length = length, .count = (size_t)count, .used = used};
+    return 0;
+}
+
+void gate_mapped_close(gate_mapped *store) {
+    if (store->map)
+        (void)munmap((void *)store->map, store->length);
+    free(store->used);
+    *store = (gate_mapped){0};
+}
+
+bool gate_mapped_contains(const gate_mapped *store, const char *barcode) {
+    if (strlen(barcode) >= 32)
+        return false;
+    size_t low = 0, high = store->count;
+    while (low < high) {
+        size_t middle = low + (high - low) / 2;
+        const char *key = (const char *)(store->map + HEADER_SIZE + middle * RECORD_SIZE);
+        int order = strcmp(key, barcode);
+        if (order == 0)
+            return true;
+        if (order < 0)
+            low = middle + 1;
+        else
+            high = middle;
+    }
+    return false;
+}
+
+bool gate_mapped_use(gate_mapped *store, const char *barcode) {
+    if (strlen(barcode) >= 32)
+        return false;
+    size_t low = 0, high = store->count;
+    while (low < high) {
+        size_t middle = low + (high - low) / 2;
+        const char *key = (const char *)(store->map + HEADER_SIZE + middle * RECORD_SIZE);
+        int order = strcmp(key, barcode);
+        if (order == 0) {
+            unsigned char bit = (unsigned char)(1U << (middle % 8));
+            if (store->used[middle / 8] & bit)
+                return false;
+            store->used[middle / 8] |= bit;
+            return true;
+        }
+        if (order < 0)
+            low = middle + 1;
+        else
+            high = middle;
+    }
+    return false;
+}
+
+uint64_t gate_mapped_scan(const gate_mapped *store, size_t stride) {
+    uint64_t sum = 0;
+    for (size_t i = 0; i < store->count; i += stride)
+        sum += store->map[HEADER_SIZE + i * RECORD_SIZE];
+    return sum;
+}
