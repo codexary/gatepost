@@ -94,3 +94,4 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_test(NAME sync_empty COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_SOURCE_DIR}/tests/test_sync_empty.py $<TARGET_FILE:gated>)
 endif()
+add_test(NAME mapped_reload COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_mapped_reload.py $<TARGET_FILE:gated>)
