@@ -83,6 +83,25 @@ void gate_mapped_close(gate_mapped *store) {
     *store = (gate_mapped){0};
 }
 
+void gate_mapped_carry_used(gate_mapped *next, const gate_mapped *previous) {
+    size_t old_index = 0, new_index = 0;
+    while (old_index < previous->count && new_index < next->count) {
+        const char *old_key = (const char *)(previous->map + HEADER_SIZE + old_index * RECORD_SIZE);
+        const char *new_key = (const char *)(next->map + HEADER_SIZE + new_index * RECORD_SIZE);
+        int order = strcmp(old_key, new_key);
+        if (order == 0) {
+            unsigned char bit = (unsigned char)(1U << (old_index % 8));
+            if (previous->used[old_index / 8] & bit)
+                next->used[new_index / 8] |= (unsigned char)(1U << (new_index % 8));
+            ++old_index;
+            ++new_index;
+        } else if (order < 0)
+            ++old_index;
+        else
+            ++new_index;
+    }
+}
+
 bool gate_mapped_contains(const gate_mapped *store, const char *barcode) {
     if (strlen(barcode) >= 32)
         return false;

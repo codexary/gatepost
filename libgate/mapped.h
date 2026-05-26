@@ -11,6 +11,7 @@ typedef struct {
 } gate_mapped;
 int gate_mapped_open(gate_mapped *store, const char *path, bool drop_cache);
 void gate_mapped_close(gate_mapped *store);
+void gate_mapped_carry_used(gate_mapped *next, const gate_mapped *previous);
 bool gate_mapped_contains(const gate_mapped *store, const char *barcode);
 bool gate_mapped_use(gate_mapped *store, const char *barcode);
 uint64_t gate_mapped_scan(const gate_mapped *store, size_t stride);

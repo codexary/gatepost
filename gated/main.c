@@ -521,6 +521,7 @@ int main(int argc, char **argv) {
                     if (gate_mapped_open(&next, tickets, false) != 0)
                         perror("ticket reload");
                     else {
+                        gate_mapped_carry_used(&next, &mapped);
                         gate_mapped_close(&mapped);
                         mapped = next;
                     }
