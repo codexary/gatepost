@@ -5,6 +5,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 void setUp(void) {}
 void tearDown(void) {}
@@ -124,6 +125,35 @@ static void mapped_lookup(void) {
     gate_mapped_close(&mapped);
     TEST_ASSERT(remove(path) == 0);
 }
+static void mapped_rejects_bad_records(void) {
+    const char *path = "/tmp/gatepost-bad-mapped.gpb";
+    unsigned char header[32] = {'G', 'P', 'S', 'T', '0', '0', '0', '1', 2,
+                                0,   0,   0,   0,   0,   0,   0,   128};
+    unsigned char first[128] = "GP-Z", second[128] = "GP-A";
+    FILE *file = fopen(path, "wb");
+    TEST_ASSERT_NOT_NULL(file);
+    TEST_ASSERT_EQUAL_UINT(sizeof header, fwrite(header, 1, sizeof header, file));
+    TEST_ASSERT_EQUAL_UINT(sizeof first, fwrite(first, 1, sizeof first, file));
+    TEST_ASSERT_EQUAL_UINT(sizeof second, fwrite(second, 1, sizeof second, file));
+    TEST_ASSERT_EQUAL_INT(0, fclose(file));
+    gate_mapped mapped = {0};
+    TEST_ASSERT(gate_mapped_open(&mapped, path, false) != 0);
+    TEST_ASSERT_EQUAL_INT(EINVAL, errno);
+    gate_mapped_close(&mapped);
+    memset(first, 'X', 32);
+    memset(second, 0, 32);
+    memcpy(second, "GP-Z", 5);
+    file = fopen(path, "wb");
+    TEST_ASSERT_NOT_NULL(file);
+    TEST_ASSERT_EQUAL_UINT(sizeof header, fwrite(header, 1, sizeof header, file));
+    TEST_ASSERT_EQUAL_UINT(sizeof first, fwrite(first, 1, sizeof first, file));
+    TEST_ASSERT_EQUAL_UINT(sizeof second, fwrite(second, 1, sizeof second, file));
+    TEST_ASSERT_EQUAL_INT(0, fclose(file));
+    TEST_ASSERT(gate_mapped_open(&mapped, path, false) != 0);
+    TEST_ASSERT_EQUAL_INT(EINVAL, errno);
+    gate_mapped_close(&mapped);
+    TEST_ASSERT_EQUAL_INT(0, remove(path));
+}
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(ticket_flow);
@@ -133,5 +163,6 @@ int main(void) {
     RUN_TEST(reload_preserves_admission);
     RUN_TEST(sorted_and_duplicate_lists);
     RUN_TEST(mapped_lookup);
+    RUN_TEST(mapped_rejects_bad_records);
     return UNITY_END();
 }

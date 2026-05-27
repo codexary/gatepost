@@ -67,7 +67,17 @@ int gate_mapped_open(gate_mapped *store, const char *path, bool drop_cache) {
         munmap((void *)map, length);
         return -1;
     }
-    unsigned char *used = calloc(((size_t)count + 7) / 8, 1);
+    const char *previous = NULL;
+    for (size_t i = 0; i < (size_t)count; ++i) {
+        const char *key = (const char *)(map + HEADER_SIZE + i * RECORD_SIZE);
+        if (!memchr(key, '\0', 32) || (previous && strcmp(previous, key) >= 0)) {
+            (void)munmap((void *)map, length);
+            errno = EINVAL;
+            return -1;
+        }
+        previous = key;
+    }
+    unsigned char *used = calloc(((size_t)count + 7) / 8 ? ((size_t)count + 7) / 8 : 1, 1);
     if (!used) {
         munmap((void *)map, length);
         return -1;
