@@ -1,3 +1,4 @@
+#define _DEFAULT_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "mapped.h"
 #include <errno.h>
@@ -45,26 +46,10 @@ int gate_mapped_open(gate_mapped *store, const char *path, bool drop_cache) {
         errno = EINVAL;
         return -1;
     }
-#ifdef POSIX_FADV_DONTNEED
-    if (drop_cache) {
-        /* posix_fadvise returns its error number and leaves errno alone. */
-        int error = posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
-        if (error != 0) {
-            close(fd);
-            errno = error;
-            return -1;
-        }
-    }
-#else
-    (void)drop_cache;
-#endif
     size_t length = HEADER_SIZE + (size_t)count * RECORD_SIZE;
     const unsigned char *map = mmap(NULL, length, PROT_READ, MAP_PRIVATE, fd, 0);
-    int close_result = close(fd);
-    if (map == MAP_FAILED)
-        return -1;
-    if (close_result != 0) {
-        munmap((void *)map, length);
+    if (map == MAP_FAILED) {
+        (void)close(fd);
         return -1;
     }
     const char *previous = NULL;
@@ -72,10 +57,33 @@ int gate_mapped_open(gate_mapped *store, const char *path, bool drop_cache) {
         const char *key = (const char *)(map + HEADER_SIZE + i * RECORD_SIZE);
         if (!memchr(key, '\0', 32) || (previous && strcmp(previous, key) >= 0)) {
             (void)munmap((void *)map, length);
+            (void)close(fd);
             errno = EINVAL;
             return -1;
         }
         previous = key;
+    }
+#ifdef POSIX_FADV_DONTNEED
+    if (drop_cache) {
+        /* posix_fadvise returns its error number and leaves errno alone. */
+        int error;
+        if (madvise((void *)map, length, MADV_DONTNEED) != 0)
+            error = errno;
+        else
+            error = posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+        if (error != 0) {
+            (void)munmap((void *)map, length);
+            (void)close(fd);
+            errno = error;
+            return -1;
+        }
+    }
+#else
+    (void)drop_cache;
+#endif
+    if (close(fd) != 0) {
+        (void)munmap((void *)map, length);
+        return -1;
     }
     unsigned char *used = calloc(((size_t)count + 7) / 8 ? ((size_t)count + 7) / 8 : 1, 1);
     if (!used) {
