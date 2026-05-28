@@ -8,10 +8,10 @@ English | [简体中文](ticket-paging.zh-CN.md)
 
 | Phase | No limit: ms / minor / major | 32 MiB: ms / minor / major |
 | --- | ---: | ---: |
-| Cold sparse (every 256th record) | 39.096 / 2 / 1954 | 41.310 / 2 / 1954 |
-| Steady sparse | 0.019 / 0 / 0 | 0.022 / 0 / 0 |
-| First full scan | 22.153 / 995 / 487 | 27.839 / 1004 / 488 |
-| Next full scan | 3.168 / 0 / 0 | 18.293 / 555 / 1 |
-| Fifth steady full scan | 2.768 / 0 / 0 | 13.382 / 555 / 1 |
+| Cold sparse (every 256th record) | 65.552 / 2 / 1954 | 110.915 / 2 / 1954 |
+| Steady sparse | 0.042 / 0 / 0 | 0.045 / 0 / 0 |
+| First full scan | 26.466 / 992 / 487 | 38.475 / 1000 / 488 |
+| Next full scan | 2.388 / 0 / 0 | 32.639 / 558 / 1 |
+| Fifth steady full scan | 3.349 / 0 / 0 | 21.982 / 508 / 256 |
 
-The memory-limited full scans repeatedly fault and take roughly 4–6 times as long as the unrestricted warm scans. Faults and latency vary with host cache state; the script records the kernel and cgroup limit so another run can be compared honestly. The 128-byte layout keeps the barcode at the start for sparse lookup, but the full scan still touches all 64 MB. The gate budget therefore uses a **128 MiB limit with headroom**, not 32 MiB, for this list; `madvise` helps describe access patterns but cannot make a 64 MB working set fit into 32 MB.
+The memory-limited full scans repeatedly fault and take several times as long as the unrestricted warm scans. Faults and latency vary with host cache state; the script records the kernel and cgroup limit so another run can be compared honestly. The 128-byte layout keeps the barcode at the start for sparse lookup, but the full scan still touches all 64 MB. The gate budget therefore uses a **128 MiB limit with headroom**, not 32 MiB, for this list; `madvise` helps describe access patterns but cannot make a 64 MB working set fit into 32 MB.
