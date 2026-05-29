@@ -518,7 +518,7 @@ int main(int argc, char **argv) {
                 reload_requested = 0;
                 if (binary) {
                     gate_mapped next = {0};
-                    if (gate_mapped_open(&next, tickets, false) != 0)
+                    if (gate_mapped_open_for_reload(&next, tickets, false, &mapped) != 0)
                         perror("ticket reload");
                     else {
                         gate_mapped_carry_used(&next, &mapped);

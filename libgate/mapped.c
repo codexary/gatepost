@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -12,6 +13,40 @@
 
 #define HEADER_SIZE 32U
 #define RECORD_SIZE 128U
+#define GATE_MAPPED_BUDGET ((size_t)128 * 1024 * 1024)
+
+static int charge_budget(size_t *remaining, size_t bytes) {
+    if (bytes > *remaining) {
+        errno = EFBIG;
+        fprintf(stderr, "ticket store exceeds 128 MiB device budget\n");
+        return -1;
+    }
+    *remaining -= bytes;
+    return 0;
+}
+
+static int check_budget(size_t length, size_t count, const gate_mapped *previous) {
+    size_t remaining = GATE_MAPPED_BUDGET;
+    if (previous && previous->map &&
+        (charge_budget(&remaining, previous->length) != 0 ||
+         charge_budget(&remaining, (previous->count + 7) / 8 ? (previous->count + 7) / 8 : 1) != 0))
+        return -1;
+    if (count > UINT32_MAX - 1 || count > GATE_MAPPED_BUDGET / RECORD_SIZE) {
+        errno = EFBIG;
+        fprintf(stderr, "ticket store exceeds 128 MiB device budget\n");
+        return -1;
+    }
+    if (charge_budget(&remaining, length) != 0 ||
+        charge_budget(&remaining, (count + 7) / 8 ? (count + 7) / 8 : 1) != 0)
+        return -1;
+    size_t capacity = 1;
+    while (capacity < count * 2)
+        capacity *= 2;
+    if (charge_budget(&remaining, capacity * 8) != 0 ||
+        charge_budget(&remaining, (count ? count : 1) * 32) != 0)
+        return -1;
+    return 0;
+}
 
 static uint64_t read_le64(const unsigned char *p) {
     uint64_t n = 0;
@@ -20,7 +55,8 @@ static uint64_t read_le64(const unsigned char *p) {
     return n;
 }
 
-int gate_mapped_open(gate_mapped *store, const char *path, bool drop_cache) {
+int gate_mapped_open_for_reload(gate_mapped *store, const char *path, bool drop_cache,
+                                const gate_mapped *previous) {
     int fd = open(path, O_RDONLY);
     if (fd < 0)
         return -1;
@@ -47,21 +83,25 @@ int gate_mapped_open(gate_mapped *store, const char *path, bool drop_cache) {
         return -1;
     }
     size_t length = HEADER_SIZE + (size_t)count * RECORD_SIZE;
+    if (check_budget(length, (size_t)count, previous) != 0) {
+        (void)close(fd);
+        return -1;
+    }
     const unsigned char *map = mmap(NULL, length, PROT_READ, MAP_PRIVATE, fd, 0);
     if (map == MAP_FAILED) {
         (void)close(fd);
         return -1;
     }
-    const char *previous = NULL;
+    const char *previous_key = NULL;
     for (size_t i = 0; i < (size_t)count; ++i) {
         const char *key = (const char *)(map + HEADER_SIZE + i * RECORD_SIZE);
-        if (!memchr(key, '\0', 32) || (previous && strcmp(previous, key) >= 0)) {
+        if (!memchr(key, '\0', 32) || (previous_key && strcmp(previous_key, key) >= 0)) {
             (void)munmap((void *)map, length);
             (void)close(fd);
             errno = EINVAL;
             return -1;
         }
-        previous = key;
+        previous_key = key;
     }
 #ifdef POSIX_FADV_DONTNEED
     if (drop_cache) {
@@ -92,6 +132,10 @@ int gate_mapped_open(gate_mapped *store, const char *path, bool drop_cache) {
     }
     *store = (gate_mapped){.map = map, .length = length, .count = (size_t)count, .used = used};
     return 0;
+}
+
+int gate_mapped_open(gate_mapped *store, const char *path, bool drop_cache) {
+    return gate_mapped_open_for_reload(store, path, drop_cache, NULL);
 }
 
 void gate_mapped_close(gate_mapped *store) {
