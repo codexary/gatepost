@@ -14,11 +14,11 @@
 #define HEADER_SIZE 32U
 #define RECORD_SIZE 128U
 #define GATE_MAPPED_BUDGET ((size_t)128 * 1024 * 1024)
+#define GATE_ANON_RESERVE ((size_t)64 * 1024 * 1024)
 
 static int charge_budget(size_t *remaining, size_t bytes) {
     if (bytes > *remaining) {
         errno = EFBIG;
-        fprintf(stderr, "ticket store exceeds 128 MiB device budget\n");
         return -1;
     }
     *remaining -= bytes;
@@ -27,23 +27,22 @@ static int charge_budget(size_t *remaining, size_t bytes) {
 
 static int check_budget(size_t length, size_t count, const gate_mapped *previous) {
     size_t remaining = GATE_MAPPED_BUDGET;
+    /* File-backed read-only pages can be reclaimed. Bound virtual mapping size
+       separately; charge only admission state and the reserve to held memory. */
+    if (length > GATE_MAPPED_BUDGET) {
+        errno = EFBIG;
+        return -1;
+    }
+    if (charge_budget(&remaining, GATE_ANON_RESERVE) != 0)
+        return -1;
     if (previous && previous->map &&
-        (charge_budget(&remaining, previous->length) != 0 ||
-         charge_budget(&remaining, (previous->count + 7) / 8 ? (previous->count + 7) / 8 : 1) != 0))
+        charge_budget(&remaining, (previous->count + 7) / 8 ? (previous->count + 7) / 8 : 1) != 0)
         return -1;
     if (count > UINT32_MAX - 1 || count > GATE_MAPPED_BUDGET / RECORD_SIZE) {
         errno = EFBIG;
-        fprintf(stderr, "ticket store exceeds 128 MiB device budget\n");
         return -1;
     }
-    if (charge_budget(&remaining, length) != 0 ||
-        charge_budget(&remaining, (count + 7) / 8 ? (count + 7) / 8 : 1) != 0)
-        return -1;
-    size_t capacity = 1;
-    while (capacity < count * 2)
-        capacity *= 2;
-    if (charge_budget(&remaining, capacity * 8) != 0 ||
-        charge_budget(&remaining, (count ? count : 1) * 32) != 0)
+    if (charge_budget(&remaining, (count + 7) / 8 ? (count + 7) / 8 : 1) != 0)
         return -1;
     return 0;
 }
@@ -139,8 +138,12 @@ int gate_mapped_open(gate_mapped *store, const char *path, bool drop_cache) {
 }
 
 void gate_mapped_close(gate_mapped *store) {
-    if (store->map)
+    if (store->map) {
+        /* This is advisory, but avoids retaining old file-backed pages after
+           the replacement has become the active store. */
+        (void)madvise((void *)store->map, store->length, MADV_DONTNEED);
         (void)munmap((void *)store->map, store->length);
+    }
     free(store->used);
     *store = (gate_mapped){0};
 }

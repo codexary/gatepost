@@ -519,11 +519,13 @@ int main(int argc, char **argv) {
                 if (binary) {
                     gate_mapped next = {0};
                     if (gate_mapped_open_for_reload(&next, tickets, false, &mapped) != 0)
-                        perror("ticket reload");
+                        gate_log_errno("ticket_reload");
                     else {
                         gate_mapped_carry_used(&next, &mapped);
-                        gate_mapped_close(&mapped);
+                        gate_mapped old = mapped;
                         mapped = next;
+                        gate_mapped_close(&old);
+                        gate_log("INFO", "ticket_reload", "state=complete count=%zu", mapped.count);
                     }
                 } else if (!sync_mode) {
                     if (gate_store_load(&store, tickets) != 0)
