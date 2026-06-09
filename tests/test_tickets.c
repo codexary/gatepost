@@ -123,6 +123,13 @@ static void mapped_lookup(void) {
     TEST_ASSERT(gate_mapped_use(&mapped, "GP-A"));
     TEST_ASSERT(!gate_mapped_use(&mapped, "GP-X"));
     gate_mapped_close(&mapped);
+    TEST_ASSERT(gate_mapped_open(&mapped, path, false) == 0);
+    TEST_ASSERT(gate_mapped_build_index(&mapped) == 0);
+    TEST_ASSERT(gate_mapped_use(&mapped, "GP-Z"));
+    TEST_ASSERT(!gate_mapped_use(&mapped, "GP-Z"));
+    TEST_ASSERT(gate_mapped_use(&mapped, "GP-A"));
+    TEST_ASSERT(!gate_mapped_use(&mapped, "GP-X"));
+    gate_mapped_close(&mapped);
     TEST_ASSERT(remove(path) == 0);
 }
 static void mapped_rejects_bad_records(void) {

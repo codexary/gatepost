@@ -410,6 +410,12 @@ int main(int argc, char **argv) {
             hub_stop(&hub);
         return 1;
     }
+    if (binary && gate_mapped_build_index(&mapped) != 0) {
+        fprintf(stderr, "ticket index allocation failed\n");
+        gate_mapped_close(&mapped);
+        gate_store_free(&store);
+        return 1;
+    }
     char sync_path[] = "/tmp/gatepost-sync-XXXXXX";
     int sync_fd = mkstemp(sync_path);
     if (sync_fd < 0 || close(sync_fd) != 0) {
@@ -520,7 +526,10 @@ int main(int argc, char **argv) {
                     gate_mapped next = {0};
                     if (gate_mapped_open_for_reload(&next, tickets, false, &mapped) != 0)
                         gate_log_errno("ticket_reload");
-                    else {
+                    else if (gate_mapped_build_index(&next) != 0) {
+                        gate_log_errno("ticket_index");
+                        gate_mapped_close(&next);
+                    } else {
                         gate_mapped_carry_used(&next, &mapped);
                         gate_mapped old = mapped;
                         mapped = next;
