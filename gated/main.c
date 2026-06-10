@@ -411,7 +411,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     if (binary && gate_mapped_build_index(&mapped) != 0) {
-        fprintf(stderr, "ticket index allocation failed\n");
+        gate_log_errno("ticket_index");
         gate_mapped_close(&mapped);
         gate_store_free(&store);
         return 1;

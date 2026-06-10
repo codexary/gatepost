@@ -125,6 +125,8 @@ static void mapped_lookup(void) {
     gate_mapped_close(&mapped);
     TEST_ASSERT(gate_mapped_open(&mapped, path, false) == 0);
     TEST_ASSERT(gate_mapped_build_index(&mapped) == 0);
+    TEST_ASSERT(gate_mapped_contains(&mapped, "GP-Z"));
+    TEST_ASSERT(!gate_mapped_contains(&mapped, "GP-X"));
     TEST_ASSERT(gate_mapped_use(&mapped, "GP-Z"));
     TEST_ASSERT(!gate_mapped_use(&mapped, "GP-Z"));
     TEST_ASSERT(gate_mapped_use(&mapped, "GP-A"));

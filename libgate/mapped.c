@@ -187,9 +187,13 @@ void gate_mapped_carry_used(gate_mapped *next, const gate_mapped *previous) {
     }
 }
 
+static size_t indexed_find(const gate_mapped *store, const char *barcode);
+
 bool gate_mapped_contains(const gate_mapped *store, const char *barcode) {
     if (strlen(barcode) >= 32)
         return false;
+    if (store->slots)
+        return indexed_find(store, barcode) != SIZE_MAX;
     size_t low = 0, high = store->count;
     while (low < high) {
         size_t middle = low + (high - low) / 2;
