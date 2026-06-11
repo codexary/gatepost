@@ -16,7 +16,10 @@ for mode in array hash; do
     > "build/lookup-locality/$mode-cachegrind.txt" 2>&1
 done
 docker run --rm -v "$PWD:/src" -w /src gatepost-build:current \
-  sh -c 'cg_annotate --show=Dr,D1mr,DLmr build/lookup-locality/array.cg | grep -E "array_find|PROGRAM TOTALS"; cg_annotate --show=Dr,D1mr,DLmr build/lookup-locality/hash.cg | grep -E "hash_find|PROGRAM TOTALS"' \
+  sh -c '
+    cg_annotate --show=Dr,D1mr,DLmr build/lookup-locality/array.cg | grep -E "array_find|PROGRAM TOTALS"
+    cg_annotate --show=Dr,D1mr,DLmr build/lookup-locality/hash.cg | grep -E "hash_find|PROGRAM TOTALS"
+  ' \
   > build/lookup-locality/annotate.txt
 docker run --rm -v "$PWD:/src" -w /src gatepost-build:current \
   perf stat -e dTLB-load-misses,cache-misses -- true > build/lookup-locality/perf.txt 2>&1 || true
