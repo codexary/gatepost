@@ -58,11 +58,13 @@ time=1775170804235739 level=INFO event=hub_link gate=south state=online
 
 体育场票单可用 `tools/gen_binary_tickets.py` 生成已排序的 `.gpb` 文件。`gated` 以只读方式映射记录，用单独的位图保存入场状态，并在 SIGHUP 重新加载时继承这些状态。文件映射的大小单独限制，因为内核可在内存紧张时回收有文件支撑的页；详见[票单分页](docs/perf/ticket-paging.zh-CN.md)。
 
+使用 `.gpb` 票单时，`gated` 在启动和重新加载后构建紧凑的哈希索引。票号是否存在以及入场状态更新都使用该索引。`scripts/lookup-locality.sh` 对比索引与二分查找；[查找局部性](docs/perf/lookup-locality.zh-CN.md)还记录了完整闸机扫描决定的耗时。
+
 ## 运行与排查
 
 仓库中的门票均为测试数据，可用 `tools/gen_tickets.py` 生成。设备启动时选择扫描器与输出设备。标准输出给出放行结果，标准错误输出给出设备故障。`hub` 向标准错误输出写日志：每次扫描一行 `event=scan`，其中 `time` 是 Unix 时间戳（微秒），`level` 是级别，`gate` 是闸机，`ticket` 是票号，`result` 是决定，`decision_us` 是决定耗时（微秒）。连接建立和关闭各有一行，记录对端地址；收到 `SCAN` 前，闸机标识为 `unknown`。`event=admission_unlock_failed state=after_decision` 表示门票互斥锁在作出决定后解锁失败；`event=operation_failed` 表示系统操作失败。`gated` 只在连接状态改变时向标准错误输出写一行 `event=hub_link`；状态为 `online` 或 `offline`，断开原因是 `refused`、`timeout` 或 `resolver`。地址解析进程仅在状态切换为 `failed` 或 `resolved` 时记录 `event=hub_resolver`。两个守护进程的诊断日志均使用空格分隔的 `key=value` 字段，`time` 为 Unix 时间戳（微秒），并包含 `level` 与 `event`。持续断开时不会每次扫描重复记录。闸机独立作出的决定仍写入标准输出和可选的扫描日志。可选的扫描日志文件逐行记录 `barcode=... result=...`，并保持文件打开以减少系统调用。在构建容器内运行 `scripts/scan-syscalls.sh` 和 `scripts/scan-latency.sh`，可查看系统调用与延迟；实测数据见[扫描路径测量](docs/perf/scan-syscalls.zh-CN.md)。
 
-票单构建开始、完成或失败时，日志写入 `event=ticket_sync`；映射票单切换成功后写入 `event=ticket_reload state=complete`，失败时写入错误级别的 `event=ticket_reload`。每次尝试只记录一次相应状态变化。
+票单构建开始、完成或失败时，日志写入 `event=ticket_sync`；映射票单切换成功后写入 `event=ticket_reload state=complete`，失败时写入错误级别的 `event=ticket_reload`。索引分配失败时写入 `event=ticket_index`。每次尝试只记录一次相应状态变化。
 
 `lab/sigterm_latency.py` 测量各扫描器后端的停止延迟：一组在读取进程空闲时随机发送 SIGTERM，计时到主进程退出；另一组用 gdb 将读取进程停在 `poll` 之前，发送 SIGTERM，从 gdb 脱离前的时间戳计时到读取进程退出。工具需要 gdb；先运行 `./scripts/dev.sh shell` 进入构建容器，再运行 `python3 lab/sigterm_latency.py build/debug/gated 50`。
 
