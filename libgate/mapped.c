@@ -36,12 +36,7 @@ static int check_budget(size_t length, size_t count, const gate_mapped *previous
     if (charge_budget(&remaining, GATE_ANON_RESERVE) != 0)
         return -1;
     if (previous && previous->map &&
-        (charge_budget(&remaining, (previous->count + 7) / 8 ? (previous->count + 7) / 8 : 1) !=
-             0 ||
-         (previous->slots &&
-          charge_budget(&remaining, previous->slot_count * sizeof *previous->slots) != 0) ||
-         (previous->keys &&
-          charge_budget(&remaining, (previous->count ? previous->count : 1) * 32) != 0)))
+        charge_budget(&remaining, (previous->count + 7) / 8 ? (previous->count + 7) / 8 : 1) != 0)
         return -1;
     if (count > UINT32_MAX - 1 || count > GATE_MAPPED_BUDGET / RECORD_SIZE) {
         errno = EFBIG;
@@ -49,20 +44,7 @@ static int check_budget(size_t length, size_t count, const gate_mapped *previous
     }
     if (charge_budget(&remaining, (count + 7) / 8 ? (count + 7) / 8 : 1) != 0)
         return -1;
-    size_t capacity = 1;
-    while (capacity < count * 2)
-        capacity *= 2;
-    if (charge_budget(&remaining, capacity * sizeof(gate_index_slot)) != 0 ||
-        charge_budget(&remaining, (count ? count : 1) * 32) != 0)
-        return -1;
     return 0;
-}
-
-static uint32_t hash_key(const char *key) {
-    uint32_t hash = 2166136261U;
-    for (const unsigned char *p = (const unsigned char *)key; *p; ++p)
-        hash = (hash ^ *p) * 16777619U;
-    return hash;
 }
 
 static uint64_t read_le64(const unsigned char *p) {
@@ -163,8 +145,6 @@ void gate_mapped_close(gate_mapped *store) {
         (void)munmap((void *)store->map, store->length);
     }
     free(store->used);
-    free(store->slots);
-    free(store->keys);
     *store = (gate_mapped){0};
 }
 
@@ -187,13 +167,9 @@ void gate_mapped_carry_used(gate_mapped *next, const gate_mapped *previous) {
     }
 }
 
-static size_t indexed_find(const gate_mapped *store, const char *barcode);
-
 bool gate_mapped_contains(const gate_mapped *store, const char *barcode) {
     if (strlen(barcode) >= 32)
         return false;
-    if (store->slots)
-        return indexed_find(store, barcode) != SIZE_MAX;
     size_t low = 0, high = store->count;
     while (low < high) {
         size_t middle = low + (high - low) / 2;
@@ -209,68 +185,9 @@ bool gate_mapped_contains(const gate_mapped *store, const char *barcode) {
     return false;
 }
 
-int gate_mapped_build_index(gate_mapped *store) {
-    if (store->count > UINT32_MAX - 1 || store->count > SIZE_MAX / 2)
-        return -1;
-    size_t capacity = 1;
-    while (capacity < store->count * 2)
-        capacity *= 2;
-    gate_index_slot *slots = calloc(capacity, sizeof *slots);
-    char *keys = calloc(store->count ? store->count : 1, 32);
-    if (!slots || !keys) {
-        free(slots);
-        free(keys);
-        return -1;
-    }
-    for (size_t i = 0; i < store->count; ++i) {
-        const char *key = (const char *)(store->map + HEADER_SIZE + i * RECORD_SIZE);
-        size_t length = strnlen(key, 32);
-        if (length == 32) {
-            free(slots);
-            free(keys);
-            return -1;
-        }
-        memcpy(keys + i * 32, key, length + 1);
-        uint32_t hash = hash_key(key);
-        size_t slot_number = hash & (capacity - 1);
-        while (slots[slot_number].index_plus_one)
-            slot_number = (slot_number + 1) & (capacity - 1);
-        slots[slot_number] = (gate_index_slot){hash, (uint32_t)i + 1};
-    }
-    free(store->slots);
-    free(store->keys);
-    store->slots = slots;
-    store->keys = keys;
-    store->slot_count = capacity;
-    return 0;
-}
-
-static size_t indexed_find(const gate_mapped *store, const char *barcode) {
-    uint32_t hash = hash_key(barcode);
-    size_t position = hash & (store->slot_count - 1);
-    while (store->slots[position].index_plus_one) {
-        gate_index_slot entry = store->slots[position];
-        size_t index = entry.index_plus_one - 1;
-        if (entry.hash == hash && strcmp(store->keys + index * 32, barcode) == 0)
-            return index;
-        position = (position + 1) & (store->slot_count - 1);
-    }
-    return SIZE_MAX;
-}
-
 bool gate_mapped_use(gate_mapped *store, const char *barcode) {
     if (strlen(barcode) >= 32)
         return false;
-    if (store->slots) {
-        size_t index = indexed_find(store, barcode);
-        if (index == SIZE_MAX)
-            return false;
-        unsigned char bit = (unsigned char)(1U << (index % 8));
-        if (store->used[index / 8] & bit)
-            return false;
-        store->used[index / 8] |= bit;
-        return true;
-    }
     size_t low = 0, high = store->count;
     while (low < high) {
         size_t middle = low + (high - low) / 2;
