@@ -327,13 +327,14 @@ int main(int argc, char **argv) {
         }
     }
     struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons((uint16_t)port)};
-    address.sin_addr.s_addr = htonl(0x7f000001U);
+    address.sin_addr.s_addr = htonl(getenv("GATEPOST_LISTEN_ALL") ? INADDR_ANY : 0x7f000001U);
     if (bind(listener, (struct sockaddr *)&address, sizeof address) != 0 ||
         listen(listener, 128) != 0) {
         gate_log_errno("bind_listen");
         goto finish;
     }
-    printf("listening=127.0.0.1:%ld mode=%s workers=%d queue=%d\n", port, argv[3],
+    printf("listening=%s:%ld mode=%s workers=%d queue=%d\n",
+           getenv("GATEPOST_LISTEN_ALL") ? "0.0.0.0" : "127.0.0.1", port, argv[3],
            pooled ? WORKERS : 0, pooled ? QUEUE_SIZE : 0);
     if (fflush(stdout) != 0)
         goto finish;

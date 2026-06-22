@@ -1,0 +1,51 @@
+name: gatepost-venue
+x-app: &app
+  image: gatepost-venue:local
+  build:
+    context: ..
+    dockerfile: lab/Dockerfile
+services:
+  router:
+    image: gatepost-venue:local
+    command: ["sh", "-c", "cat /proc/sys/net/ipv4/ip_forward; iptables -P FORWARD ACCEPT; sleep infinity"]
+    cap_add: [NET_ADMIN]
+    networks:
+      gates: {ipv4_address: 10.77.10.2}
+      venue: {ipv4_address: 10.77.20.2}
+      datacentre: {ipv4_address: 10.77.30.2}
+  hub:
+    <<: *app
+    environment: [GATEPOST_LISTEN_ALL=1]
+    command: ["sh", "-c", "ip route add 10.77.10.0/24 via 10.77.20.2; ip route add 10.77.30.0/24 via 10.77.20.2; exec /src/build/debug/gate-hub /src/lab/tickets.txt 7000 pool"]
+    cap_add: [NET_ADMIN]
+    networks:
+      venue: {ipv4_address: 10.77.20.10}
+  gate1:
+    <<: *app
+    environment: [GATEPOST_HOLD_SECS=2]
+    command: ["sh", "-c", "ip route add 10.77.20.0/24 via 10.77.10.2; exec /src/build/debug/gated --venue 10.77.20.10 7000 3"]
+    cap_add: [NET_ADMIN]
+    networks:
+      gates: {ipv4_address: 10.77.10.11}
+  gate2:
+    <<: *app
+    environment: [GATEPOST_HOLD_SECS=2]
+    command: ["sh", "-c", "ip route add 10.77.20.0/24 via 10.77.10.2; exec /src/build/debug/gated --venue 10.77.20.10 7000 3"]
+    cap_add: [NET_ADMIN]
+    networks:
+      gates: {ipv4_address: 10.77.10.12}
+  dc:
+    image: gatepost-build:current
+    cap_add: [NET_ADMIN]
+    command: ["sh", "-c", "ip route add 10.77.20.0/24 via 10.77.30.2; exec python3 -m http.server 8080 --bind 0.0.0.0"]
+    working_dir: /data
+    volumes: ["./data:/data:ro"]
+    networks:
+      datacentre: {ipv4_address: 10.77.30.10}
+networks:
+  gates:
+    ipam: {config: [{subnet: 10.77.10.0/24}]}
+  venue:
+    ipam: {config: [{subnet: 10.77.20.0/24}]}
+  datacentre:
+    ipam: {config: [{subnet: 10.77.30.0/24}]}
