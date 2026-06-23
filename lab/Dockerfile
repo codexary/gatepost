@@ -1,4 +1,11 @@
 FROM gatepost-build:current
-RUN apt-get update && apt-get install -y --no-install-recommends iptables libcurl4-openssl-dev curl && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    iptables \
+    libcurl4-openssl-dev \
+    libssl-dev \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
 COPY . /src
-RUN cmake --preset debug && cmake --build --preset debug && python3 tools/gen_tickets.py 100 /src/lab/tickets.txt
+RUN cmake --preset debug \
+    && cmake --build --preset debug \
+    && python3 tools/gen_tickets.py 100 /src/lab/tickets.txt
