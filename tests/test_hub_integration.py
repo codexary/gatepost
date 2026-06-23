@@ -58,8 +58,34 @@ with tempfile.TemporaryDirectory() as directory:
             except TimeoutError:
                 pass
             else:
+                attempted.settimeout(1)
+                request = attempted.recv(128)
                 attempted.close()
-                raise AssertionError('malformed barcode was sent to the hub')
+                assert request == b'STATS\n', request
+
+        # The hub accepts a scan and never replies. The gate must decide offline
+        # within its scan budget, even when the TCP connection succeeds.
+        hanging = socket.socket()
+        hanging.bind(('127.0.0.1', 0))
+        hanging.listen(8)
+        hanging.settimeout(3)
+        slow = start_gate(options=['--hub', f'127.0.0.1:{hanging.getsockname()[1]}'])
+        # The periodic link probe may arrive first; keep every connection open.
+        slow.stdin.write(b'GP-000000000002\n')
+        started = time.monotonic()
+        connections = []
+        while time.monotonic() - started < .8:
+            try:
+                connection, _ = hanging.accept()
+                connections.append(connection)
+            except TimeoutError:
+                break
+        ready, _, _ = select.select([slow.stdout], [], [], 1)
+        assert ready and slow.stdout.readline() == b'ACCEPT\n'
+        assert time.monotonic() - started < 1.8
+        for connection in connections:
+            connection.close()
+        hanging.close()
 
         unresolved = subprocess.Popen(
             [gated, '--hub', 'no-hub.gatepost.invalid:43129', str(tickets)],

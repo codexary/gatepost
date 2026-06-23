@@ -466,6 +466,7 @@ int main(int argc, char **argv) {
 #endif
     unsigned failures = 0;
     int done = 0, error = 0;
+    time_t last_link_check = 0;
     while (!stop_requested && !done) {
         int stream = -1;
         const char *program = getenv("GATEPOST_READER_BINARY");
@@ -571,6 +572,17 @@ int main(int argc, char **argv) {
                     error = 1;
                     eof = 1;
                     (void)kill(child, SIGTERM);
+                }
+            }
+            if (hub_text) {
+                time_t now = time(NULL);
+                if (now != (time_t)-1 && now != last_link_check) {
+                    last_link_check = now;
+                    if (device_outputs_network(&outputs, hub_link_check(&hub)) != 0) {
+                        error = 1;
+                        eof = 1;
+                        (void)kill(child, SIGTERM);
+                    }
                 }
             }
             if (device_outputs_tick(&outputs) != 0) {

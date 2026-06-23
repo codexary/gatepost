@@ -24,5 +24,6 @@ int hub_start(hub_endpoint *endpoint);
 void hub_stop(hub_endpoint *endpoint);
 /* 1 ACCEPT, 0 REJECT, -1 unavailable or invalid response. */
 int hub_scan(hub_endpoint *endpoint, const char *barcode);
+int hub_link_check(hub_endpoint *endpoint);
 
 #endif

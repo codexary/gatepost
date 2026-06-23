@@ -211,7 +211,8 @@ static int connect_one(const struct sockaddr_storage *address, socklen_t length,
     return -1;
 }
 
-int hub_scan(hub_endpoint *endpoint, const char *barcode) {
+static int hub_exchange(hub_endpoint *endpoint, const char *request, char *response,
+                        size_t capacity) {
     long long deadline = now_ms() + HUB_SCAN_DEADLINE_MS;
     address_update update;
     while (read(endpoint->resolver_fd, &update, sizeof update) == sizeof update) {
@@ -229,20 +230,15 @@ int hub_scan(hub_endpoint *endpoint, const char *barcode) {
                                                         : "timeout";
         return -1;
     }
-    char request[128];
-    int length = snprintf(request, sizeof request, "SCAN %s %s\n", endpoint->gate_id, barcode);
     endpoint->last_reason = "timeout";
-    if (length < 0 || (size_t)length >= sizeof request) {
-        close(fd);
-        return -1;
-    }
+    size_t request_length = strlen(request);
     size_t offset = 0;
-    while (offset < (size_t)length) {
+    while (offset < request_length) {
         if (wait_fd(fd, POLLOUT, deadline) != 0) {
             close(fd);
             return -1;
         }
-        ssize_t written = send(fd, request + offset, (size_t)length - offset, MSG_NOSIGNAL);
+        ssize_t written = send(fd, request + offset, request_length - offset, MSG_NOSIGNAL);
         if (written < 0 && (errno == EAGAIN || errno == EINTR))
             continue;
         if (written <= 0) {
@@ -251,9 +247,8 @@ int hub_scan(hub_endpoint *endpoint, const char *barcode) {
         }
         offset += (size_t)written;
     }
-    char response[16];
     size_t used = 0;
-    while (used + 1 < sizeof response) {
+    while (used + 1 < capacity) {
         if (wait_fd(fd, POLLIN, deadline) != 0) {
             close(fd);
             return -1;
@@ -270,9 +265,24 @@ int hub_scan(hub_endpoint *endpoint, const char *barcode) {
     }
     close(fd);
     response[used] = '\0';
+    return used && response[used - 1] == '\n' ? 0 : -1;
+}
+
+int hub_scan(hub_endpoint *endpoint, const char *barcode) {
+    char request[128], response[16];
+    int length = snprintf(request, sizeof request, "SCAN %s %s\n", endpoint->gate_id, barcode);
+    if (length < 0 || (size_t)length >= sizeof request ||
+        hub_exchange(endpoint, request, response, sizeof response) != 0)
+        return -1;
     if (strcmp(response, "ACCEPT\n") == 0)
         return 1;
     if (strcmp(response, "REJECT\n") == 0)
         return 0;
     return -1;
+}
+
+int hub_link_check(hub_endpoint *endpoint) {
+    char response[64];
+    return hub_exchange(endpoint, "STATS\n", response, sizeof response) == 0 &&
+           strncmp(response, "scans=", 6) == 0 && strstr(response, " tickets=") != NULL;
 }
