@@ -1,73 +1,73 @@
-reading from file lab/captures/socket-exchange/connection.pcap, link-type EN10MB (Ethernet), snapshot length 262144
-2026-06-25 00:00:08.042821 IP 10.77.10.11.40736 > 10.77.20.10.7000: Flags [S], seq 1122585951, win 64240, options [mss 1460,sackOK,TS val 124224548 ecr 0,nop,wscale 7], length 0
-E..<..@.@.6.
+reading from file /tmp/socket-exchange.pcap, link-type EN10MB (Ethernet), snapshot length 262144
+ 00:00:00.000000 IP 10.77.10.11.40870 > 10.77.20.10.7000: Flags [S], seq 4249538566, win 64240, options [mss 1460,sackOK,TS val 1482946443 ecr 0,nop,wscale 7], length 0
+E..<D.@.@..i
 M
 .
 M.
-. .XB.M_........2..........
-.g.$........
-2026-06-25 00:00:08.042895 IP 10.77.20.10.7000 > 10.77.10.11.40736: Flags [S.], seq 3198143670, ack 1122585952, win 65160, options [mss 1460,sackOK,TS val 563409784 ecr 124224548,nop,wscale 7], length 0
+...X.J..........2..........
+Xc..........
+ 00:00:00.000055 IP 10.77.20.10.7000 > 10.77.10.11.40870: Flags [S.], seq 3504408985, ack 4249538567, win 65160, options [mss 1460,sackOK,TS val 30755906 ecr 1482946443,nop,wscale 7], length 0
 E..<..@.?.	.
 M.
 
 M
-..X. ....B.M`....2..........
-!..x.g.$....
-2026-06-25 00:00:08.042906 IP 10.77.10.11.40736 > 10.77.20.10.7000: Flags [.], ack 1, win 502, options [nop,nop,TS val 124224548 ecr 563409784], length 0
-E..4..@.@.6.
+..X....	..J......2..........
+..LBXc......
+ 00:00:00.000068 IP 10.77.10.11.40870 > 10.77.20.10.7000: Flags [.], ack 1, win 502, options [nop,nop,TS val 1482946443 ecr 30755906], length 0
+E..4D.@.@..p
 M
 .
 M.
-. .XB.M`........2......
-.g.$!..x
-2026-06-25 00:00:08.042933 IP 10.77.10.11.40736 > 10.77.20.10.7000: Flags [P.], seq 1:7, ack 1, win 502, options [nop,nop,TS val 124224548 ecr 563409784], length 6
-E..:..@.@.6.
+...X.J....	.....2......
+Xc....LB
+ 00:00:00.000097 IP 10.77.10.11.40870 > 10.77.20.10.7000: Flags [P.], seq 1:28, ack 1, win 502, options [nop,nop,TS val 1482946443 ecr 30755906], length 27
+E..OD.@.@..T
 M
 .
 M.
-. .XB.M`........2......
-.g.$!..xSTATS
+...X.J....	.....2......
+Xc....LBSCAN gate1 GP-000000000002
 
-2026-06-25 00:00:08.042939 IP 10.77.20.10.7000 > 10.77.10.11.40736: Flags [.], ack 7, win 510, options [nop,nop,TS val 563409784 ecr 124224548], length 0
-E..4c.@.?...
+ 00:00:00.000102 IP 10.77.20.10.7000 > 10.77.10.11.40870: Flags [.], ack 28, win 509, options [nop,nop,TS val 30755906 ecr 1482946443], length 0
+E..4..@.?.so
 M.
 
 M
-..X. ....B.Mf....2......
-!..x.g.$
-2026-06-25 00:00:08.043007 IP 10.77.20.10.7000 > 10.77.10.11.40736: Flags [P.], seq 1:21, ack 7, win 510, options [nop,nop,TS val 563409784 ecr 124224548], length 20
-E..Hc.@.?...
+..X....	..J."....2......
+..LBXc..
+ 00:00:00.000164 IP 10.77.20.10.7000 > 10.77.10.11.40870: Flags [P.], seq 1:8, ack 28, win 509, options [nop,nop,TS val 30755906 ecr 1482946443], length 7
+E..;..@.?.sg
 M.
 
 M
-..X. ....B.Mf....2......
-!..x.g.$scans=0 tickets=100
+..X....	..J."....2......
+..LBXc..ACCEPT
 
-2026-06-25 00:00:08.043017 IP 10.77.10.11.40736 > 10.77.20.10.7000: Flags [.], ack 21, win 502, options [nop,nop,TS val 124224548 ecr 563409784], length 0
-E..4..@.@.6.
+ 00:00:00.000170 IP 10.77.10.11.40870 > 10.77.20.10.7000: Flags [.], ack 8, win 502, options [nop,nop,TS val 1482946443 ecr 30755906], length 0
+E..4D.@.@..n
 M
 .
 M.
-. .XB.Mf........2......
-.g.$!..x
-2026-06-25 00:00:08.043057 IP 10.77.10.11.40736 > 10.77.20.10.7000: Flags [F.], seq 7, ack 21, win 502, options [nop,nop,TS val 124224548 ecr 563409784], length 0
-E..4..@.@.6.
+...X.J."..	.....2......
+Xc....LB
+ 00:00:00.000215 IP 10.77.10.11.40870 > 10.77.20.10.7000: Flags [F.], seq 28, ack 8, win 502, options [nop,nop,TS val 1482946443 ecr 30755906], length 0
+E..4D.@.@..m
 M
 .
 M.
-. .XB.Mf........2......
-.g.$!..x
-2026-06-25 00:00:08.043149 IP 10.77.20.10.7000 > 10.77.10.11.40736: Flags [F.], seq 21, ack 8, win 510, options [nop,nop,TS val 563409784 ecr 124224548], length 0
-E..4d.@.?...
+...X.J."..	.....2......
+Xc....LB
+ 00:00:00.000312 IP 10.77.20.10.7000 > 10.77.10.11.40870: Flags [F.], seq 8, ack 29, win 509, options [nop,nop,TS val 30755906 ecr 1482946443], length 0
+E..4..@.?.sm
 M.
 
 M
-..X. ....B.Mg....2......
-!..x.g.$
-2026-06-25 00:00:08.043156 IP 10.77.10.11.40736 > 10.77.20.10.7000: Flags [.], ack 22, win 502, options [nop,nop,TS val 124224549 ecr 563409784], length 0
-E..4..@.@.6.
+..X....	..J.#....2......
+..LBXc..
+ 00:00:00.000314 IP 10.77.10.11.40870 > 10.77.20.10.7000: Flags [.], ack 9, win 502, options [nop,nop,TS val 1482946443 ecr 30755906], length 0
+E..4D.@.@..l
 M
 .
 M.
-. .XB.Mg........2......
-.g.%!..x
+...X.J.#..	.....2......
+Xc....LB
