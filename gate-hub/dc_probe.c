@@ -14,11 +14,14 @@ static void *probe(void *unused) {
     (void)unused;
     struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM};
     struct addrinfo *addresses = NULL;
-    int rc = getaddrinfo("api.elsworne.example", "8080", &hints, &addresses);
-    if (rc != 0) {
-        fprintf(stderr, "dc DNS: %s\n", gai_strerror(rc));
-        return NULL;
-    }
+    int rc;
+    do {
+        rc = getaddrinfo("api.elsworne.example", "8080", &hints, &addresses);
+        if (rc != 0) {
+            fprintf(stderr, "dc DNS: %s\n", gai_strerror(rc));
+            sleep(1);
+        }
+    } while (rc != 0);
     struct sockaddr_in saved = *(struct sockaddr_in *)addresses->ai_addr;
     freeaddrinfo(addresses);
     char ip[INET_ADDRSTRLEN];
