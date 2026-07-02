@@ -22,7 +22,8 @@ services:
       datacentre: {ipv4_address: 10.77.30.2}
   hub:
     <<: *app
-    environment: [GATEPOST_LISTEN_ALL=1]
+    environment: [GATEPOST_LISTEN_ALL=1, GATEPOST_DC_PROBE=1]
+    dns: [10.77.20.53]
     command:
       - sh
       - -c
@@ -59,6 +60,20 @@ services:
     cap_add: [NET_ADMIN]
     networks:
       gates: {ipv4_address: 10.77.10.12}
+  dns:
+    image: gatepost-venue:local
+    command: ["dnsmasq", "--no-daemon", "--log-queries", "--no-resolv", "--server=127.0.0.11", "--address=/hub.venue.lan/10.77.20.10", "--address=/gate1.venue.lan/10.77.10.11", "--address=/gate2.venue.lan/10.77.10.12", "--addn-hosts=/src/lab/dc.hosts", "--local-ttl=5"]
+    volumes: ["./dc.hosts:/src/lab/dc.hosts:ro"]
+    networks:
+      venue: {ipv4_address: 10.77.20.53}
+  dc2:
+    image: gatepost-build:current
+    cap_add: [NET_ADMIN]
+    command: ["sh", "-c", "ip route add 10.77.20.0/24 via 10.77.30.2; exec python3 -m http.server 8080 --bind 0.0.0.0"]
+    working_dir: /data
+    volumes: ["./data:/data:ro"]
+    networks:
+      datacentre: {ipv4_address: 10.77.30.11}
   dc:
     image: gatepost-build:current
     cap_add: [NET_ADMIN]

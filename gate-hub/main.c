@@ -256,6 +256,8 @@ static void *pool_worker(void *argument) {
     return NULL;
 }
 
+int dc_probe_start(void);
+
 int main(int argc, char **argv) {
     if (argc != 4 || (strcmp(argv[3], "per-connection") != 0 && strcmp(argv[3], "pool") != 0)) {
         fprintf(stderr, "usage: gate-hub TICKETS PORT per-connection|pool\n");
@@ -290,6 +292,10 @@ int main(int argc, char **argv) {
         goto finish;
     }
     owner.metrics.tickets = (unsigned)owner.store.count;
+    if (getenv("GATEPOST_DC_PROBE") && dc_probe_start() != 0) {
+        perror("dc_probe_start");
+        goto finish;
+    }
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
         gate_log_errno("signal");
         goto finish;
