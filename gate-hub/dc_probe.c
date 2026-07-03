@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -32,6 +33,12 @@ static void *probe(void *unused) {
         int fd = socket(AF_INET, SOCK_STREAM, 0);
         if (fd < 0)
             return NULL;
+        struct timeval timeout = {.tv_sec = 2};
+        if (setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout) != 0) {
+            perror("dc timeout");
+            close(fd);
+            return NULL;
+        }
         if (connect(fd, (struct sockaddr *)&saved, sizeof saved) == 0)
             fprintf(stderr, "dc connected=%s\n", ip);
         else
