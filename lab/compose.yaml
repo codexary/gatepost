@@ -28,6 +28,7 @@ services:
       - sh
       - -c
       - >-
+        printf 'nameserver 10.77.20.53\noptions timeout:1 attempts:1\n' > /etc/resolv.conf;
         ip route add 10.77.10.0/24 via 10.77.20.2;
         ip route add 10.77.30.0/24 via 10.77.20.2;
         exec /src/build/debug/gate-hub /src/lab/tickets.txt 7000 pool
@@ -62,7 +63,7 @@ services:
       gates: {ipv4_address: 10.77.10.12}
   dns:
     image: gatepost-venue:local
-    command: ["dnsmasq", "--no-daemon", "--log-queries", "--no-resolv", "--server=127.0.0.11", "--address=/hub.venue.lan/10.77.20.10", "--address=/gate1.venue.lan/10.77.10.11", "--address=/gate2.venue.lan/10.77.10.12", "--addn-hosts=/src/lab/dc.hosts", "--local-ttl=5"]
+    command: ["dnsmasq", "--no-daemon", "--log-queries", "--no-resolv", "--server=127.0.0.11", "--local=/elsworne.example/", "--address=/hub.venue.lan/10.77.20.10", "--address=/gate1.venue.lan/10.77.10.11", "--address=/gate2.venue.lan/10.77.10.12", "--addn-hosts=/src/lab/dc.hosts", "--local-ttl=5"]
     volumes: ["./dc.hosts:/src/lab/dc.hosts:ro"]
     networks:
       venue: {ipv4_address: 10.77.20.53}
