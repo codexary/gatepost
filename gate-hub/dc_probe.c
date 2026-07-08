@@ -142,7 +142,6 @@ static void *probe(void *unused) {
     (void)unused;
     struct sockaddr_in *addresses = NULL;
     size_t count = 0;
-    struct sockaddr_in last_address = {0};
     time_t resolved_at = 0, last_good = 0;
     for (;;) {
         time_t now = time(NULL);
@@ -181,16 +180,10 @@ static void *probe(void *unused) {
             (void)inet_ntop(AF_INET, &addresses[i].sin_addr, ip, sizeof ip);
             if (connect_dc(&addresses[i]) == 0) {
                 fprintf(stderr, "dc connected=%s\n", ip);
-                last_address = addresses[i];
                 connected = true;
                 break;
             }
             fprintf(stderr, "dc connect_failed=%s errno=%d\n", ip, errno);
-        }
-        if (!connected && !count && last_good && now - last_good <= STALE_LIMIT_SECONDS &&
-            connect_dc(&last_address) == 0) {
-            fprintf(stderr, "dc connected=last_good\n");
-            connected = true;
         }
         if (!connected)
             resolved_at = 0;
