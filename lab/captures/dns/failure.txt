@@ -1,205 +1,203 @@
-dc DNS: Temporary failure in name resolution
-ALERT dc DNS unavailable; stale address expired
 listening=0.0.0.0:7000 mode=pool workers=8 queue=64
-time=1783468804600262 level=INFO event=connection_open gate=unknown peer=10.77.10.12:53094
-time=1783468804600354 level=INFO event=connection_close gate=unknown peer=10.77.10.12:53094
-time=1783468804641738 level=INFO event=connection_open gate=unknown peer=10.77.10.11:40972
-time=1783468804641806 level=INFO event=connection_close gate=unknown peer=10.77.10.11:40972
-time=1783468805018133 level=INFO event=connection_open gate=unknown peer=10.77.10.12:53096
-time=1783468805018233 level=INFO event=connection_close gate=unknown peer=10.77.10.12:53096
-time=1783468805046346 level=INFO event=connection_open gate=unknown peer=10.77.10.11:40980
-time=1783468805046434 level=INFO event=connection_close gate=unknown peer=10.77.10.11:40980
-time=1783468806049154 level=INFO event=connection_open gate=unknown peer=10.77.10.12:53104
-time=1783468806049326 level=INFO event=connection_close gate=unknown peer=10.77.10.12:53104
-time=1783468806063314 level=INFO event=connection_open gate=unknown peer=10.77.10.11:40982
-time=1783468806063471 level=INFO event=connection_close gate=unknown peer=10.77.10.11:40982
-time=1783468807090224 level=INFO event=connection_open gate=unknown peer=10.77.10.12:53118
-time=1783468807090285 level=INFO event=connection_open gate=unknown peer=10.77.10.11:40990
-time=1783468807090469 level=INFO event=connection_close gate=unknown peer=10.77.10.12:53118
-time=1783468807090595 level=INFO event=connection_close gate=unknown peer=10.77.10.11:40990
 dc resolved=10.77.30.10 ttl=5
 dc connected=10.77.30.10
-time=1783468808013705 level=INFO event=connection_open gate=unknown peer=10.77.10.11:41006
-time=1783468808013945 level=INFO event=connection_close gate=unknown peer=10.77.10.11:41006
-time=1783468808026117 level=INFO event=connection_open gate=unknown peer=10.77.10.12:53122
-time=1783468808026349 level=INFO event=connection_close gate=unknown peer=10.77.10.12:53122
-time=1783468809031113 level=INFO event=connection_open gate=unknown peer=10.77.10.11:41010
-time=1783468809031255 level=INFO event=connection_close gate=unknown peer=10.77.10.11:41010
-time=1783468809068074 level=INFO event=connection_open gate=unknown peer=10.77.10.12:53132
-time=1783468809068205 level=INFO event=connection_close gate=unknown peer=10.77.10.12:53132
-time=1783468810006991 level=INFO event=connection_open gate=unknown peer=10.77.10.12:53974
-time=1783468810007144 level=INFO event=connection_close gate=unknown peer=10.77.10.12:53974
-time=1783468810061441 level=INFO event=connection_open gate=unknown peer=10.77.10.11:41302
-time=1783468810061626 level=INFO event=connection_close gate=unknown peer=10.77.10.11:41302
+time=1783553404467847 level=INFO event=connection_open gate=unknown peer=10.77.10.12:58938
+time=1783553404467937 level=INFO event=connection_close gate=unknown peer=10.77.10.12:58938
+time=1783553404476893 level=INFO event=connection_open gate=unknown peer=10.77.10.11:58966
+time=1783553404476967 level=INFO event=connection_close gate=unknown peer=10.77.10.11:58966
+time=1783553405078628 level=INFO event=connection_open gate=unknown peer=10.77.10.12:58954
+time=1783553405078878 level=INFO event=connection_close gate=unknown peer=10.77.10.12:58954
+time=1783553405090477 level=INFO event=connection_open gate=unknown peer=10.77.10.11:58980
+time=1783553405090668 level=INFO event=connection_close gate=unknown peer=10.77.10.11:58980
+time=1783553406004824 level=INFO event=connection_open gate=unknown peer=10.77.10.11:58982
+time=1783553406005163 level=INFO event=connection_close gate=unknown peer=10.77.10.11:58982
+time=1783553406005205 level=INFO event=connection_open gate=unknown peer=10.77.10.12:58962
+time=1783553406005394 level=INFO event=connection_close gate=unknown peer=10.77.10.12:58962
+time=1783553407026508 level=INFO event=connection_open gate=unknown peer=10.77.10.12:58974
+time=1783553407026557 level=INFO event=connection_open gate=unknown peer=10.77.10.11:58988
+time=1783553407026675 level=INFO event=connection_close gate=unknown peer=10.77.10.12:58974
+time=1783553407026715 level=INFO event=connection_close gate=unknown peer=10.77.10.11:58988
 dc connected=10.77.30.10
-time=1783468811046253 level=INFO event=connection_open gate=unknown peer=10.77.10.12:53984
-time=1783468811046371 level=INFO event=connection_close gate=unknown peer=10.77.10.12:53984
-time=1783468811094592 level=INFO event=connection_open gate=unknown peer=10.77.10.11:41314
-time=1783468811094731 level=INFO event=connection_close gate=unknown peer=10.77.10.11:41314
-time=1783468812017647 level=INFO event=connection_open gate=unknown peer=10.77.10.11:41322
-time=1783468812017777 level=INFO event=connection_close gate=unknown peer=10.77.10.11:41322
-time=1783468812072845 level=INFO event=connection_open gate=unknown peer=10.77.10.12:53988
-time=1783468812073022 level=INFO event=connection_close gate=unknown peer=10.77.10.12:53988
-time=1783468813013767 level=INFO event=connection_open gate=unknown peer=10.77.10.12:53998
-time=1783468813013961 level=INFO event=connection_close gate=unknown peer=10.77.10.12:53998
-time=1783468813052323 level=INFO event=connection_open gate=unknown peer=10.77.10.11:41330
-time=1783468813052550 level=INFO event=connection_close gate=unknown peer=10.77.10.11:41330
-time=1783468814048040 level=INFO event=connection_open gate=unknown peer=10.77.10.12:54002
-time=1783468814048287 level=INFO event=connection_close gate=unknown peer=10.77.10.12:54002
-time=1783468814086302 level=INFO event=connection_open gate=unknown peer=10.77.10.11:41344
-time=1783468814086515 level=INFO event=connection_close gate=unknown peer=10.77.10.11:41344
+time=1783553408038201 level=INFO event=connection_open gate=unknown peer=10.77.10.12:58990
+time=1783553408038286 level=INFO event=connection_close gate=unknown peer=10.77.10.12:58990
+time=1783553408054933 level=INFO event=connection_open gate=unknown peer=10.77.10.11:58996
+time=1783553408055024 level=INFO event=connection_close gate=unknown peer=10.77.10.11:58996
+time=1783553409078011 level=INFO event=connection_open gate=unknown peer=10.77.10.11:59012
+time=1783553409078053 level=INFO event=connection_open gate=unknown peer=10.77.10.12:58994
+time=1783553409078183 level=INFO event=connection_close gate=unknown peer=10.77.10.11:59012
+time=1783553409078230 level=INFO event=connection_close gate=unknown peer=10.77.10.12:58994
+time=1783553410006195 level=INFO event=connection_open gate=unknown peer=10.77.10.11:59022
+time=1783553410006337 level=INFO event=connection_close gate=unknown peer=10.77.10.11:59022
+time=1783553410006549 level=INFO event=connection_open gate=unknown peer=10.77.10.12:58998
+time=1783553410006652 level=INFO event=connection_close gate=unknown peer=10.77.10.12:58998
+time=1783553411037367 level=INFO event=connection_open gate=unknown peer=10.77.10.12:59000
+time=1783553411037654 level=INFO event=connection_close gate=unknown peer=10.77.10.12:59000
+time=1783553411049454 level=INFO event=connection_open gate=unknown peer=10.77.10.11:59026
+time=1783553411049821 level=INFO event=connection_close gate=unknown peer=10.77.10.11:59026
 dc DNS timeout after 1000 ms
 ALERT dc DNS unavailable; using last good for at most 30 seconds
 dc connected=10.77.30.10
-time=1783468815026467 level=INFO event=connection_open gate=unknown peer=10.77.10.11:41360
-time=1783468815026696 level=INFO event=connection_close gate=unknown peer=10.77.10.11:41360
-time=1783468815080425 level=INFO event=connection_open gate=unknown peer=10.77.10.12:54006
-time=1783468815080600 level=INFO event=connection_close gate=unknown peer=10.77.10.12:54006
-time=1783468816021238 level=INFO event=connection_open gate=unknown peer=10.77.10.12:54012
-time=1783468816021439 level=INFO event=connection_close gate=unknown peer=10.77.10.12:54012
-time=1783468816047406 level=INFO event=connection_open gate=unknown peer=10.77.10.11:41376
-time=1783468816047595 level=INFO event=connection_close gate=unknown peer=10.77.10.11:41376
-time=1783468817059458 level=INFO event=connection_open gate=unknown peer=10.77.10.12:54018
-time=1783468817059575 level=INFO event=connection_close gate=unknown peer=10.77.10.12:54018
-time=1783468817077378 level=INFO event=connection_open gate=unknown peer=10.77.10.11:41384
-time=1783468817077490 level=INFO event=connection_close gate=unknown peer=10.77.10.11:41384
+time=1783553412070074 level=INFO event=connection_open gate=unknown peer=10.77.10.12:45892
+time=1783553412070257 level=INFO event=connection_close gate=unknown peer=10.77.10.12:45892
+time=1783553412098704 level=INFO event=connection_open gate=unknown peer=10.77.10.11:42028
+time=1783553412098836 level=INFO event=connection_close gate=unknown peer=10.77.10.11:42028
+time=1783553413019528 level=INFO event=connection_open gate=unknown peer=10.77.10.11:42044
+time=1783553413019754 level=INFO event=connection_close gate=unknown peer=10.77.10.11:42044
+time=1783553413081261 level=INFO event=connection_open gate=unknown peer=10.77.10.12:45900
+time=1783553413081458 level=INFO event=connection_close gate=unknown peer=10.77.10.12:45900
+time=1783553414014221 level=INFO event=connection_open gate=unknown peer=10.77.10.12:45906
+time=1783553414014481 level=INFO event=connection_close gate=unknown peer=10.77.10.12:45906
+time=1783553414057798 level=INFO event=connection_open gate=unknown peer=10.77.10.11:42054
+time=1783553414057925 level=INFO event=connection_close gate=unknown peer=10.77.10.11:42054
 dc DNS: Temporary failure in name resolution
 ALERT dc DNS unavailable; using last good for at most 30 seconds
 dc connected=10.77.30.10
-time=1783468818009069 level=INFO event=connection_open gate=unknown peer=10.77.10.11:41398
-time=1783468818009167 level=INFO event=connection_close gate=unknown peer=10.77.10.11:41398
-time=1783468818099478 level=INFO event=connection_open gate=unknown peer=10.77.10.12:54024
-time=1783468818099622 level=INFO event=connection_close gate=unknown peer=10.77.10.12:54024
-time=1783468819024508 level=INFO event=connection_open gate=unknown peer=10.77.10.12:54038
-time=1783468819024694 level=INFO event=connection_close gate=unknown peer=10.77.10.12:54038
-time=1783468819026568 level=INFO event=connection_open gate=unknown peer=10.77.10.11:41408
-time=1783468819026703 level=INFO event=connection_close gate=unknown peer=10.77.10.11:41408
-time=1783468820060190 level=INFO event=connection_open gate=unknown peer=10.77.10.12:43092
-time=1783468820060444 level=INFO event=connection_close gate=unknown peer=10.77.10.12:43092
-time=1783468820070474 level=INFO event=connection_open gate=unknown peer=10.77.10.11:56306
-time=1783468820070623 level=INFO event=connection_close gate=unknown peer=10.77.10.11:56306
-time=1783468821007524 level=INFO event=connection_open gate=unknown peer=10.77.10.11:56310
-time=1783468821007700 level=INFO event=connection_close gate=unknown peer=10.77.10.11:56310
-time=1783468821100206 level=INFO event=connection_open gate=unknown peer=10.77.10.12:43104
-time=1783468821100405 level=INFO event=connection_close gate=unknown peer=10.77.10.12:43104
+time=1783553415040079 level=INFO event=connection_open gate=unknown peer=10.77.10.12:45912
+time=1783553415040189 level=INFO event=connection_close gate=unknown peer=10.77.10.12:45912
+time=1783553415104868 level=INFO event=connection_open gate=unknown peer=10.77.10.11:42058
+time=1783553415105042 level=INFO event=connection_close gate=unknown peer=10.77.10.11:42058
+time=1783553416046456 level=INFO event=connection_open gate=unknown peer=10.77.10.11:42060
+time=1783553416046620 level=INFO event=connection_close gate=unknown peer=10.77.10.11:42060
+time=1783553416081374 level=INFO event=connection_open gate=unknown peer=10.77.10.12:45926
+time=1783553416081578 level=INFO event=connection_close gate=unknown peer=10.77.10.12:45926
+time=1783553417003078 level=INFO event=connection_open gate=unknown peer=10.77.10.12:45934
+time=1783553417003287 level=INFO event=connection_close gate=unknown peer=10.77.10.12:45934
+time=1783553417078154 level=INFO event=connection_open gate=unknown peer=10.77.10.11:42072
+time=1783553417078352 level=INFO event=connection_close gate=unknown peer=10.77.10.11:42072
+time=1783553418007659 level=INFO event=connection_open gate=unknown peer=10.77.10.11:42076
+time=1783553418007798 level=INFO event=connection_close gate=unknown peer=10.77.10.11:42076
+time=1783553418046538 level=INFO event=connection_open gate=unknown peer=10.77.10.12:45950
+time=1783553418046817 level=INFO event=connection_close gate=unknown peer=10.77.10.12:45950
 dc DNS timeout after 1000 ms
 ALERT dc DNS unavailable; using last good for at most 30 seconds
 dc connected=10.77.30.10
-time=1783468822021577 level=INFO event=connection_open gate=unknown peer=10.77.10.12:43112
-time=1783468822021724 level=INFO event=connection_close gate=unknown peer=10.77.10.12:43112
-time=1783468822033188 level=INFO event=connection_open gate=unknown peer=10.77.10.11:56320
-time=1783468822033327 level=INFO event=connection_close gate=unknown peer=10.77.10.11:56320
-time=1783468823057804 level=INFO event=connection_open gate=unknown peer=10.77.10.12:43122
-time=1783468823057927 level=INFO event=connection_close gate=unknown peer=10.77.10.12:43122
-time=1783468823059836 level=INFO event=connection_open gate=unknown peer=10.77.10.11:56322
-time=1783468823059960 level=INFO event=connection_close gate=unknown peer=10.77.10.11:56322
-time=1783468824007803 level=INFO event=connection_open gate=unknown peer=10.77.10.11:56338
-time=1783468824007951 level=INFO event=connection_close gate=unknown peer=10.77.10.11:56338
-time=1783468824085230 level=INFO event=connection_open gate=unknown peer=10.77.10.12:43134
-time=1783468824085474 level=INFO event=connection_close gate=unknown peer=10.77.10.12:43134
+time=1783553419042489 level=INFO event=connection_open gate=unknown peer=10.77.10.11:42092
+time=1783553419042675 level=INFO event=connection_close gate=unknown peer=10.77.10.11:42092
+time=1783553419086670 level=INFO event=connection_open gate=unknown peer=10.77.10.12:45958
+time=1783553419086891 level=INFO event=connection_close gate=unknown peer=10.77.10.12:45958
+time=1783553420004882 level=INFO event=connection_open gate=unknown peer=10.77.10.12:45960
+time=1783553420005175 level=INFO event=connection_close gate=unknown peer=10.77.10.12:45960
+time=1783553420080414 level=INFO event=connection_open gate=unknown peer=10.77.10.11:42106
+time=1783553420080550 level=INFO event=connection_close gate=unknown peer=10.77.10.11:42106
+time=1783553421029062 level=INFO event=connection_open gate=unknown peer=10.77.10.12:45968
+time=1783553421029158 level=INFO event=connection_close gate=unknown peer=10.77.10.12:45968
+time=1783553421029305 level=INFO event=connection_open gate=unknown peer=10.77.10.11:42108
+time=1783553421029393 level=INFO event=connection_close gate=unknown peer=10.77.10.11:42108
 dc DNS: Temporary failure in name resolution
 ALERT dc DNS unavailable; using last good for at most 30 seconds
 dc connected=10.77.30.10
-time=1783468825019689 level=INFO event=connection_open gate=unknown peer=10.77.10.12:43138
-time=1783468825019984 level=INFO event=connection_close gate=unknown peer=10.77.10.12:43138
-time=1783468825045835 level=INFO event=connection_open gate=unknown peer=10.77.10.11:56350
-time=1783468825046086 level=INFO event=connection_close gate=unknown peer=10.77.10.11:56350
-time=1783468826067345 level=INFO event=connection_open gate=unknown peer=10.77.10.12:43154
-time=1783468826067563 level=INFO event=connection_close gate=unknown peer=10.77.10.12:43154
-time=1783468826077173 level=INFO event=connection_open gate=unknown peer=10.77.10.11:56366
-time=1783468826077367 level=INFO event=connection_close gate=unknown peer=10.77.10.11:56366
-time=1783468827004051 level=INFO event=connection_open gate=unknown peer=10.77.10.12:43168
-time=1783468827004258 level=INFO event=connection_close gate=unknown peer=10.77.10.12:43168
-time=1783468827010961 level=INFO event=connection_open gate=unknown peer=10.77.10.11:56368
-time=1783468827011105 level=INFO event=connection_close gate=unknown peer=10.77.10.11:56368
-time=1783468828037548 level=INFO event=connection_open gate=unknown peer=10.77.10.12:43174
-time=1783468828037728 level=INFO event=connection_close gate=unknown peer=10.77.10.12:43174
-time=1783468828041479 level=INFO event=connection_open gate=unknown peer=10.77.10.11:56370
-time=1783468828041638 level=INFO event=connection_close gate=unknown peer=10.77.10.11:56370
+time=1783553422066620 level=INFO event=connection_open gate=unknown peer=10.77.10.12:43028
+time=1783553422066739 level=INFO event=connection_open gate=unknown peer=10.77.10.11:53028
+time=1783553422066889 level=INFO event=connection_close gate=unknown peer=10.77.10.12:43028
+time=1783553422066956 level=INFO event=connection_close gate=unknown peer=10.77.10.11:53028
+time=1783553423001401 level=INFO event=connection_open gate=unknown peer=10.77.10.11:53038
+time=1783553423001703 level=INFO event=connection_close gate=unknown peer=10.77.10.11:53038
+time=1783553423002955 level=INFO event=connection_open gate=unknown peer=10.77.10.12:43040
+time=1783553423003167 level=INFO event=connection_close gate=unknown peer=10.77.10.12:43040
+time=1783553424026113 level=INFO event=connection_open gate=unknown peer=10.77.10.11:53054
+time=1783553424026320 level=INFO event=connection_close gate=unknown peer=10.77.10.11:53054
+time=1783553424028958 level=INFO event=connection_open gate=unknown peer=10.77.10.12:43046
+time=1783553424029129 level=INFO event=connection_close gate=unknown peer=10.77.10.12:43046
+time=1783553425063642 level=INFO event=connection_open gate=unknown peer=10.77.10.12:43062
+time=1783553425063698 level=INFO event=connection_open gate=unknown peer=10.77.10.11:53062
+time=1783553425063854 level=INFO event=connection_close gate=unknown peer=10.77.10.12:43062
+time=1783553425064067 level=INFO event=connection_close gate=unknown peer=10.77.10.11:53062
+dc DNS: Temporary failure in name resolution
+ALERT dc DNS unavailable; using last good for at most 30 seconds
+dc connected=10.77.30.10
+time=1783553426099020 level=INFO event=connection_open gate=unknown peer=10.77.10.12:43066
+time=1783553426099134 level=INFO event=connection_close gate=unknown peer=10.77.10.12:43066
+time=1783553426099290 level=INFO event=connection_open gate=unknown peer=10.77.10.11:53072
+time=1783553426099382 level=INFO event=connection_close gate=unknown peer=10.77.10.11:53072
+time=1783553427019518 level=INFO event=connection_open gate=unknown peer=10.77.10.12:43072
+time=1783553427019586 level=INFO event=connection_open gate=unknown peer=10.77.10.11:53076
+time=1783553427019647 level=INFO event=connection_close gate=unknown peer=10.77.10.12:43072
+time=1783553427019675 level=INFO event=connection_close gate=unknown peer=10.77.10.11:53076
+time=1783553428060122 level=INFO event=connection_open gate=unknown peer=10.77.10.11:53078
+time=1783553428060309 level=INFO event=connection_close gate=unknown peer=10.77.10.11:53078
+time=1783553428060382 level=INFO event=connection_open gate=unknown peer=10.77.10.12:43088
+time=1783553428060582 level=INFO event=connection_close gate=unknown peer=10.77.10.12:43088
+time=1783553429084384 level=INFO event=connection_open gate=unknown peer=10.77.10.12:43102
+time=1783553429084821 level=INFO event=connection_close gate=unknown peer=10.77.10.12:43102
+time=1783553429085167 level=INFO event=connection_open gate=unknown peer=10.77.10.11:53082
+time=1783553429085561 level=INFO event=connection_close gate=unknown peer=10.77.10.11:53082
 dc DNS timeout after 1000 ms
 ALERT dc DNS unavailable; using last good for at most 30 seconds
 dc connected=10.77.30.10
-time=1783468829072101 level=INFO event=connection_open gate=unknown peer=10.77.10.12:43176
-time=1783468829072258 level=INFO event=connection_close gate=unknown peer=10.77.10.12:43176
-time=1783468829072362 level=INFO event=connection_open gate=unknown peer=10.77.10.11:56386
-time=1783468829072490 level=INFO event=connection_close gate=unknown peer=10.77.10.11:56386
-time=1783468830003714 level=INFO event=connection_open gate=unknown peer=10.77.10.11:46618
-time=1783468830003784 level=INFO event=connection_open gate=unknown peer=10.77.10.12:59858
-time=1783468830003843 level=INFO event=connection_close gate=unknown peer=10.77.10.11:46618
-time=1783468830003906 level=INFO event=connection_close gate=unknown peer=10.77.10.12:59858
-time=1783468831030587 level=INFO event=connection_open gate=unknown peer=10.77.10.11:46620
-time=1783468831030970 level=INFO event=connection_close gate=unknown peer=10.77.10.11:46620
-time=1783468831032395 level=INFO event=connection_open gate=unknown peer=10.77.10.12:59868
-time=1783468831032619 level=INFO event=connection_close gate=unknown peer=10.77.10.12:59868
+time=1783553430006807 level=INFO event=connection_open gate=unknown peer=10.77.10.11:53092
+time=1783553430006923 level=INFO event=connection_close gate=unknown peer=10.77.10.11:53092
+time=1783553430016746 level=INFO event=connection_open gate=unknown peer=10.77.10.12:43104
+time=1783553430016894 level=INFO event=connection_close gate=unknown peer=10.77.10.12:43104
+time=1783553431046281 level=INFO event=connection_open gate=unknown peer=10.77.10.12:43114
+time=1783553431046380 level=INFO event=connection_close gate=unknown peer=10.77.10.12:43114
+time=1783553431046589 level=INFO event=connection_open gate=unknown peer=10.77.10.11:53100
+time=1783553431046698 level=INFO event=connection_close gate=unknown peer=10.77.10.11:53100
+time=1783553432080159 level=INFO event=connection_open gate=unknown peer=10.77.10.12:39232
+time=1783553432080281 level=INFO event=connection_close gate=unknown peer=10.77.10.12:39232
+time=1783553432081350 level=INFO event=connection_open gate=unknown peer=10.77.10.11:33578
+time=1783553432081470 level=INFO event=connection_close gate=unknown peer=10.77.10.11:33578
 dc DNS: Temporary failure in name resolution
 ALERT dc DNS unavailable; using last good for at most 30 seconds
 dc connected=10.77.30.10
-time=1783468832063395 level=INFO event=connection_open gate=unknown peer=10.77.10.12:59882
-time=1783468832063615 level=INFO event=connection_close gate=unknown peer=10.77.10.12:59882
-time=1783468832082136 level=INFO event=connection_open gate=unknown peer=10.77.10.11:46632
-time=1783468832082335 level=INFO event=connection_close gate=unknown peer=10.77.10.11:46632
-time=1783468833010889 level=INFO event=connection_open gate=unknown peer=10.77.10.12:59892
-time=1783468833011111 level=INFO event=connection_close gate=unknown peer=10.77.10.12:59892
-time=1783468833011348 level=INFO event=connection_open gate=unknown peer=10.77.10.11:46640
-time=1783468833011530 level=INFO event=connection_close gate=unknown peer=10.77.10.11:46640
-time=1783468834043834 level=INFO event=connection_open gate=unknown peer=10.77.10.12:59900
-time=1783468834044026 level=INFO event=connection_close gate=unknown peer=10.77.10.12:59900
-time=1783468834045665 level=INFO event=connection_open gate=unknown peer=10.77.10.11:46646
-time=1783468834045842 level=INFO event=connection_close gate=unknown peer=10.77.10.11:46646
-time=1783468835081670 level=INFO event=connection_open gate=unknown peer=10.77.10.11:46654
-time=1783468835081805 level=INFO event=connection_close gate=unknown peer=10.77.10.11:46654
-time=1783468835086426 level=INFO event=connection_open gate=unknown peer=10.77.10.12:59912
-time=1783468835086536 level=INFO event=connection_close gate=unknown peer=10.77.10.12:59912
-dc DNS timeout after 1000 ms
-ALERT dc DNS unavailable; using last good for at most 30 seconds
-dc connected=10.77.30.10
-time=1783468836014756 level=INFO event=connection_open gate=unknown peer=10.77.10.12:59926
-time=1783468836014946 level=INFO event=connection_close gate=unknown peer=10.77.10.12:59926
-time=1783468836015113 level=INFO event=connection_open gate=unknown peer=10.77.10.11:46656
-time=1783468836015244 level=INFO event=connection_close gate=unknown peer=10.77.10.11:46656
-time=1783468837061650 level=INFO event=connection_open gate=unknown peer=10.77.10.11:46664
-time=1783468837062000 level=INFO event=connection_close gate=unknown peer=10.77.10.11:46664
-time=1783468837062069 level=INFO event=connection_open gate=unknown peer=10.77.10.12:59936
-time=1783468837062341 level=INFO event=connection_close gate=unknown peer=10.77.10.12:59936
-time=1783468838011104 level=INFO event=connection_open gate=unknown peer=10.77.10.12:59944
-time=1783468838011161 level=INFO event=connection_open gate=unknown peer=10.77.10.11:46676
-time=1783468838011306 level=INFO event=connection_close gate=unknown peer=10.77.10.12:59944
-time=1783468838011476 level=INFO event=connection_close gate=unknown peer=10.77.10.11:46676
-dc DNS: Temporary failure in name resolution
-ALERT dc DNS unavailable; stale address expired
-time=1783468839025037 level=INFO event=connection_open gate=unknown peer=10.77.10.11:46692
-time=1783468839025180 level=INFO event=connection_close gate=unknown peer=10.77.10.11:46692
-time=1783468839063465 level=INFO event=connection_open gate=unknown peer=10.77.10.12:59954
-time=1783468839063598 level=INFO event=connection_close gate=unknown peer=10.77.10.12:59954
-time=1783468840003024 level=INFO event=connection_open gate=unknown peer=10.77.10.12:37828
-time=1783468840003379 level=INFO event=connection_close gate=unknown peer=10.77.10.12:37828
-time=1783468840056496 level=INFO event=connection_open gate=unknown peer=10.77.10.11:47306
-time=1783468840056651 level=INFO event=connection_close gate=unknown peer=10.77.10.11:47306
-time=1783468841036648 level=INFO event=connection_open gate=unknown peer=10.77.10.12:37830
-time=1783468841036776 level=INFO event=connection_close gate=unknown peer=10.77.10.12:37830
-time=1783468841106585 level=INFO event=connection_open gate=unknown peer=10.77.10.11:47316
-time=1783468841106729 level=INFO event=connection_close gate=unknown peer=10.77.10.11:47316
-time=1783468842027493 level=INFO event=connection_open gate=unknown peer=10.77.10.11:47330
-time=1783468842027635 level=INFO event=connection_close gate=unknown peer=10.77.10.11:47330
-time=1783468842078666 level=INFO event=connection_open gate=unknown peer=10.77.10.12:37842
-time=1783468842078836 level=INFO event=connection_close gate=unknown peer=10.77.10.12:37842
+time=1783553433006813 level=INFO event=connection_open gate=unknown peer=10.77.10.12:39244
+time=1783553433006938 level=INFO event=connection_close gate=unknown peer=10.77.10.12:39244
+time=1783553433022863 level=INFO event=connection_open gate=unknown peer=10.77.10.11:33582
+time=1783553433022967 level=INFO event=connection_close gate=unknown peer=10.77.10.11:33582
+time=1783553434032769 level=INFO event=connection_open gate=unknown peer=10.77.10.12:39254
+time=1783553434032974 level=INFO event=connection_close gate=unknown peer=10.77.10.12:39254
+time=1783553434045156 level=INFO event=connection_open gate=unknown peer=10.77.10.11:33586
+time=1783553434045371 level=INFO event=connection_close gate=unknown peer=10.77.10.11:33586
+time=1783553435063902 level=INFO event=connection_open gate=unknown peer=10.77.10.12:39268
+time=1783553435064061 level=INFO event=connection_close gate=unknown peer=10.77.10.12:39268
+time=1783553435086729 level=INFO event=connection_open gate=unknown peer=10.77.10.11:33602
+time=1783553435086933 level=INFO event=connection_close gate=unknown peer=10.77.10.11:33602
+time=1783553436009184 level=INFO event=connection_open gate=unknown peer=10.77.10.11:33608
+time=1783553436009365 level=INFO event=connection_close gate=unknown peer=10.77.10.11:33608
+time=1783553436097052 level=INFO event=connection_open gate=unknown peer=10.77.10.12:39284
+time=1783553436097189 level=INFO event=connection_close gate=unknown peer=10.77.10.12:39284
 dc DNS timeout after 1000 ms
 ALERT dc DNS unavailable; stale address expired
-time=1783468843006095 level=INFO event=connection_open gate=unknown peer=10.77.10.12:37850
-time=1783468843006243 level=INFO event=connection_close gate=unknown peer=10.77.10.12:37850
-time=1783468843061884 level=INFO event=connection_open gate=unknown peer=10.77.10.11:47332
-time=1783468843062092 level=INFO event=connection_close gate=unknown peer=10.77.10.11:47332
-time=1783468844055890 level=INFO event=connection_open gate=unknown peer=10.77.10.12:37858
-time=1783468844056145 level=INFO event=connection_close gate=unknown peer=10.77.10.12:37858
-time=1783468844088586 level=INFO event=connection_open gate=unknown peer=10.77.10.11:47340
-time=1783468844088788 level=INFO event=connection_close gate=unknown peer=10.77.10.11:47340
-time=1783468845008288 level=INFO event=connection_open gate=unknown peer=10.77.10.12:37862
-time=1783468845008437 level=INFO event=connection_close gate=unknown peer=10.77.10.12:37862
-time=1783468845024014 level=INFO event=connection_open gate=unknown peer=10.77.10.11:47352
-time=1783468845024175 level=INFO event=connection_close gate=unknown peer=10.77.10.11:47352
+time=1783553437028828 level=INFO event=connection_open gate=unknown peer=10.77.10.11:33622
+time=1783553437028918 level=INFO event=connection_close gate=unknown peer=10.77.10.11:33622
+time=1783553437029098 level=INFO event=connection_open gate=unknown peer=10.77.10.12:39290
+time=1783553437029164 level=INFO event=connection_close gate=unknown peer=10.77.10.12:39290
+time=1783553438062611 level=INFO event=connection_open gate=unknown peer=10.77.10.12:39294
+time=1783553438062713 level=INFO event=connection_close gate=unknown peer=10.77.10.12:39294
+time=1783553438063973 level=INFO event=connection_open gate=unknown peer=10.77.10.11:33626
+time=1783553438064105 level=INFO event=connection_close gate=unknown peer=10.77.10.11:33626
+time=1783553439096698 level=INFO event=connection_open gate=unknown peer=10.77.10.11:33634
+time=1783553439096727 level=INFO event=connection_open gate=unknown peer=10.77.10.12:39298
+time=1783553439096953 level=INFO event=connection_close gate=unknown peer=10.77.10.11:33634
+time=1783553439097033 level=INFO event=connection_close gate=unknown peer=10.77.10.12:39298
 dc DNS: Temporary failure in name resolution
 ALERT dc DNS unavailable; stale address expired
-time=1783468846052444 level=INFO event=connection_open gate=unknown peer=10.77.10.11:47366
-time=1783468846052658 level=INFO event=connection_close gate=unknown peer=10.77.10.11:47366
-time=1783468846053891 level=INFO event=connection_open gate=unknown peer=10.77.10.12:37866
-time=1783468846054221 level=INFO event=connection_close gate=unknown peer=10.77.10.12:37866
+time=1783553440023736 level=INFO event=connection_open gate=unknown peer=10.77.10.11:33646
+time=1783553440023980 level=INFO event=connection_close gate=unknown peer=10.77.10.11:33646
+time=1783553440024243 level=INFO event=connection_open gate=unknown peer=10.77.10.12:39310
+time=1783553440024480 level=INFO event=connection_close gate=unknown peer=10.77.10.12:39310
+time=1783553441056385 level=INFO event=connection_open gate=unknown peer=10.77.10.12:39316
+time=1783553441056453 level=INFO event=connection_open gate=unknown peer=10.77.10.11:33660
+time=1783553441056570 level=INFO event=connection_close gate=unknown peer=10.77.10.12:39316
+time=1783553441056615 level=INFO event=connection_close gate=unknown peer=10.77.10.11:33660
+time=1783553442082152 level=INFO event=connection_open gate=unknown peer=10.77.10.12:42082
+time=1783553442082308 level=INFO event=connection_close gate=unknown peer=10.77.10.12:42082
+time=1783553442083367 level=INFO event=connection_open gate=unknown peer=10.77.10.11:46644
+time=1783553442083527 level=INFO event=connection_close gate=unknown peer=10.77.10.11:46644
+time=1783553443004770 level=INFO event=connection_open gate=unknown peer=10.77.10.12:42096
+time=1783553443004931 level=INFO event=connection_close gate=unknown peer=10.77.10.12:42096
+time=1783553443006819 level=INFO event=connection_open gate=unknown peer=10.77.10.11:46658
+time=1783553443006954 level=INFO event=connection_close gate=unknown peer=10.77.10.11:46658
+dc DNS timeout after 1000 ms
+ALERT dc DNS unavailable; stale address expired
+time=1783553444031805 level=INFO event=connection_open gate=unknown peer=10.77.10.11:46672
+time=1783553444031943 level=INFO event=connection_close gate=unknown peer=10.77.10.11:46672
+time=1783553444037913 level=INFO event=connection_open gate=unknown peer=10.77.10.12:42100
+time=1783553444038020 level=INFO event=connection_close gate=unknown peer=10.77.10.12:42100
+time=1783553445063093 level=INFO event=connection_open gate=unknown peer=10.77.10.11:46688
+time=1783553445063340 level=INFO event=connection_close gate=unknown peer=10.77.10.11:46688
+time=1783553445073996 level=INFO event=connection_open gate=unknown peer=10.77.10.12:42102
+time=1783553445074211 level=INFO event=connection_close gate=unknown peer=10.77.10.12:42102
+time=1783553446010151 level=INFO event=connection_open gate=unknown peer=10.77.10.11:46698
+time=1783553446010369 level=INFO event=connection_close gate=unknown peer=10.77.10.11:46698
+time=1783553446087242 level=INFO event=connection_open gate=unknown peer=10.77.10.12:42104
+time=1783553446087393 level=INFO event=connection_close gate=unknown peer=10.77.10.12:42104
