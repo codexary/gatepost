@@ -3,18 +3,18 @@ hub.venue.lan.		5	IN	A	10.77.20.10
 $ dig @10.77.20.53 api.elsworne.example
 api.elsworne.example.	5	IN	A	10.77.30.10
 $ dig @10.77.20.53 example.org
-example.org.		289	IN	A	104.20.26.136
-example.org.		289	IN	A	172.66.157.237
+example.org.		214	IN	A	172.66.157.237
+example.org.		214	IN	A	104.20.26.136
 $ dnsmasq forwarding log
+dns-1  | dnsmasq: using nameserver 127.0.0.11#53
+dns-1  | dnsmasq: using only locally-known addresses for elsworne.example
 dns-1  | dnsmasq: read /etc/hosts - 9 names
 dns-1  | dnsmasq: read /src/lab/dc.hosts - 1 names
-dns-1  | dnsmasq: query[A] api.elsworne.example from 10.77.20.10
-dns-1  | dnsmasq: /src/lab/dc.hosts api.elsworne.example is 10.77.30.10
 dns-1  | dnsmasq: query[A] hub.venue.lan from 10.77.20.10
 dns-1  | dnsmasq: config hub.venue.lan is 10.77.20.10
 dns-1  | dnsmasq: query[A] api.elsworne.example from 10.77.20.10
 dns-1  | dnsmasq: /src/lab/dc.hosts api.elsworne.example is 10.77.30.10
 dns-1  | dnsmasq: query[A] example.org from 10.77.20.10
 dns-1  | dnsmasq: forwarded example.org to 127.0.0.11
-dns-1  | dnsmasq: reply example.org is 104.20.26.136
 dns-1  | dnsmasq: reply example.org is 172.66.157.237
+dns-1  | dnsmasq: reply example.org is 104.20.26.136
