@@ -64,6 +64,8 @@ time=1775170804235739 level=INFO event=hub_link gate=south state=online
 
 票单构建开始、完成或失败时，日志写入 `event=ticket_sync`；映射票单切换成功后写入 `event=ticket_reload state=complete`，失败时写入错误级别的 `event=ticket_reload`。每次尝试只记录一次相应状态变化。
 
+数据中心探测的地址解析状态变为 `resolved`、`stale`、`failed` 或 `recovered` 时写入 `event=dc_dns`。旧地址最多沿用 30 秒；`reason=stale_expired` 表示宽限期结束。连接状态变化时写入 `event=dc_link state=connected` 或 `state=failed`。探测启动或关闭套接字失败时写入 `event=operation_failed`。
+
 `lab/sigterm_latency.py` 测量各扫描器后端的停止延迟：一组在读取进程空闲时随机发送 SIGTERM，计时到主进程退出；另一组用 gdb 将读取进程停在 `poll` 之前，发送 SIGTERM，从 gdb 脱离前的时间戳计时到读取进程退出。工具需要 gdb；先运行 `./scripts/dev.sh shell` 进入构建容器，再运行 `python3 lab/sigterm_latency.py build/debug/gated 50`。
 
 ## 文档

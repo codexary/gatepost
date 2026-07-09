@@ -293,7 +293,7 @@ int main(int argc, char **argv) {
     }
     owner.metrics.tickets = (unsigned)owner.store.count;
     if (getenv("GATEPOST_DC_PROBE") && dc_probe_start() != 0) {
-        perror("dc_probe_start");
+        gate_log_errno("dc_probe_start");
         goto finish;
     }
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) {

@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#include "../libgate/log.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netdb.h>
@@ -82,7 +83,8 @@ static int resolve_dc(struct sockaddr_in **addresses, size_t *count) {
         rc = pthread_detach(thread);
         if (rc != 0) {
             /* The worker still runs and clears busy when it finishes; wait for it as usual. */
-            fprintf(stderr, "dc_dns_detach errno=%d\n", rc);
+            errno = rc;
+            gate_log_errno("dc_dns_detach");
         }
     }
     struct timespec until;
@@ -96,7 +98,6 @@ static int resolve_dc(struct sockaddr_in **addresses, size_t *count) {
     while (!dns.complete) {
         int rc = pthread_cond_timedwait(&dns.done, &dns.lock, &until);
         if (rc == ETIMEDOUT) {
-            fprintf(stderr, "dc DNS timeout after %d ms\n", DNS_DEADLINE_MS);
             (void)pthread_mutex_unlock(&dns.lock);
             return -1;
         }
@@ -113,7 +114,6 @@ static int resolve_dc(struct sockaddr_in **addresses, size_t *count) {
     dns.complete = false;
     (void)pthread_mutex_unlock(&dns.lock);
     if (result || !*count) {
-        fprintf(stderr, "dc DNS: %s\n", gai_strerror(result ? result : EAI_NONAME));
         free(*addresses);
         *addresses = NULL;
         return -1;
@@ -133,7 +133,7 @@ static int connect_dc(const struct sockaddr_in *address) {
     int rc = connect(fd, (const struct sockaddr *)address, sizeof *address);
     int saved_errno = errno;
     if (close(fd) != 0)
-        perror("dc close");
+        gate_log_errno("dc_close");
     errno = saved_errno;
     return rc;
 }
@@ -143,6 +143,8 @@ static void *probe(void *unused) {
     struct sockaddr_in *addresses = NULL;
     size_t count = 0;
     time_t resolved_at = 0, last_good = 0;
+    enum { DNS_UNKNOWN, DNS_RESOLVED, DNS_STALE, DNS_FAILED } dns_state = DNS_UNKNOWN;
+    bool connection_known = false, was_connected = false;
     for (;;) {
         time_t now = time(NULL);
         if (now == (time_t)-1)
@@ -156,12 +158,17 @@ static void *probe(void *unused) {
                 count = next_count;
                 resolved_at = now;
                 last_good = now;
-                char ip[INET_ADDRSTRLEN];
-                for (size_t i = 0; i < count; ++i)
-                    if (inet_ntop(AF_INET, &addresses[i].sin_addr, ip, sizeof ip))
-                        fprintf(stderr, "dc resolved=%s ttl=%d\n", ip, DC_TTL_SECONDS);
+                if (dns_state != DNS_RESOLVED) {
+                    gate_log("INFO", "dc_dns", "state=%s count=%zu ttl_s=%d",
+                             dns_state == DNS_UNKNOWN ? "resolved" : "recovered", count,
+                             DC_TTL_SECONDS);
+                    dns_state = DNS_RESOLVED;
+                }
             } else if (!last_good || now - last_good > STALE_LIMIT_SECONDS) {
-                fprintf(stderr, "ALERT dc DNS unavailable; stale address expired\n");
+                if (dns_state != DNS_FAILED) {
+                    gate_log("ERROR", "dc_dns", "state=failed reason=stale_expired");
+                    dns_state = DNS_FAILED;
+                }
                 free(addresses);
                 addresses = NULL;
                 count = 0;
@@ -169,9 +176,10 @@ static void *probe(void *unused) {
                 sleep(3);
                 continue;
             } else {
-                fprintf(stderr,
-                        "ALERT dc DNS unavailable; using last good for at most %d seconds\n",
-                        STALE_LIMIT_SECONDS);
+                if (dns_state != DNS_STALE) {
+                    gate_log("WARN", "dc_dns", "state=stale grace_s=%d", STALE_LIMIT_SECONDS);
+                    dns_state = DNS_STALE;
+                }
             }
         }
         bool connected = false;
@@ -179,12 +187,16 @@ static void *probe(void *unused) {
             char ip[INET_ADDRSTRLEN] = {0};
             (void)inet_ntop(AF_INET, &addresses[i].sin_addr, ip, sizeof ip);
             if (connect_dc(&addresses[i]) == 0) {
-                fprintf(stderr, "dc connected=%s\n", ip);
+                if (!connection_known || !was_connected)
+                    gate_log("INFO", "dc_link", "state=connected address=%s", ip);
                 connected = true;
                 break;
             }
-            fprintf(stderr, "dc connect_failed=%s errno=%d\n", ip, errno);
         }
+        if (!connected && (!connection_known || was_connected))
+            gate_log("WARN", "dc_link", "state=failed");
+        connection_known = true;
+        was_connected = connected;
         if (!connected)
             resolved_at = 0;
         sleep(3);

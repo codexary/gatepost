@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as directory:
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             line = process.stderr.readline()
-            if b'ALERT dc DNS unavailable; stale address expired' in line:
+            if b'event=dc_dns state=failed reason=stale_expired' in line:
                 break
         else:
             raise AssertionError('DNS failure did not alert')
