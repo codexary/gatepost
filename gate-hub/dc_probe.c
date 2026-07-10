@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "../libgate/log.h"
+#include "dc_dns.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netdb.h>
@@ -13,7 +14,7 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { DC_TTL_SECONDS = 5, STALE_LIMIT_SECONDS = 30, DNS_DEADLINE_MS = 1000 };
+enum { DNS_DEADLINE_MS = 1000 };
 typedef struct {
     pthread_mutex_t lock;
     pthread_cond_t done;
@@ -23,7 +24,7 @@ typedef struct {
     size_t count;
     char host[128], port[6];
 } resolver;
-static resolver dns = {.lock = PTHREAD_MUTEX_INITIALIZER, .done = PTHREAD_COND_INITIALIZER};
+static resolver dns = {.lock = PTHREAD_MUTEX_INITIALIZER}; // dc_probe_start sets up .done
 
 static void *resolve_worker(void *unused) {
     (void)unused;
@@ -88,7 +89,7 @@ static int resolve_dc(struct sockaddr_in **addresses, size_t *count) {
         }
     }
     struct timespec until;
-    if (clock_gettime(CLOCK_REALTIME, &until) != 0) {
+    if (clock_gettime(CLOCK_MONOTONIC, &until) != 0) {
         (void)pthread_mutex_unlock(&dns.lock);
         return -1;
     }
@@ -138,48 +139,63 @@ static int connect_dc(const struct sockaddr_in *address) {
     return rc;
 }
 
+static time_t monotonic_seconds(void) {
+    struct timespec now;
+    return clock_gettime(CLOCK_MONOTONIC, &now) == 0 ? now.tv_sec : (time_t)-1;
+}
+
+static void log_dns_event(dc_dns_event event, size_t count) {
+    switch (event) {
+    case DC_DNS_RESOLVED:
+    case DC_DNS_RECOVERED:
+        gate_log("INFO", "dc_dns", "state=%s count=%zu ttl_s=%d",
+                 event == DC_DNS_RESOLVED ? "resolved" : "recovered", count, DC_TTL_SECONDS);
+        break;
+    case DC_DNS_STALE:
+        gate_log("WARN", "dc_dns", "state=stale grace_s=%d", STALE_LIMIT_SECONDS);
+        break;
+    case DC_DNS_NEVER_RESOLVED:
+        gate_log("ERROR", "dc_dns", "state=failed reason=never_resolved");
+        break;
+    case DC_DNS_STALE_EXPIRED:
+        gate_log("ERROR", "dc_dns", "state=failed reason=stale_expired");
+        break;
+    case DC_DNS_NONE:
+        break;
+    }
+}
+
 static void *probe(void *unused) {
     (void)unused;
     struct sockaddr_in *addresses = NULL;
     size_t count = 0;
-    time_t resolved_at = 0, last_good = 0;
-    enum { DNS_UNKNOWN, DNS_RESOLVED, DNS_STALE, DNS_FAILED } dns_state = DNS_UNKNOWN;
+    time_t resolved_at = 0;
+    bool refresh = true;
+    dc_dns names = {0};
     bool connection_known = false, was_connected = false;
     for (;;) {
-        time_t now = time(NULL);
+        time_t now = monotonic_seconds();
         if (now == (time_t)-1)
             break;
-        if (!resolved_at || now - resolved_at >= DC_TTL_SECONDS) {
+        if (refresh || now - resolved_at >= DC_TTL_SECONDS) {
             struct sockaddr_in *next = NULL;
             size_t next_count = 0;
-            if (resolve_dc(&next, &next_count) == 0) {
+            bool resolved = resolve_dc(&next, &next_count) == 0;
+            if (resolved) {
                 free(addresses);
                 addresses = next;
                 count = next_count;
                 resolved_at = now;
-                last_good = now;
-                if (dns_state != DNS_RESOLVED) {
-                    gate_log("INFO", "dc_dns", "state=%s count=%zu ttl_s=%d",
-                             dns_state == DNS_UNKNOWN ? "resolved" : "recovered", count,
-                             DC_TTL_SECONDS);
-                    dns_state = DNS_RESOLVED;
-                }
-            } else if (!last_good || now - last_good > STALE_LIMIT_SECONDS) {
-                if (dns_state != DNS_FAILED) {
-                    gate_log("ERROR", "dc_dns", "state=failed reason=stale_expired");
-                    dns_state = DNS_FAILED;
-                }
+                refresh = false;
+            }
+            log_dns_event(dc_dns_update(&names, now, resolved), count);
+            if (names.state == DNS_FAILED) {
                 free(addresses);
                 addresses = NULL;
                 count = 0;
-                resolved_at = 0;
+                refresh = true;
                 sleep(3);
                 continue;
-            } else {
-                if (dns_state != DNS_STALE) {
-                    gate_log("WARN", "dc_dns", "state=stale grace_s=%d", STALE_LIMIT_SECONDS);
-                    dns_state = DNS_STALE;
-                }
             }
         }
         bool connected = false;
@@ -198,7 +214,7 @@ static void *probe(void *unused) {
         connection_known = true;
         was_connected = connected;
         if (!connected)
-            resolved_at = 0;
+            refresh = true;
         sleep(3);
     }
     free(addresses);
@@ -206,8 +222,20 @@ static void *probe(void *unused) {
 }
 
 int dc_probe_start(void) {
+    pthread_condattr_t attr;
+    int rc = pthread_condattr_init(&attr);
+    if (rc == 0) {
+        rc = pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+        if (rc == 0)
+            rc = pthread_cond_init(&dns.done, &attr);
+        (void)pthread_condattr_destroy(&attr);
+    }
+    if (rc) {
+        errno = rc;
+        return -1;
+    }
     pthread_t thread;
-    int rc = pthread_create(&thread, NULL, probe, NULL);
+    rc = pthread_create(&thread, NULL, probe, NULL);
     if (rc) {
         errno = rc;
         return -1;

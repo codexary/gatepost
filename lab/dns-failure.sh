@@ -16,3 +16,7 @@ sleep 38
 docker compose logs --no-log-prefix hub | tee captures/dns/failure.txt
 grep 'event=dc_dns state=stale' captures/dns/failure.txt
 grep 'event=dc_dns state=failed reason=stale_expired' captures/dns/failure.txt
+awk '/event=dc_dns state=(resolved|recovered)/ { good = 1 }
+     /event=dc_dns state=failed reason=stale_expired/ { if (!good) bad = 1 }
+     END { exit bad }' captures/dns/failure.txt ||
+  { echo 'dns-failure: stale_expired before any resolved address' >&2; exit 1; }

@@ -64,7 +64,7 @@ Tickets in this repository are synthetic; generate them with `tools/gen_tickets.
 
 Ticket work logs `event=ticket_sync` for build start, completion or failure and `event=ticket_reload state=complete` after a mapped list switch; reload failures use `event=ticket_reload` at error level. These events occur once per attempt.
 
-The data-centre probe logs `event=dc_dns` when resolution becomes `resolved`, `stale`, `failed`, or `recovered`. A stale address is usable for at most 30 seconds; `reason=stale_expired` means the grace period ended. It logs `event=dc_link state=connected` or `state=failed` only when the connection state changes. A failed probe startup or socket close uses `event=operation_failed`.
+The data-centre probe logs `event=dc_dns` when resolution becomes `resolved`, `stale`, `failed`, or `recovered`. A stale address is usable for at most 30 seconds; `reason=stale_expired` means the grace period ended, and `reason=never_resolved` that the name has not resolved since the hub started. `resolved` is the first successful lookup, `recovered` one after a failure. It logs `event=dc_link state=connected` or `state=failed` only when the connection state changes. A failed probe startup or socket close uses `event=operation_failed`.
 
 `lab/sigterm_latency.py` measures stop latency for each scanner backend: from SIGTERM to supervisor exit at random moments with an idle reader, and from just before gdb detaches to reader exit after queuing SIGTERM while the reader is stopped before `poll`. It needs gdb; open the build container with `./scripts/dev.sh shell`, then run `python3 lab/sigterm_latency.py build/debug/gated 50`.
 
