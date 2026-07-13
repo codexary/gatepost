@@ -173,6 +173,7 @@ static void *probe(void *unused) {
     bool refresh = true;
     dc_dns names = {0};
     bool connection_known = false, was_connected = false;
+    struct in_addr linked = {0};
     for (;;) {
         time_t now = monotonic_seconds();
         if (now == (time_t)-1)
@@ -203,8 +204,15 @@ static void *probe(void *unused) {
             char ip[INET_ADDRSTRLEN] = {0};
             (void)inet_ntop(AF_INET, &addresses[i].sin_addr, ip, sizeof ip);
             if (connect_dc(&addresses[i]) == 0) {
-                if (!connection_known || !was_connected)
+                if (!connection_known || !was_connected) {
                     gate_log("INFO", "dc_link", "state=connected address=%s", ip);
+                } else if (addresses[i].sin_addr.s_addr != linked.s_addr) {
+                    char previous[INET_ADDRSTRLEN] = {0};
+                    (void)inet_ntop(AF_INET, &linked, previous, sizeof previous);
+                    gate_log("INFO", "dc_link", "state=connected address=%s previous=%s", ip,
+                             previous);
+                }
+                linked = addresses[i].sin_addr;
                 connected = true;
                 break;
             }
