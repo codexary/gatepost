@@ -26,6 +26,7 @@ RUN rm -f /etc/apt/sources.list.d/debian.sources && \
     libsodium-dev \
     libgpiod-dev \
     libsystemd-dev \
+    libcurl4-openssl-dev \
     linux-perf \
     git \
     ca-certificates \

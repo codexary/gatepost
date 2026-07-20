@@ -22,7 +22,7 @@ services:
       datacentre: {ipv4_address: 10.77.30.2}
   hub:
     <<: *app
-    environment: [GATEPOST_LISTEN_ALL=1, GATEPOST_DC_PROBE=1]
+    environment: [GATEPOST_LISTEN_ALL=1, GATEPOST_DC_PROBE=1, GATEPOST_ALERTS=1]
     dns: [10.77.20.53]
     command:
       - sh
@@ -32,6 +32,7 @@ services:
         ip route add 10.77.10.0/24 via 10.77.20.2;
         ip route add 10.77.30.0/24 via 10.77.20.2;
         exec /src/build/debug/gate-hub /src/lab/tickets.txt 7000 pool
+
     cap_add: [NET_ADMIN]
     networks:
       venue: {ipv4_address: 10.77.20.10}
@@ -73,11 +74,23 @@ services:
       - --address=/hub.venue.lan/10.77.20.10
       - --address=/gate1.venue.lan/10.77.10.11
       - --address=/gate2.venue.lan/10.77.10.12
+      - --address=/mail.venue.lan/10.77.20.25
       - --addn-hosts=/src/lab/dc.hosts
       - --local-ttl=5
+
     volumes: ["./dc.hosts:/src/lab/dc.hosts:ro"]
     networks:
       venue: {ipv4_address: 10.77.20.53}
+  mail:
+    image: axllent/mailpit:v1.27.7
+    environment:
+      MP_SMTP_BIND_ADDR: 0.0.0.0:587
+      MP_SMTP_TLS_CERT: /tls/test-cert.pem
+      MP_SMTP_TLS_KEY: /tls/test-key.pem
+      MP_SMTP_REQUIRE_STARTTLS: "true"
+    volumes: ["./tls:/tls:ro"]
+    networks:
+      venue: {ipv4_address: 10.77.20.25}
   dc2:
     image: gatepost-build:current
     cap_add: [NET_ADMIN]

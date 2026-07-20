@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "admission.h"
+#include "alert.h"
 #include "log.h"
 #include "metrics.h"
 #include "tickets.h"
@@ -28,6 +29,7 @@ typedef struct {
     size_t initialized;
     admission_mode admission_mode;
     hub_metrics metrics;
+    gate_watch watch;
     queue work;
 } hub;
 typedef struct {
@@ -168,6 +170,17 @@ static void serve(hub *owner, int fd) {
             if (send_all(fd, reply) != 0)
                 break;
         } else if (strcmp(line, "STATS") == 0) {
+            if (getenv("GATEPOST_ALERTS")) {
+                struct sockaddr_in peer;
+                socklen_t size = sizeof peer;
+                if (getpeername(fd, (struct sockaddr *)&peer, &size) == 0) {
+                    unsigned address = ntohl(peer.sin_addr.s_addr);
+                    if (address == 0x0a4d0a0bU)
+                        gate_watch_seen(&owner->watch, 0);
+                    if (address == 0x0a4d0a0cU)
+                        gate_watch_seen(&owner->watch, 1);
+                }
+            }
             unsigned scans, tickets;
             char reply[64];
             if (metrics_snapshot(&owner->metrics, NULL, &scans, &tickets) != 0) {
@@ -292,6 +305,10 @@ int main(int argc, char **argv) {
         goto finish;
     }
     owner.metrics.tickets = (unsigned)owner.store.count;
+    if (getenv("GATEPOST_ALERTS") && gate_watch_start(&owner.watch) != 0) {
+        perror("gate_watch_start");
+        goto finish;
+    }
     if (getenv("GATEPOST_DC_PROBE") && dc_probe_start() != 0) {
         gate_log_errno("dc_probe_start");
         goto finish;
