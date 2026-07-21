@@ -2,9 +2,9 @@
 
 # 场馆实验环境
 
-在仓库根目录运行 `./scripts/dev.sh build-image`，再运行 `sh lab/two-gate-scan.sh`。脚本构建实验环境镜像、启动场馆、让两个闸机扫描同一张票，再让 Gate 2 扫描另一张票，检查 `ACCEPT`、`REJECT`、`ACCEPT`，最后执行 `down -v`。
+在仓库根目录运行 `./scripts/dev.sh build-image`，再运行 `sh lab/two-gate-scan.sh`。脚本启动场馆，让两个闸机扫描同一张票，再让 Gate 2 扫描另一张票，检查 `ACCEPT`、`REJECT`、`ACCEPT`，最后执行 `down -v`。
 
-抓包时，运行 `docker compose -f lab/compose.yaml up -d --build`、`sh lab/socket-exchange.sh`，最后运行 `docker compose -f lab/compose.yaml down -v`。抓包目录保存承载 `GP-000000000002` 这次扫码的 TCP 连接：`connection.pcap`、以首个包为零点的文本解码、连接关闭后的 `ss` 快照，以及 Linux 内核版本。闸机每次交换各开一条短连接，抓包时间窗里还有每秒一次的 `STATS` 检查；脚本只保留负载中带这张票的那条连接，找不到就报错退出。读取已保存的抓包可用 `tcpdump -nn -ttttt -A -r lab/captures/socket-exchange/connection.pcap`。闸机周期性发送 `STATS` 检查 hub 链路，并驱动 `LED NET`；扫描也使用同一个 hub 地址。若 hub 不应答，闸机在 300 ms 扫描期限内放弃等待，继续本地放行判断。
+抓包时运行 `docker compose -f lab/compose.yaml up -d --build`、`sh lab/socket-exchange.sh`，最后运行 `docker compose -f lab/compose.yaml down -v`。抓包保存承载 `GP-000000000002` 这次扫码的 TCP 连接，从 SYN 到 FIN，以首个包为零点解码，并附 Linux 内核版本。每次交换各用一条短连接，抓包时间窗里还有闸机周期性的链路检查；脚本只保留闸机发往 hub 的负载中带这张票的那条连接，找不到就报错退出。读取已保存的抓包可用 `tcpdump -nn -ttttt -A -r lab/captures/socket-exchange/connection.pcap`。闸机周期性发送 `STATS <gate-id>` 检查 hub 链路并驱动 `LED NET`；扫描使用同一个 hub 地址。若 hub 不应答，闸机在 300 ms 扫描期限内放弃等待，继续本地判断。
 
 ```mermaid
 flowchart LR
@@ -18,3 +18,9 @@ Compose 在路由器上设置 `net.ipv4.ip_forward=1`；路由器命令读取并
 ## DNS
 
 `dnsmasq` 位于 `10.77.20.53`，以五秒的本地 TTL 提供场馆名字和 `api.elsworne.example` 的解析，其他名字转发到 Docker 内置 resolver。运行 `sh lab/dns-queries.sh` 记录本地及转发应答。运行 `sh lab/dns-address-change.sh`，把 API A 记录从 `.30.10` 改为 `.30.11`，重新加载 dnsmasq，并停止旧 stub；脚本随后最多等 15 秒，要求 hub 记录 `event=dc_link state=connected address=10.77.30.11 previous=10.77.30.10`，否则以失败退出。hub 在五秒后及连接失败时重新解析。`getaddrinfo` 不返回 TTL，所以代码中的五秒缓存设置与实验 resolver 一致。hub 依次尝试解析返回的每个 IPv4 地址。解析失败时，最多再用上次可用的地址 30 秒，然后以 `ERROR` 级别记录 `event=dc_dns state=failed reason=stale_expired`，停止使用这些地址，直到解析恢复。运行 `sh lab/dns-failure.sh` 测试这个路径。
+
+## 邮件告警
+
+hub 从 `STATS <gate-id>` 获取闸机身份，不依靠来源 IP。若已知闸机十秒未报告，hub 通过 STARTTLS 向 Mailpit 提交告警。运行 `sh lab/mail-alert.sh` 停止 Gate 1、抓取 SMTP 交换并检查 Mailpit 消息 API。Mailpit 是本地提交与查看服务；场馆经理通过自己的邮件客户端读取已投递的邮件。
+
+实验环境使用 [hub.conf](hub.conf)。部署时把 [config/hub.conf.example](../config/hub.conf.example) 复制到 `/etc/gatepost/hub.conf`，设置 SMTP URL、收件人、发件人、CA 证书路径和状态文件路径；若放在其他位置，用 `GATEPOST_HUB_CONFIG` 指向它。认证提交时设置 `smtp_user` 和 `smtp_password_file`。将密码放在被引用且权限受限的文件里，不要写进配置。hub 原子写入 `state_file`；其目录必须可写并持久保存。若 SMTP 提交回复不确定，hub 可能以同一个稳定的 `Message-ID` 重试。SMTP 提交无法保证 exactly-once 投递，接收系统应按 `Message-ID` 去重。

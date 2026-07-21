@@ -578,7 +578,7 @@ int main(int argc, char **argv) {
                 time_t now = time(NULL);
                 if (now != (time_t)-1 && now != last_link_check) {
                     last_link_check = now;
-                    if (device_outputs_network(&outputs, hub_link_check(&hub)) != 0) {
+                    if (device_outputs_network(&outputs, hub_link_check(&hub, gate_id)) != 0) {
                         error = 1;
                         eof = 1;
                         (void)kill(child, SIGTERM);

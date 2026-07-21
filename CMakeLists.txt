@@ -109,3 +109,5 @@ add_test(NAME mapped_reload COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_mapped_reload.py $<TARGET_FILE:gated>)
 add_test(NAME dc_dns_failure COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_dc_dns_failure.py $<TARGET_FILE:gate-hub>)
+add_test(NAME mail_alert COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/tests/test_mail_alert.py $<TARGET_FILE:gate-hub>)

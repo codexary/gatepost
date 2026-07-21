@@ -169,18 +169,10 @@ static void serve(hub *owner, int fd) {
                      started);
             if (send_all(fd, reply) != 0)
                 break;
-        } else if (strcmp(line, "STATS") == 0) {
-            if (getenv("GATEPOST_ALERTS")) {
-                struct sockaddr_in peer;
-                socklen_t size = sizeof peer;
-                if (getpeername(fd, (struct sockaddr *)&peer, &size) == 0) {
-                    unsigned address = ntohl(peer.sin_addr.s_addr);
-                    if (address == 0x0a4d0a0bU)
-                        gate_watch_seen(&owner->watch, 0);
-                    if (address == 0x0a4d0a0cU)
-                        gate_watch_seen(&owner->watch, 1);
-                }
-            }
+        } else if (strcmp(line, "STATS") == 0 || strncmp(line, "STATS ", 6) == 0) {
+            if (getenv("GATEPOST_ALERTS") && line[5] == ' ' &&
+                gate_watch_seen(&owner->watch, line + 6) != 0)
+                break;
             unsigned scans, tickets;
             char reply[64];
             if (metrics_snapshot(&owner->metrics, NULL, &scans, &tickets) != 0) {
@@ -305,7 +297,8 @@ int main(int argc, char **argv) {
         goto finish;
     }
     owner.metrics.tickets = (unsigned)owner.store.count;
-    if (getenv("GATEPOST_ALERTS") && gate_watch_start(&owner.watch) != 0) {
+    if (getenv("GATEPOST_ALERTS") &&
+        gate_watch_start(&owner.watch, getenv("GATEPOST_HUB_CONFIG")) != 0) {
         perror("gate_watch_start");
         goto finish;
     }

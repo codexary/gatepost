@@ -281,8 +281,11 @@ int hub_scan(hub_endpoint *endpoint, const char *barcode) {
     return -1;
 }
 
-int hub_link_check(hub_endpoint *endpoint) {
-    char response[64];
-    return hub_exchange(endpoint, "STATS\n", response, sizeof response) == 0 &&
+int hub_link_check(hub_endpoint *endpoint, const char *gate_id) {
+    char request[64], response[64];
+    int length = snprintf(request, sizeof request, "STATS %s\n", gate_id);
+    if (length < 0 || (size_t)length >= sizeof request)
+        return 0;
+    return hub_exchange(endpoint, request, response, sizeof response) == 0 &&
            strncmp(response, "scans=", 6) == 0 && strstr(response, " tickets=") != NULL;
 }

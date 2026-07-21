@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 compose='docker compose -f lab/compose.yaml'
-trap '$compose down -v' EXIT
+trap '$compose down -v; rm -rf lab/runtime' EXIT
 $compose up -d --build
 sleep 2
 $compose exec -T gate1 sh -c "printf 'GP-000000000010\n' > /proc/1/fd/0"
