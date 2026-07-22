@@ -2,7 +2,8 @@
 set -eu
 cd "$(dirname "$0")"
 mkdir -p captures/mail-alert
-docker compose exec -T hub sh -c 'timeout 18 tcpdump -i eth0 -s 0 -w /tmp/mail-alert.pcap tcp port 587' >/dev/null 2>&1 &
+docker compose exec -T hub sh -c \
+    'timeout 18 tcpdump -i eth0 -s 0 -w /tmp/mail-alert.pcap tcp port 587' >/dev/null 2>&1 &
 cap=$!
 sleep 2
 docker compose stop gate1
