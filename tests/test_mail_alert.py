@@ -132,11 +132,20 @@ with tempfile.TemporaryDirectory() as directory:
         while ('gateA ' not in state.read_text() or not state.read_text().strip().endswith(' 1')) and time.monotonic() < deadline:
             time.sleep(.1)
         assert state.read_text().strip().endswith(' 1')
+        deadline = time.monotonic() + 5
+        while 'event=mail_alert gate=gateA state=sent' not in (root / 'hub.log').read_text() and time.monotonic() < deadline:
+            time.sleep(.1)
+        assert 'event=mail_alert gate=gateA state=sent' in (root / 'hub.log').read_text(), (state.read_text() if state.exists() else "no state", (root / "hub.log").read_text())
         process.terminate()
         process.wait(timeout=3)
         process = start_hub()
         time.sleep(2)
         assert len(messages) == 2
+        hub_log.flush()
+        lines = (root / 'hub.log').read_text().splitlines()
+        assert sum('event=mail_alert gate=gateA state=failed' in item for item in lines) == 1
+        assert sum('event=mail_alert gate=gateA state=sent' in item for item in lines) == 1
+        assert all('alert SMTP:' not in item and 'alert sent gate=' not in item for item in lines)
     finally:
         process.terminate()
         process.wait(timeout=3)

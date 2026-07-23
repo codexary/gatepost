@@ -14,7 +14,7 @@ docker compose exec -T hub tcpdump -A -nn -ttttt -r /tmp/mail-alert.pcap > captu
 docker compose exec -T hub curl -sS http://10.77.20.25:8025/api/v1/messages > captures/mail-alert/messages.json
 docker compose exec -T hub uname -srm > captures/mail-alert/kernel.txt
 docker compose logs --no-log-prefix hub > captures/mail-alert/hub.log
-grep 'alert sent gate=gate1' captures/mail-alert/hub.log
+grep 'event=mail_alert gate=gate1 state=sent' captures/mail-alert/hub.log
 python3 - <<'PYTEST'
 import json
 with open('captures/mail-alert/messages.json') as source:

@@ -66,6 +66,8 @@ time=1775170804235739 level=INFO event=hub_link gate=south state=online
 
 数据中心探测的地址解析状态变为 `resolved`、`stale`、`failed` 或 `recovered` 时写入 `event=dc_dns`。旧地址最多沿用 30 秒；`reason=stale_expired` 表示宽限期结束，`reason=never_resolved` 表示 hub 启动以来这个名字还没解析成功过。`resolved` 是第一次解析成功，`recovered` 是失败之后再次成功。连接状态变化时写入 `event=dc_link state=connected` 或 `state=failed`；连接一直正常、只是换到另一个地址时，写入 `state=connected address=... previous=...`。探测启动或关闭套接字失败时写入 `event=operation_failed`。
 
+邮件发送失败时，每次故障只写一次 `event=mail_alert gate=... state=failed`；发送并持久化成功后写入 `state=sent`。告警状态文件持续失败及其恢复分别写入 `event=mail_state state=failed` 和 `state=recovered`。告警初始化失败写入 `event=operation_failed`。
+
 `lab/sigterm_latency.py` 测量各扫描器后端的停止延迟：一组在读取进程空闲时随机发送 SIGTERM，计时到主进程退出；另一组用 gdb 将读取进程停在 `poll` 之前，发送 SIGTERM，从 gdb 脱离前的时间戳计时到读取进程退出。工具需要 gdb；先运行 `./scripts/dev.sh shell` 进入构建容器，再运行 `python3 lab/sigterm_latency.py build/debug/gated 50`。
 
 ## 文档

@@ -299,7 +299,7 @@ int main(int argc, char **argv) {
     owner.metrics.tickets = (unsigned)owner.store.count;
     if (getenv("GATEPOST_ALERTS") &&
         gate_watch_start(&owner.watch, getenv("GATEPOST_HUB_CONFIG")) != 0) {
-        perror("gate_watch_start");
+        gate_log_errno("gate_watch_start");
         goto finish;
     }
     if (getenv("GATEPOST_DC_PROBE") && dc_probe_start() != 0) {

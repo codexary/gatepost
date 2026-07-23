@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "alert.h"
+#include "../libgate/log.h"
 #include <curl/curl.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -215,18 +216,16 @@ static int send_alert(gate_watch *watch, const gate_alert_entry *gate, time_t no
     curl_easy_setopt(curl, CURLOPT_UPLOAD, 1L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
     CURLcode result = curl_easy_perform(curl);
-    if (result != CURLE_OK)
-        fprintf(stderr, "alert SMTP: %s\n", curl_easy_strerror(result));
-    else
-        fprintf(stderr, "alert sent gate=%s message-id=%s\n", gate->id, message_id);
     curl_slist_free_all(recipients);
     curl_easy_cleanup(curl);
     return result == CURLE_OK ? 0 : -1;
 }
 static void *watch_loop(void *context) {
     gate_watch *watch = context;
-    if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK)
+    if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
+        gate_log("ERROR", "mail_alert", "state=failed reason=curl_init");
         return NULL;
+    }
     for (;;) {
         sleep(1);
         time_t now = time(NULL);
@@ -239,10 +238,15 @@ static void *watch_loop(void *context) {
             if (!gate->incident) {
                 gate->incident = now;
                 if (save_state(watch) != 0) {
-                    perror("alert state");
+                    if (!watch->state_failed)
+                        gate_log("ERROR", "mail_state", "state=failed");
+                    watch->state_failed = 1;
                     gate->incident = 0;
                     continue;
                 }
+                if (watch->state_failed)
+                    gate_log("INFO", "mail_state", "state=recovered");
+                watch->state_failed = 0;
             }
             gate_alert_entry snapshot = *gate;
             gate->sending = 1;
@@ -250,11 +254,24 @@ static void *watch_loop(void *context) {
             int submitted = send_alert(watch, &snapshot, now) == 0;
             if (pthread_mutex_lock(&watch->lock) != 0)
                 return NULL;
+            if (gate->incident == snapshot.incident && !submitted && !gate->smtp_failed) {
+                gate_log("ERROR", "mail_alert", "gate=%s state=failed reason=submit", gate->id);
+                gate->smtp_failed = 1;
+            }
             if (gate->incident == snapshot.incident && submitted) {
+                gate->smtp_failed = 0;
                 gate->sent = 1;
                 if (save_state(watch) != 0) {
-                    perror("alert state");
+                    if (!watch->state_failed)
+                        gate_log("ERROR", "mail_state", "state=failed");
+                    watch->state_failed = 1;
                     gate->sent = 0;
+                } else {
+                    gate_log("INFO", "mail_alert", "gate=%s state=sent incident=%lld", gate->id,
+                             (long long)gate->incident);
+                    if (watch->state_failed)
+                        gate_log("INFO", "mail_state", "state=recovered");
+                    watch->state_failed = 0;
                 }
             }
             gate->sending = 0;
@@ -302,7 +319,13 @@ int gate_watch_seen(gate_watch *watch, const char *gate_id) {
     gate->seen = time(NULL);
     gate->incident = 0;
     gate->sent = 0;
+    gate->smtp_failed = 0;
     int result = save_state(watch);
+    if (result != 0 && !watch->state_failed)
+        gate_log("ERROR", "mail_state", "state=failed");
+    if (result == 0 && watch->state_failed)
+        gate_log("INFO", "mail_state", "state=recovered");
+    watch->state_failed = result != 0;
     (void)pthread_mutex_unlock(&watch->lock);
     return result;
 }
