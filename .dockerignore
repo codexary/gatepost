@@ -1,2 +1,4 @@
 .git
 build
+lab/captures
+lab/data/*.gpb

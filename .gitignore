@@ -2,3 +2,4 @@ build/
 core*
 *.dSYM/
 lab/runtime/
+lab/data/*.gpb

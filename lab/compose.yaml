@@ -96,19 +96,19 @@ services:
     networks:
       venue: {ipv4_address: 10.77.20.25}
   dc2:
-    image: gatepost-build:current
+    image: gatepost-venue:local
     cap_add: [NET_ADMIN]
-    command: ["sh", "-c", "ip route add 10.77.20.0/24 via 10.77.30.2; exec python3 -m http.server 8080 --bind 0.0.0.0"]
+    command: ["sh", "-c", "ip route add 10.77.20.0/24 via 10.77.30.2; exec python3 /stub/stub.py"]
     working_dir: /data
-    volumes: ["./data:/data:ro"]
+    volumes: ["./stub.py:/stub/stub.py:ro"]
     networks:
       datacentre: {ipv4_address: 10.77.30.11}
   dc:
-    image: gatepost-build:current
+    image: gatepost-venue:local
     cap_add: [NET_ADMIN]
-    command: ["sh", "-c", "ip route add 10.77.20.0/24 via 10.77.30.2; exec python3 -m http.server 8080 --bind 0.0.0.0"]
+    command: ["sh", "-c", "ip route add 10.77.20.0/24 via 10.77.30.2; exec python3 /stub/stub.py"]
     working_dir: /data
-    volumes: ["./data:/data:ro"]
+    volumes: ["./stub.py:/stub/stub.py:ro"]
     networks:
       datacentre: {ipv4_address: 10.77.30.10}
 networks:

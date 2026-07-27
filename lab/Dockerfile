@@ -9,4 +9,5 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY . /src
 RUN cmake --preset debug \
     && cmake --build --preset debug \
-    && python3 tools/gen_tickets.py 100 /src/lab/tickets.txt
+    && python3 tools/gen_tickets.py 100 /src/lab/tickets.txt \
+    && python3 tools/gen_binary_tickets.py /src/lab/data/tickets.gpb --count 500000
