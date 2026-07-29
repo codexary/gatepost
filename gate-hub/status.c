@@ -4,7 +4,9 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 static int write_full(int fd, const char *data, size_t length) {
@@ -18,6 +20,31 @@ static int write_full(int fd, const char *data, size_t length) {
         length -= (size_t)n;
     }
     return 0;
+}
+static int has_one_host(const char *request) {
+    const char *line = strstr(request, "\r\n");
+    if (!line)
+        return 0;
+    line += 2;
+    int hosts = 0;
+    while (line[0] != '\r' || line[1] != '\n') {
+        const char *end = strstr(line, "\r\n");
+        if (!end)
+            return 0;
+        if (end - line >= 5 && strncasecmp(line, "Host:", 5) == 0) {
+            ++hosts;
+            const char *value = line + 5;
+            while (value < end && (*value == ' ' || *value == '\t'))
+                ++value;
+            if (value == end || hosts > 1)
+                return 0;
+            for (const char *p = value; p < end; ++p)
+                if (*p <= ' ' || *p == ',')
+                    return 0;
+        }
+        line = end + 2;
+    }
+    return hosts == 1;
 }
 static void serve_status(int fd) {
     char request[1024];
@@ -36,7 +63,10 @@ static void serve_status(int fd) {
     if (!strstr(request, "\r\n\r\n"))
         return;
     const char *body, *status;
-    if (strncmp(request, "GET /status HTTP/1.1\r\n", 22) == 0) {
+    if (!has_one_host(request)) {
+        status = "400 Bad Request";
+        body = "bad request\n";
+    } else if (strncmp(request, "GET /status HTTP/1.1\r\n", 22) == 0) {
         status = "200 OK";
         body = "{\"status\":\"ok\"}\n";
     } else if (strncmp(request, "GET ", 4) == 0) {
@@ -46,11 +76,18 @@ static void serve_status(int fd) {
         status = "405 Method Not Allowed";
         body = "method not allowed\n";
     }
-    char header[256];
-    int n = snprintf(
-        header, sizeof header,
-        "HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n",
-        status, strcmp(status, "200 OK") == 0 ? "application/json" : "text/plain", strlen(body));
+    char header[320], date[80];
+    time_t now = time(NULL);
+    struct tm utc;
+    if (now == (time_t)-1 || !gmtime_r(&now, &utc) ||
+        !strftime(date, sizeof date, "%a, %d %b %Y %H:%M:%S GMT", &utc))
+        return;
+    int n =
+        snprintf(header, sizeof header,
+                 "HTTP/1.1 %s\r\nDate: %s\r\nContent-Type: %s\r\nContent-Length: "
+                 "%zu\r\nConnection: close\r\n\r\n",
+                 status, date, strcmp(status, "200 OK") == 0 ? "application/json" : "text/plain",
+                 strlen(body));
     if (n > 0 && (size_t)n < sizeof header && write_full(fd, header, (size_t)n) == 0)
         (void)write_full(fd, body, strlen(body));
 }

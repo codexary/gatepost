@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+mkdir -p captures/http-sync
+{
+  echo '$ curl -sS -i --http1.1 http://127.0.0.1:8081/status'
+  docker compose exec -T hub curl -sS -i --http1.1 http://127.0.0.1:8081/status
+  echo '$ raw HTTP/1.1 requests'
+  docker compose exec -T hub python3 - <<'PY'
+import socket
+cases = {
+    'missing_host': b'GET /status HTTP/1.1\r\n\r\n',
+    'duplicate_host': b'GET /status HTTP/1.1\r\nHost: hub.venue.lan\r\nHost: other.venue.lan\r\n\r\n',
+    'valid_host': b'GET /status HTTP/1.1\r\nHost: hub.venue.lan\r\n\r\n',
+}
+for name, request in cases.items():
+    with socket.create_connection(('127.0.0.1', 8081), timeout=3) as peer:
+        peer.sendall(request)
+        response = bytearray()
+        while chunk := peer.recv(4096):
+            response += chunk
+    status = bytes(response).split(b'\r\n', 1)[0].decode()
+    headers, body = bytes(response).split(b'\r\n\r\n', 1)
+    length = next(int(line.split(b':',1)[1]) for line in headers.split(b'\r\n') if line.lower().startswith(b'content-length:'))
+    print(f'{name}: {status}; body_bytes={len(body)}; content_length={length}')
+    assert len(body) == length
+    assert status.endswith('200 OK' if name == 'valid_host' else '400 Bad Request')
+PY
+} | tee captures/http-sync/status.txt
