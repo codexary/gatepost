@@ -12,6 +12,9 @@
 
 typedef struct {
     FILE *file;
+    const char *part_path;
+    int resumed;
+    int restart;
     char etag[100];
 } transfer;
 static size_t write_body(char *buffer, size_t size, size_t count, void *context) {
@@ -21,6 +24,15 @@ static size_t write_body(char *buffer, size_t size, size_t count, void *context)
 static size_t read_header(char *buffer, size_t size, size_t count, void *context) {
     transfer *state = context;
     size_t length = size * count;
+    if (state->resumed && length >= 12 && strncmp(buffer, "HTTP/1.1 200", 12) == 0) {
+        if (fclose(state->file) != 0)
+            return 0;
+        state->file = fopen(state->part_path, "wb");
+        if (!state->file)
+            return 0;
+        state->restart = 1;
+        state->resumed = 0;
+    }
     if (length > 6 && strncasecmp(buffer, "ETag:", 5) == 0) {
         const char *start = buffer + 5;
         while (start < buffer + length && (*start == ' ' || *start == '\t'))
@@ -39,12 +51,17 @@ int hub_sync_once(const char *url, const char *output) {
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK)
         return -1;
     CURL *curl = curl_easy_init();
-    if (!curl)
+    if (!curl) {
+        curl_global_cleanup();
         return -1;
+    }
     char part[512], etag_path[512], etag[100] = {0};
     if (snprintf(part, sizeof part, "%s.part", output) >= (int)sizeof part ||
-        snprintf(etag_path, sizeof etag_path, "%s.etag", output) >= (int)sizeof etag_path)
+        snprintf(etag_path, sizeof etag_path, "%s.etag", output) >= (int)sizeof etag_path) {
+        curl_easy_cleanup(curl);
+        curl_global_cleanup();
         return -1;
+    }
     FILE *meta = fopen(etag_path, "r");
     if (meta) {
         (void)fgets(etag, sizeof etag, meta);
@@ -63,8 +80,8 @@ int hub_sync_once(const char *url, const char *output) {
         struct curl_slist *headers = NULL;
         char range[100], conditional[160];
         if (offset > 0) {
-            /* Resumes at offset - 1, so the first resumed byte is already in the file. */
-            if (snprintf(range, sizeof range, "Range: bytes=%lld-", (long long)offset - 1) < 0)
+            /* The next byte starts at the current part-file length. */
+            if (snprintf(range, sizeof range, "Range: bytes=%lld-", (long long)offset) < 0)
                 break;
             headers = curl_slist_append(headers, range);
             if (etag[0]) {
@@ -75,7 +92,7 @@ int hub_sync_once(const char *url, const char *output) {
             snprintf(conditional, sizeof conditional, "If-None-Match: %s", etag);
             headers = curl_slist_append(headers, conditional);
         }
-        transfer state = {0};
+        transfer state = {.part_path = part, .resumed = offset > 0};
         state.file = fopen(part, offset ? "ab" : "wb");
         if (!state.file) {
             curl_slist_free_all(headers);
@@ -87,9 +104,9 @@ int hub_sync_once(const char *url, const char *output) {
         CURLcode rc = curl_easy_perform(curl);
         long status = 0;
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
-        int flush = fclose(state.file);
-        fprintf(stderr, "sync attempt=%d offset=%lld status=%ld curl=%d\n", attempt + 1,
-                (long long)offset, status, (int)rc);
+        int flush = state.file ? fclose(state.file) : -1;
+        fprintf(stderr, "sync attempt=%d offset=%lld status=%ld curl=%d restart=%d\n", attempt + 1,
+                (long long)offset, status, (int)rc, state.restart);
         curl_slist_free_all(headers);
         if (state.etag[0]) {
             strncpy(etag, state.etag, sizeof etag - 1);
@@ -115,7 +132,32 @@ int hub_sync_once(const char *url, const char *output) {
         }
         sleep(2);
     }
+    if (result == 0 && etag[0]) {
+        char conditional[160];
+        if (snprintf(conditional, sizeof conditional, "If-None-Match: %s", etag) > 0) {
+            struct curl_slist *headers = curl_slist_append(NULL, conditional);
+            FILE *sink = fopen("/dev/null", "wb");
+            if (headers && sink) {
+                transfer check = {.file = sink};
+                curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+                curl_easy_setopt(curl, CURLOPT_WRITEDATA, &check);
+                curl_easy_setopt(curl, CURLOPT_HEADERDATA, &check);
+                CURLcode rc = curl_easy_perform(curl);
+                long status = 0, new_connections = -1;
+                curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+                curl_easy_getinfo(curl, CURLINFO_NUM_CONNECTS, &new_connections);
+                fprintf(stderr, "sync conditional status=%ld curl=%d new_connections=%ld\n", status,
+                        (int)rc, new_connections);
+                if (rc != CURLE_OK || status != 304)
+                    result = -1;
+            }
+            if (sink)
+                fclose(sink);
+            curl_slist_free_all(headers);
+        }
+    }
     curl_easy_cleanup(curl);
+    curl_global_cleanup();
     return result;
 }
 static void *sync_loop(void *unused) {
