@@ -1,0 +1,32 @@
+*   Trying 10.77.30.10:8080...
+* Connected to api.elsworne.example (10.77.30.10) port 8080 (#0)
+> GET /tickets-chunked.gpb HTTP/1.1
+Host: api.elsworne.example:8080
+Accept: */*
+
+< HTTP/1.1 200 OK
+< Server: BaseHTTP/0.6 Python/3.11.2
+< Date: Wed, 29 Jul 2026 06:00:08 GMT
+< Content-Type: application/octet-stream
+< ETag: "647e32da0b2757e6ddf4b69b9d51398779cd68de2f657e3a74010bffac1aeff2"
+< Accept-Ranges: bytes
+< Transfer-Encoding: chunked
+< 
+* Connection #0 to host api.elsworne.example left intact
+sync attempt=1 offset=0 status=200 curl=0 restart=0
+* Found bundle for host: 0xbe2f13464780 [serially]
+* Can not multiplex, even if we wanted to
+* Re-using existing connection #0 with host api.elsworne.example
+> GET /tickets-chunked.gpb HTTP/1.1
+Host: api.elsworne.example:8080
+Accept: */*
+If-None-Match: "647e32da0b2757e6ddf4b69b9d51398779cd68de2f657e3a74010bffac1aeff2"
+
+< HTTP/1.1 304 Not Modified
+< Server: BaseHTTP/0.6 Python/3.11.2
+< Date: Wed, 29 Jul 2026 06:00:14 GMT
+< ETag: "647e32da0b2757e6ddf4b69b9d51398779cd68de2f657e3a74010bffac1aeff2"
+< Content-Length: 0
+< 
+* Connection #0 to host api.elsworne.example left intact
+sync conditional status=304 curl=0 new_connections=0

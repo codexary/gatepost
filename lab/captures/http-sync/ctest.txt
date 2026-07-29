@@ -1,0 +1,115 @@
+Preset CMake variables:
+
+  CMAKE_BUILD_TYPE="Debug"
+
+-- The C compiler identification is GNU 12.2.0
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/cc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Success
+-- Found Threads: TRUE
+-- Found CURL: /usr/lib/aarch64-linux-gnu/libcurl.so (found version "7.88.1")
+-- Found Python3: /usr/bin/python3.11 (found version "3.11.2") found components: Interpreter
+-- Configuring done (0.2s)
+-- Generating done (0.0s)
+-- Build files have been written to: /src/build/debug
+[1/54] Building C object CMakeFiles/scan_latency.dir/tools/scan_latency.c.o
+[2/54] Linking C executable scan_latency
+[3/54] Building C object CMakeFiles/memory_churn.dir/tools/memory_churn.c.o
+[4/54] Building C object CMakeFiles/gate-hub.dir/gate-hub/metrics.c.o
+[5/54] Building C object CMakeFiles/gate-hub.dir/gate-hub/admission.c.o
+[6/54] Building C object CMakeFiles/gate.dir/libgate/tickets.c.o
+[7/54] Building C object CMakeFiles/lookup_bench.dir/tools/lookup_bench.c.o
+[8/54] Building C object CMakeFiles/gate-hub.dir/gate-hub/status.c.o
+[9/54] Building C object CMakeFiles/gate.dir/libgate/mapped.c.o
+[10/54] Building C object CMakeFiles/page_faults.dir/tools/page_faults.c.o
+[11/54] Building C object CMakeFiles/gate_device.dir/gated/device.c.o
+[12/54] Building C object CMakeFiles/gate-hub-test.dir/gate-hub/admission.c.o
+[13/54] Building C object CMakeFiles/gate-hub-test.dir/gate-hub/metrics.c.o
+[14/54] Building C object CMakeFiles/gate-hub.dir/gate-hub/dc_probe.c.o
+[15/54] Building C object CMakeFiles/gated.dir/gated/main.c.o
+[16/54] Building C object CMakeFiles/hub-sync.dir/gate-hub/sync_cli.c.o
+[17/54] Building C object CMakeFiles/gate-hub.dir/gate-hub/main.c.o
+[18/54] Building C object CMakeFiles/gate-hub.dir/gate-hub/sync.c.o
+[19/54] Building C object CMakeFiles/gate-hub-test.dir/gate-hub/main.c.o
+[20/54] Building C object CMakeFiles/gate-hub-test.dir/gate-hub/dc_probe.c.o
+[21/54] Building C object CMakeFiles/gate-hub-test.dir/gate-hub/status.c.o
+[22/54] Building C object CMakeFiles/gate_hub_client.dir/gated/hub.c.o
+[23/54] Building C object CMakeFiles/gate-hub.dir/gate-hub/alert.c.o
+[24/54] Building C object CMakeFiles/test_lock_order.dir/gate-hub/metrics.c.o
+[25/54] Building C object CMakeFiles/test_lock_order.dir/tests/test_lock_order.c.o
+[26/54] Linking C static library libgate.a
+[27/54] Building C object CMakeFiles/hub-sync.dir/gate-hub/sync.c.o
+[28/54] Building C object CMakeFiles/gate-hub-test.dir/gate-hub/alert.c.o
+[29/54] Building C object CMakeFiles/gate-hub-test.dir/gate-hub/sync.c.o
+[30/54] Building C object CMakeFiles/test_admission.dir/gate-hub/admission.c.o
+[31/54] Building C object CMakeFiles/test_admission.dir/tests/test_admission.c.o
+[32/54] Building C object CMakeFiles/unity.dir/third_party/unity/unity.c.o
+[33/54] Building C object CMakeFiles/test_dc_dns.dir/tests/test_dc_dns.c.o
+[34/54] Linking C executable test_lock_order
+[35/54] Linking C executable page_faults
+[36/54] Building C object CMakeFiles/admission_bench.dir/tools/admission_bench.c.o
+[37/54] Building C object CMakeFiles/admission_bench.dir/gate-hub/admission.c.o
+[38/54] Building C object CMakeFiles/test_ticket_budget.dir/tests/test_ticket_budget.c.o
+[39/54] Building C object CMakeFiles/test_ticket_budget.dir/libgate/tickets.c.o
+[40/54] Linking C static library libgate_device.a
+[41/54] Building C object CMakeFiles/test_tickets.dir/tests/test_tickets.c.o
+[42/54] Linking C executable memory_churn
+[43/54] Linking C executable lookup_bench
+[44/54] Linking C static library libgate_hub_client.a
+[45/54] Linking C executable test_admission
+[46/54] Linking C executable admission_bench
+[47/54] Linking C static library libunity.a
+[48/54] Linking C executable hub-sync
+[49/54] Linking C executable gated
+[50/54] Linking C executable gate-hub-test
+[51/54] Linking C executable test_dc_dns
+[52/54] Linking C executable gate-hub
+[53/54] Linking C executable test_ticket_budget
+[54/54] Linking C executable test_tickets
+Test project /src/build/debug
+      Start  1: admission
+ 1/19 Test  #1: admission ........................   Passed    1.17 sec
+      Start  2: lock_order
+ 2/19 Test  #2: lock_order .......................   Passed    0.00 sec
+      Start  3: tickets
+ 3/19 Test  #3: tickets ..........................   Passed    0.00 sec
+      Start  4: ticket_budget
+ 4/19 Test  #4: ticket_budget ....................   Passed    0.00 sec
+      Start  5: dc_dns_state
+ 5/19 Test  #5: dc_dns_state .....................   Passed    0.00 sec
+      Start  6: device
+ 6/19 Test  #6: device ...........................   Passed    2.58 sec
+      Start  7: logging
+ 7/19 Test  #7: logging ..........................   Passed    0.04 sec
+      Start  8: supervisor
+ 8/19 Test  #8: supervisor .......................   Passed    0.63 sec
+      Start  9: hub_integration
+ 9/19 Test  #9: hub_integration ..................   Passed    2.44 sec
+      Start 10: operator_logs
+10/19 Test #10: operator_logs ....................   Passed    0.02 sec
+      Start 11: hub_link_logs
+11/19 Test #11: hub_link_logs ....................   Passed    4.27 sec
+      Start 12: metrics_failure
+12/19 Test #12: metrics_failure ..................   Passed    0.03 sec
+      Start 13: hub_shutdown
+13/19 Test #13: hub_shutdown .....................   Passed    0.02 sec
+      Start 14: sync_pending
+14/19 Test #14: sync_pending .....................   Passed    0.12 sec
+      Start 15: sync_reap
+15/19 Test #15: sync_reap ........................   Passed    0.05 sec
+      Start 16: sync_empty
+16/19 Test #16: sync_empty .......................   Passed    0.01 sec
+      Start 17: mapped_reload
+17/19 Test #17: mapped_reload ....................   Passed    0.81 sec
+      Start 18: dc_dns_failure
+18/19 Test #18: dc_dns_failure ...................   Passed    0.03 sec
+      Start 19: mail_alert
+19/19 Test #19: mail_alert .......................   Passed    4.60 sec
+
+100% tests passed, 0 tests failed out of 19
+
+Total Test time (real) =  16.86 sec
