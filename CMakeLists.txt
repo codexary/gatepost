@@ -42,7 +42,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 find_package(Threads REQUIRED)
 set(GATE_HUB_SOURCES gate-hub/main.c gate-hub/admission.c gate-hub/metrics.c
-  gate-hub/dc_probe.c gate-hub/alert.c gate-hub/sync.c)
+  gate-hub/dc_probe.c gate-hub/alert.c gate-hub/sync.c gate-hub/status.c)
 foreach(target gate-hub gate-hub-test)
   add_executable(${target} ${GATE_HUB_SOURCES})
   target_link_libraries(${target} PRIVATE gate Threads::Threads)

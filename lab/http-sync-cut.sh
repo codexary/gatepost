@@ -6,9 +6,13 @@ docker compose exec -T hub rm -f /tmp/http-sync.gpb /tmp/http-sync.gpb.part /tmp
 docker compose exec -T hub sh -c 'GATEPOST_HTTP_VERBOSE=1 /src/build/debug/hub-sync http://api.elsworne.example:8080/tickets.gpb /tmp/http-sync.gpb' > captures/http-sync/sync.txt 2>&1 &
 transfer=$!
 sleep 1
-docker compose exec -T router tc qdisc add dev eth0 root netem loss 100%
+iface=$(docker compose exec -T router ip route get 10.77.20.10 | awk '/ dev / { for (i=1; i<=NF; i++) if ($i=="dev") { print $(i+1); exit } }')
+[ -n "$iface" ]
+trap 'docker compose exec -T router tc qdisc del dev "$iface" root 2>/dev/null || true' EXIT
+docker compose exec -T router tc qdisc add dev "$iface" root netem loss 100%
 sleep 9
-docker compose exec -T router tc qdisc del dev eth0 root || true
+docker compose exec -T router tc qdisc del dev "$iface" root
+trap - EXIT
 wait "$transfer" || true
 docker compose exec -T dc sha256sum /src/lab/data/tickets.gpb
 docker compose exec -T hub sha256sum /tmp/http-sync.gpb

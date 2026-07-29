@@ -26,8 +26,11 @@ services:
       - GATEPOST_LISTEN_ALL=1
       - GATEPOST_DC_PROBE=1
       - GATEPOST_ALERTS=1
+      - GATEPOST_STATUS=1
+      - GATEPOST_SYNC=1
       - GATEPOST_HUB_CONFIG=/etc/gatepost/hub.conf
     dns: [10.77.20.53]
+
     volumes: ["./hub.conf:/etc/gatepost/hub.conf:ro", "./runtime/hub:/var/lib/gatepost"]
     command:
       - sh

@@ -262,6 +262,8 @@ static void *pool_worker(void *argument) {
 }
 
 int dc_probe_start(void);
+int status_start(void);
+int hub_sync_start(void);
 
 int main(int argc, char **argv) {
     if (argc != 4 || (strcmp(argv[3], "per-connection") != 0 && strcmp(argv[3], "pool") != 0)) {
@@ -300,6 +302,14 @@ int main(int argc, char **argv) {
     if (getenv("GATEPOST_ALERTS") &&
         gate_watch_start(&owner.watch, getenv("GATEPOST_HUB_CONFIG")) != 0) {
         gate_log_errno("gate_watch_start");
+        goto finish;
+    }
+    if (getenv("GATEPOST_STATUS") && status_start() != 0) {
+        perror("status_start");
+        goto finish;
+    }
+    if (getenv("GATEPOST_SYNC") && hub_sync_start() != 0) {
+        perror("hub_sync_start");
         goto finish;
     }
     if (getenv("GATEPOST_DC_PROBE") && dc_probe_start() != 0) {
