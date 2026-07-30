@@ -4,6 +4,7 @@
 #include "hub.h"
 #include "log.h"
 #include "mapped.h"
+#include "ticket_sync.h"
 #include "tickets.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -371,6 +372,18 @@ int main(int argc, char **argv) {
         if (snprintf(hub.gate_id, sizeof hub.gate_id, "%s", gate_id) >= (int)sizeof hub.gate_id)
             return 2;
     }
+    char ticket_url[512];
+    if (hub_text) {
+        const char *configured_url = getenv("GATEPOST_TICKETS_URL");
+        if (configured_url) {
+            if (snprintf(ticket_url, sizeof ticket_url, "%s", configured_url) >=
+                (int)sizeof ticket_url)
+                return 2;
+        } else if (snprintf(ticket_url, sizeof ticket_url, "http://%s:8081/tickets", hub.host) >=
+                   (int)sizeof ticket_url)
+            return 2;
+        (void)gate_fetch_tickets(ticket_url, tickets);
+    }
     if (hub_text && hub_start(&hub) != 0) {
         gate_log_errno("hub_resolver");
         return 1;
@@ -467,6 +480,7 @@ int main(int argc, char **argv) {
     unsigned failures = 0;
     int done = 0, error = 0;
     time_t last_link_check = 0;
+    time_t last_ticket_fetch = time(NULL);
     while (!stop_requested && !done) {
         int stream = -1;
         const char *program = getenv("GATEPOST_READER_BINARY");
@@ -576,6 +590,11 @@ int main(int argc, char **argv) {
             }
             if (hub_text) {
                 time_t now = time(NULL);
+                if (now != (time_t)-1 && now - last_ticket_fetch >= 20) {
+                    last_ticket_fetch = now;
+                    if (gate_fetch_tickets(ticket_url, tickets) == 1)
+                        reload_requested = 1;
+                }
                 if (now != (time_t)-1 && now != last_link_check) {
                     last_link_check = now;
                     if (device_outputs_network(&outputs, hub_link_check(&hub, gate_id)) != 0) {

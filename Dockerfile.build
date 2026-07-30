@@ -23,6 +23,7 @@ RUN rm -f /etc/apt/sources.list.d/debian.sources && \
     iputils-ping \
     dnsutils \
     openssl \
+    libssl-dev \
     libsodium-dev \
     libgpiod-dev \
     libsystemd-dev \
@@ -34,6 +35,7 @@ RUN rm -f /etc/apt/sources.list.d/debian.sources && \
     git \
     ca-certificates \
     pkg-config \
+
 
     && rm -rf /var/lib/apt/lists/* \
     && pip3 install --break-system-packages --no-cache-dir cmake==3.31.10

@@ -2,6 +2,7 @@
 #include "sync.h"
 #include <curl/curl.h>
 #include <errno.h>
+#include <openssl/evp.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,10 +14,59 @@
 typedef struct {
     FILE *file;
     const char *part_path;
+    const char *etag_path;
+    long long offset;
     int resumed;
     int restart;
+    int range_ok;
     char etag[100];
 } transfer;
+static int save_etag(const char *path, const char *etag) {
+    FILE *file = fopen(path, "w");
+    if (!file)
+        return -1;
+    int failed = fprintf(file, "%s\n", etag) < 0 || fflush(file) != 0 || fsync(fileno(file)) != 0;
+    if (fclose(file) != 0)
+        failed = 1;
+    return failed ? -1 : 0;
+}
+static int digest_matches(const char *path, const char *etag) {
+    if (strlen(etag) != 66 || etag[0] != '"' || etag[65] != '"')
+        return 0;
+    FILE *file = fopen(path, "rb");
+    if (!file)
+        return 0;
+    EVP_MD_CTX *sha = EVP_MD_CTX_new();
+    if (!sha || EVP_DigestInit_ex(sha, EVP_sha256(), NULL) != 1) {
+        fclose(file);
+        EVP_MD_CTX_free(sha);
+        return 0;
+    }
+    unsigned char block[8192], digest[EVP_MAX_MD_SIZE];
+    size_t count;
+    while ((count = fread(block, 1, sizeof block, file)) != 0)
+        if (EVP_DigestUpdate(sha, block, count) != 1) {
+            fclose(file);
+            EVP_MD_CTX_free(sha);
+            return 0;
+        }
+    int failed = ferror(file);
+    if (fclose(file) != 0)
+        failed = 1;
+    unsigned digest_length = 0;
+    if (EVP_DigestFinal_ex(sha, digest, &digest_length) != 1)
+        failed = 1;
+    EVP_MD_CTX_free(sha);
+    if (failed)
+        return 0;
+    static const char hex[] = "0123456789abcdef";
+    if (digest_length != 32)
+        return 0;
+    for (size_t i = 0; i < digest_length; ++i)
+        if (etag[1 + i * 2] != hex[digest[i] >> 4] || etag[2 + i * 2] != hex[digest[i] & 15])
+            return 0;
+    return 1;
+}
 static size_t write_body(char *buffer, size_t size, size_t count, void *context) {
     transfer *state = context;
     return fwrite(buffer, size, count, state->file) * size;
@@ -33,6 +83,12 @@ static size_t read_header(char *buffer, size_t size, size_t count, void *context
         state->restart = 1;
         state->resumed = 0;
     }
+    if (state->resumed && length >= 14 && strncasecmp(buffer, "Content-Range:", 14) == 0) {
+        long long start, end, total;
+        if (sscanf(buffer + 14, " bytes %lld-%lld/%lld", &start, &end, &total) == 3 &&
+            start == state->offset && end >= start && total > end)
+            state->range_ok = 1;
+    }
     if (length > 6 && strncasecmp(buffer, "ETag:", 5) == 0) {
         const char *start = buffer + 5;
         while (start < buffer + length && (*start == ' ' || *start == '\t'))
@@ -43,6 +99,8 @@ static size_t read_header(char *buffer, size_t size, size_t count, void *context
         if ((size_t)(end - start) < sizeof state->etag) {
             memcpy(state->etag, start, (size_t)(end - start));
             state->etag[end - start] = 0;
+            if (state->etag_path && save_etag(state->etag_path, state->etag) != 0)
+                return 0;
         }
     }
     return length;
@@ -92,7 +150,8 @@ int hub_sync_once(const char *url, const char *output) {
             snprintf(conditional, sizeof conditional, "If-None-Match: %s", etag);
             headers = curl_slist_append(headers, conditional);
         }
-        transfer state = {.part_path = part, .resumed = offset > 0};
+        transfer state = {
+            .part_path = part, .etag_path = etag_path, .offset = offset, .resumed = offset > 0};
         state.file = fopen(part, offset ? "ab" : "wb");
         if (!state.file) {
             curl_slist_free_all(headers);
@@ -119,17 +178,15 @@ int hub_sync_once(const char *url, const char *output) {
             result = 0;
             break;
         }
-        if (rc == CURLE_OK && (status == 200 || status == 206)) {
+        if (rc == CURLE_OK && (status == 200 || (status == 206 && state.range_ok)) &&
+            digest_matches(part, etag)) {
             if (rename(part, output) != 0)
-                break;
-            meta = fopen(etag_path, "w");
-            if (!meta)
-                break;
-            if (fprintf(meta, "%s\n", etag) < 0 || fclose(meta) != 0)
                 break;
             result = 0;
             break;
         }
+        if (rc == CURLE_OK && status == 206 && !state.range_ok)
+            break;
         sleep(2);
     }
     if (result == 0 && etag[0]) {

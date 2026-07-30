@@ -24,3 +24,9 @@ Compose 在路由器上设置 `net.ipv4.ip_forward=1`；路由器命令读取并
 hub 从 `STATS <gate-id>` 获取闸机身份，不依靠来源 IP。若已知闸机十秒未报告，hub 通过 STARTTLS 向 Mailpit 提交告警。运行 `sh lab/mail-alert.sh` 停止 Gate 1、抓取 SMTP 交换并检查 Mailpit 消息 API。Mailpit 是本地提交与查看服务；场馆经理通过自己的邮件客户端读取已投递的邮件。
 
 实验环境使用 [hub.conf](hub.conf)。部署时把 [config/hub.conf.example](../config/hub.conf.example) 复制到 `/etc/gatepost/hub.conf`，设置 SMTP URL、收件人、发件人、CA 证书路径和状态文件路径；若放在其他位置，用 `GATEPOST_HUB_CONFIG` 指向它。认证提交时设置 `smtp_user` 和 `smtp_password_file`。将密码放在被引用且权限受限的文件里，不要写进配置。hub 原子写入 `state_file`；其目录必须可写并持久保存。若 SMTP 提交回复不确定，hub 可能以同一个稳定的 `Message-ID` 重试。SMTP 提交无法保证 exactly-once 投递，接收系统应按 `Message-ID` 去重。
+
+## HTTP 票单分发
+
+数据中心替身提供带 `ETag` 和字节范围的二进制列表。hub 使用保存的 ETag 续传，检查 `Content-Range` 的起点是否等于部分文件长度，用 ETag 中的 SHA-256 摘要验证整个文件，最后才重命名安装。在场馆实验环境中运行 `sh lab/http-sync-cut.sh`、`sh lab/http-sync-verify.sh` 和 `sh lab/http-sync-chunked.sh`。
+
+hub 的 C HTTP 服务在 8081 端口提供 `/status` 和 `/tickets`。`GATEPOST_STATUS_HOSTS` 是允许的 Host 值列表，以逗号分隔；默认包含场馆名称和本机回环地址。`/tickets` 支持 `ETag`、`If-None-Match` 返回 304，以及单个开放式字节范围。闸机在启动时及此后每 20 秒获取列表，通过 `fsync` 和 `rename` 安装，并在重载时保留已用票状态。运行 `sh lab/http-status.sh` 检查请求校验。

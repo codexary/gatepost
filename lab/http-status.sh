@@ -3,6 +3,7 @@ set -eu
 cd "$(dirname "$0")"
 mkdir -p captures/http-sync
 {
+  docker compose exec -T hub uname -srm
   echo '$ curl -sS -i --http1.1 http://127.0.0.1:8081/status'
   docker compose exec -T hub curl -sS -i --http1.1 http://127.0.0.1:8081/status
   echo '$ raw HTTP/1.1 requests'
@@ -11,6 +12,7 @@ import socket
 cases = {
     'missing_host': b'GET /status HTTP/1.1\r\n\r\n',
     'duplicate_host': b'GET /status HTTP/1.1\r\nHost: hub.venue.lan\r\nHost: other.venue.lan\r\n\r\n',
+    'wrong_host': b'GET /status HTTP/1.1\r\nHost: wrong.example\r\n\r\n',
     'valid_host': b'GET /status HTTP/1.1\r\nHost: hub.venue.lan\r\n\r\n',
     'unknown_path': b'GET /nope HTTP/1.1\r\nHost: hub.venue.lan\r\n\r\n',
     'post_method': b'POST /status HTTP/1.1\r\nHost: hub.venue.lan\r\nContent-Length: 0\r\n\r\n',

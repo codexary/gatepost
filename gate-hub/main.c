@@ -262,7 +262,7 @@ static void *pool_worker(void *argument) {
 }
 
 int dc_probe_start(void);
-int status_start(void);
+int status_start(const char *path);
 int hub_sync_start(void);
 
 int main(int argc, char **argv) {
@@ -304,7 +304,7 @@ int main(int argc, char **argv) {
         gate_log_errno("gate_watch_start");
         goto finish;
     }
-    if (getenv("GATEPOST_STATUS") && status_start() != 0) {
+    if (getenv("GATEPOST_STATUS") && status_start(argv[1]) != 0) {
         perror("status_start");
         goto finish;
     }
