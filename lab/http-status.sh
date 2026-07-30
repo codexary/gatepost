@@ -12,6 +12,8 @@ cases = {
     'missing_host': b'GET /status HTTP/1.1\r\n\r\n',
     'duplicate_host': b'GET /status HTTP/1.1\r\nHost: hub.venue.lan\r\nHost: other.venue.lan\r\n\r\n',
     'valid_host': b'GET /status HTTP/1.1\r\nHost: hub.venue.lan\r\n\r\n',
+    'unknown_path': b'GET /nope HTTP/1.1\r\nHost: hub.venue.lan\r\n\r\n',
+    'post_method': b'POST /status HTTP/1.1\r\nHost: hub.venue.lan\r\nContent-Length: 0\r\n\r\n',
 }
 for name, request in cases.items():
     with socket.create_connection(('127.0.0.1', 8081), timeout=3) as peer:
@@ -24,6 +26,8 @@ for name, request in cases.items():
     length = next(int(line.split(b':',1)[1]) for line in headers.split(b'\r\n') if line.lower().startswith(b'content-length:'))
     print(f'{name}: {status}; body_bytes={len(body)}; content_length={length}')
     assert len(body) == length
-    assert status.endswith('200 OK' if name == 'valid_host' else '400 Bad Request')
+    expected = {'valid_host': '200 OK', 'unknown_path': '404 Not Found',
+                'post_method': '405 Method Not Allowed'}.get(name, '400 Bad Request')
+    assert status.endswith(expected)
 PY
 } | tee captures/http-sync/status.txt
