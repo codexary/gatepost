@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """HTTP status and ticket distribution against the C hub and gate."""
 import os
+import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from urllib import request, error
 
@@ -52,6 +55,9 @@ with tempfile.TemporaryDirectory() as directory:
         head, body = full.split(b'\r\n\r\n', 1)
         assert body == source.read_bytes()
         etag = next(line.split(b': ', 1)[1] for line in head.split(b'\r\n') if line.startswith(b'ETag:'))
+        digest = next(line.split(b': ', 1)[1] for line in head.split(b'\r\n')
+                      if line.startswith(b'X-Content-SHA256:'))
+        assert digest.decode() == hashlib.sha256(body).hexdigest()
         conditional = raw_http(b'GET /tickets HTTP/1.1\r\nHost: hub.venue.lan\r\nIf-None-Match: ' + etag + b'\r\n\r\n')
         assert conditional.startswith(b'HTTP/1.1 304'), conditional[:120]
         partial = raw_http(b'GET /tickets HTTP/1.1\r\nHost: hub.venue.lan\r\nRange: bytes=3-\r\n\r\n')
@@ -64,6 +70,78 @@ with tempfile.TemporaryDirectory() as directory:
         assert gate.returncode == 0 and gate.stdout == 'ACCEPT\n', gate
         assert gate_file.read_bytes() == body
         assert (root / 'gate.txt.etag').read_text().strip().encode() == etag
+        for line, expected in ((b'STATS probe\n', b'scans='),
+                               (b'SCAN probe GP-000000000002\n', b'ACCEPT\n'),
+                               (b'SCAN probe GP-000000000002\n', b'REJECT\n'),
+                               (b'SCAN probe GP-999999999999\n', b'REJECT\n'),
+                               (b'SCAN probe \n', b'')):
+            with socket.create_connection(('127.0.0.1', port), timeout=2) as peer:
+                peer.sendall(line)
+                assert peer.recv(128).startswith(expected)
+        metrics = raw_http(b'GET /metrics HTTP/1.1\r\nHost: hub.venue.lan\r\n\r\n')
+        metrics_head, metrics_body = metrics.split(b'\r\n\r\n', 1)
+        assert b'text/plain; version=0.0.4' in metrics_head
+        expected_lines = (
+            b'# TYPE gatepost_scans_total counter',
+            b'gatepost_scans_total{gate="probe",result="accept"} 1',
+            b'gatepost_scans_total{gate="probe",result="reject_used"} 1',
+            b'gatepost_scans_total{gate="probe",result="reject_unknown"} 1',
+            b'gatepost_scans_total{gate="probe",result="error"} 1',
+            b'# TYPE gatepost_decision_seconds histogram',
+            b'gatepost_decision_seconds_count{gate="probe"} 4',
+            b'gatepost_connected_gates{gate="probe"} 0',
+            b'gatepost_last_stats_age_seconds{gate="probe"}',
+            b'# TYPE gatepost_ticket_list_info gauge',
+            b'# TYPE gatepost_ticket_list_age_seconds gauge',
+            b'# TYPE gatepost_dc_sync_attempts_total counter',
+            b'# TYPE gatepost_worker_queue_depth gauge',
+            b'gatepost_http_requests_total{route="health",status="200"} 1',
+            b'gatepost_http_requests_total{route="tickets",status="200"} ',
+            b'gatepost_http_requests_total{route="tickets",status="206"} 1',
+            b'gatepost_http_requests_total{route="tickets",status="304"} 1',
+        )
+        for expected in expected_lines:
+            assert expected in metrics_body, expected
+        assert metrics_body.count(b'# HELP ') >= 8
     finally:
         hub.terminate()
         hub.wait(timeout=3)
+
+    class TicketReply(BaseHTTPRequestHandler):
+        def do_GET(self):
+            payload = b'GP-000000000001\nGP-000000000002\n'
+            digest = hashlib.sha256(payload).hexdigest()
+            self.send_response(200)
+            self.send_header('ETag', f'"{digest}"')
+            self.send_header('X-Content-SHA256', digest)
+            self.send_header('Content-Length', str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload if not self.server.corrupt else payload[:-1] + b'X')
+
+        def log_message(self, *_):
+            pass
+
+    with HTTPServer(('127.0.0.1', 0), TicketReply) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            for corrupt, fault in ((True, None), (False, 'GATEPOST_TEST_META_WRITE_FAIL'),
+                                   (False, 'GATEPOST_TEST_META_RENAME_FAIL')):
+                old = b'GP-999999999999\n'
+                gate_file.write_bytes(old)
+                meta_file = root / 'gate.txt.etag'
+                meta_file.write_text('"old"\n')
+                server.corrupt = corrupt
+                environment = dict(os.environ,
+                                   GATEPOST_TICKETS_URL=f'http://127.0.0.1:{server.server_port}/tickets')
+                if fault:
+                    environment[fault] = '1'
+                gate = subprocess.run([GATED, '--hub', f'127.0.0.1:{free_port()}',
+                                       str(gate_file)], input='GP-999999999999\n', text=True,
+                                      capture_output=True, timeout=5, env=environment)
+                assert gate.returncode == 0 and gate.stdout == 'ACCEPT\n', gate
+                assert gate_file.read_bytes() == old
+                assert meta_file.read_text() == '"old"\n'
+        finally:
+            server.shutdown()
+            thread.join()
