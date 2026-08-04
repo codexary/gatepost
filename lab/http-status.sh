@@ -4,8 +4,9 @@ cd "$(dirname "$0")"
 mkdir -p captures/http-sync
 {
   docker compose exec -T hub uname -srm
-  echo '$ curl -sS -i --http1.1 http://127.0.0.1:8081/status'
-  docker compose exec -T hub curl -sS -i --http1.1 http://127.0.0.1:8081/status
+  echo "$ curl -sS -i --http1.1 -H 'Host: hub.venue.lan' http://10.77.20.10:8081/status"
+  docker compose exec -T hub curl -sS -i --http1.1 -H 'Host: hub.venue.lan' \
+      http://10.77.20.10:8081/status
   echo '$ raw HTTP/1.1 requests'
   docker compose exec -T hub python3 - <<'PY'
 import socket
@@ -18,7 +19,7 @@ cases = {
     'post_method': b'POST /status HTTP/1.1\r\nHost: hub.venue.lan\r\nContent-Length: 0\r\n\r\n',
 }
 for name, request in cases.items():
-    with socket.create_connection(('127.0.0.1', 8081), timeout=3) as peer:
+    with socket.create_connection(('10.77.20.10', 8081), timeout=3) as peer:
         peer.sendall(request)
         response = bytearray()
         while chunk := peer.recv(4096):
