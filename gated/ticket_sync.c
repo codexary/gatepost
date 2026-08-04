@@ -3,6 +3,8 @@
 #include <curl/curl.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <openssl/evp.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,6 +15,7 @@
 typedef struct {
     FILE *file;
     char etag[100];
+    char digest[65];
 } fetch;
 static size_t body_write(char *data, size_t size, size_t count, void *context) {
     fetch *state = context;
@@ -21,24 +24,68 @@ static size_t body_write(char *data, size_t size, size_t count, void *context) {
 static size_t header_read(char *data, size_t size, size_t count, void *context) {
     fetch *state = context;
     size_t length = size * count;
+    const char *start = NULL;
+    char *destination = NULL;
+    size_t capacity = 0;
     if (length > 6 && strncasecmp(data, "ETag:", 5) == 0) {
-        const char *start = data + 5, *end;
+        start = data + 5;
+        destination = state->etag;
+        capacity = sizeof state->etag;
+    } else if (length > 18 && strncasecmp(data, "X-Content-SHA256:", 17) == 0) {
+        start = data + 17;
+        destination = state->digest;
+        capacity = sizeof state->digest;
+    }
+    if (start) {
+        const char *end;
         while (start < data + length && (*start == ' ' || *start == '\t'))
             ++start;
         end = start;
         while (end < data + length && *end != '\r' && *end != '\n')
             ++end;
-        if ((size_t)(end - start) < sizeof state->etag) {
-            memcpy(state->etag, start, (size_t)(end - start));
-            state->etag[end - start] = 0;
+        if ((size_t)(end - start) < capacity) {
+            memcpy(destination, start, (size_t)(end - start));
+            destination[end - start] = 0;
         }
     }
     return length;
 }
+static int digest_matches(const char *path, const char *expected) {
+    if (strlen(expected) != 64)
+        return 0;
+    FILE *source = fopen(path, "rb");
+    EVP_MD_CTX *hash = EVP_MD_CTX_new();
+    if (!source || !hash || EVP_DigestInit_ex(hash, EVP_sha256(), NULL) != 1) {
+        if (source)
+            fclose(source);
+        EVP_MD_CTX_free(hash);
+        return 0;
+    }
+    unsigned char block[8192], digest[EVP_MAX_MD_SIZE];
+    size_t count;
+    int failed = 0;
+    while ((count = fread(block, 1, sizeof block, source)) != 0)
+        if (EVP_DigestUpdate(hash, block, count) != 1) {
+            failed = 1;
+            break;
+        }
+    failed |= ferror(source) != 0;
+    failed |= fclose(source) != 0;
+    unsigned length = 0;
+    failed |= EVP_DigestFinal_ex(hash, digest, &length) != 1 || length != 32;
+    EVP_MD_CTX_free(hash);
+    static const char hex[] = "0123456789abcdef";
+    for (size_t i = 0; !failed && i < 32; ++i)
+        if (expected[i * 2] != hex[digest[i] >> 4] || expected[i * 2 + 1] != hex[digest[i] & 15])
+            failed = 1;
+    return !failed;
+}
 int gate_fetch_tickets(const char *url, const char *path) {
-    char temporary[512], meta_path[512], etag[100] = {0};
+    char temporary[512], meta_path[512], meta_temp[512], backup[512], etag[100] = {0};
     if (snprintf(temporary, sizeof temporary, "%s.downloadXXXXXX", path) >= (int)sizeof temporary ||
-        snprintf(meta_path, sizeof meta_path, "%s.etag", path) >= (int)sizeof meta_path)
+        snprintf(meta_path, sizeof meta_path, "%s.etag", path) >= (int)sizeof meta_path ||
+        snprintf(meta_temp, sizeof meta_temp, "%s.etag.tmpXXXXXX", path) >= (int)sizeof meta_temp ||
+        snprintf(backup, sizeof backup, "%s.rollbackXXXXXX", path) >= (int)sizeof backup)
         return -1;
     FILE *meta = fopen(meta_path, "r");
     if (meta) {
@@ -91,22 +138,72 @@ int gate_fetch_tickets(const char *url, const char *path) {
         curl_easy_cleanup(curl);
         return 0;
     }
-    if (!state.etag[0] || fflush(file) != 0 || fsync(fd) != 0)
+    if (!state.etag[0] || strlen(state.digest) != 64 || strlen(state.etag) != 66 ||
+        state.etag[0] != '"' || state.etag[65] != '"' ||
+        strncmp(state.etag + 1, state.digest, 64) != 0 || fflush(file) != 0 || fsync(fd) != 0)
         goto fail;
     if (fclose(file) != 0) {
         file = NULL;
         goto fail;
     }
     file = NULL;
-    if (rename(temporary, path) != 0)
+    if (!digest_matches(temporary, state.digest))
         goto fail;
-    meta = fopen(meta_path, "w");
-    if (!meta)
+#ifdef GATEPOST_TEST_BUILD
+    const char *fault = getenv("GATEPOST_TEST_META_WRITE_FAIL");
+    if (fault && strcmp(fault, "1") == 0)
         goto fail;
-    int bad =
-        fprintf(meta, "%s\n", state.etag) < 0 || fflush(meta) != 0 || fsync(fileno(meta)) != 0;
+#endif
+    int meta_fd = mkstemp(meta_temp);
+    if (meta_fd < 0)
+        goto fail;
+    meta = fdopen(meta_fd, "w");
+    if (!meta) {
+        close(meta_fd);
+        unlink(meta_temp);
+        goto fail;
+    }
+    int bad = fprintf(meta, "%s\n", state.etag) < 0 || fflush(meta) != 0 || fsync(meta_fd) != 0;
     if (fclose(meta) != 0)
         bad = 1;
+    if (bad) {
+        unlink(meta_temp);
+        goto fail;
+    }
+    int had_old = access(path, F_OK) == 0;
+    if (had_old) {
+        int backup_fd = mkstemp(backup);
+        if (backup_fd < 0) {
+            unlink(meta_temp);
+            goto fail;
+        }
+        close(backup_fd);
+        unlink(backup);
+        if (link(path, backup) != 0) {
+            unlink(meta_temp);
+            goto fail;
+        }
+    }
+    if (rename(temporary, path) != 0) {
+        unlink(backup);
+        unlink(meta_temp);
+        goto fail;
+    }
+    bool rename_fault = false;
+#ifdef GATEPOST_TEST_BUILD
+    fault = getenv("GATEPOST_TEST_META_RENAME_FAIL");
+    rename_fault = fault && strcmp(fault, "1") == 0;
+#endif
+    if (rename_fault || rename(meta_temp, meta_path) != 0) {
+        int restored = had_old ? rename(backup, path) : unlink(path);
+        if (restored != 0)
+            perror("restore ticket list");
+        unlink(backup);
+        unlink(meta_temp);
+        goto fail;
+    }
+    if (had_old)
+        unlink(backup);
     curl_slist_free_all(headers);
     curl_easy_cleanup(curl);
     return bad ? -1 : 1;

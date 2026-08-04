@@ -3,6 +3,7 @@
 #include "alert.h"
 #include "log.h"
 #include "metrics.h"
+#include "prometheus.h"
 #include "tickets.h"
 #include <arpa/inet.h>
 #include <errno.h>
@@ -120,6 +121,7 @@ static void serve(hub *owner, int fd) {
         }
     }
     log_connection("connection_open", gate, peer);
+    prometheus_connection(gate, 1);
     int result;
     while ((result = read_line(fd, line, sizeof line)) == 1) {
         if (strncmp(line, "LOOKUP ", 7) == 0) {
@@ -141,11 +143,15 @@ static void serve(hub *owner, int fd) {
                 *space = '\0';
                 if (!*ticket || strlen(ticket) >= sizeof gate)
                     break;
+                prometheus_connection(gate, -1);
                 memcpy(gate, ticket, strlen(ticket) + 1);
+                prometheus_connection(gate, 1);
                 ticket = space + 1;
             }
             if (!*ticket || strlen(ticket) > GATE_BARCODE_MAX) {
                 log_scan(gate, ticket, "ERROR", started);
+                prometheus_scan(gate, "error",
+                                (double)(timestamp_us(CLOCK_MONOTONIC) - started) / 1000000.0);
                 break;
             }
             if (pthread_mutex_lock(&owner->metrics.store_lock) != 0)
@@ -162,6 +168,12 @@ static void serve(hub *owner, int fd) {
             if (metrics_record(&owner->metrics, NULL) != 0)
                 gate_log("ERROR", "metrics_record", "state=failed total=%u",
                          atomic_load(&owner->metrics.record_failures));
+            prometheus_scan(gate,
+                            decision == ADMISSION_ERROR    ? "error"
+                            : decision == ADMISSION_ACCEPT ? "accept"
+                            : !found                       ? "reject_unknown"
+                                                           : "reject_used",
+                            (double)(timestamp_us(CLOCK_MONOTONIC) - started) / 1000000.0);
             log_scan(gate, ticket,
                      decision == ADMISSION_ERROR    ? "ERROR"
                      : decision == ADMISSION_ACCEPT ? "ACCEPT"
@@ -170,6 +182,14 @@ static void serve(hub *owner, int fd) {
             if (send_all(fd, reply) != 0)
                 break;
         } else if (strcmp(line, "STATS") == 0 || strncmp(line, "STATS ", 6) == 0) {
+            if (line[5] == ' ' && line[6]) {
+                if (strlen(line + 6) >= sizeof gate)
+                    break;
+                prometheus_connection(gate, -1);
+                memcpy(gate, line + 6, strlen(line + 6) + 1);
+                prometheus_connection(gate, 1);
+                prometheus_stats(gate);
+            }
             if (getenv("GATEPOST_ALERTS") && line[5] == ' ' &&
                 gate_watch_seen(&owner->watch, line + 6) != 0)
                 break;
@@ -188,6 +208,7 @@ static void serve(hub *owner, int fd) {
     }
     (void)result;
     log_connection("connection_close", gate, peer);
+    prometheus_connection(gate, -1);
     if (close(fd) != 0)
         gate_log_errno("close_client");
 }
@@ -225,6 +246,7 @@ static int queue_put(queue *q, int fd) {
     q->sockets[q->tail] = fd;
     q->tail = (q->tail + 1) % QUEUE_SIZE;
     ++q->count;
+    prometheus_queue(q->count);
     int result = pthread_cond_signal(&q->not_empty);
     if (pthread_mutex_unlock(&q->mutex) != 0)
         return -1;
@@ -242,6 +264,7 @@ static int queue_get(queue *q) {
     int fd = q->sockets[q->head];
     q->head = (q->head + 1) % QUEUE_SIZE;
     --q->count;
+    prometheus_queue(q->count);
     int result = pthread_cond_signal(&q->not_full);
     if (pthread_mutex_unlock(&q->mutex) != 0 || result != 0) {
         close(fd);

@@ -1,0 +1,18 @@
+# Hub 指标
+
+Hub 在员工网络一侧的 8081 端口通过 `GET /metrics` 提供 Prometheus 0.0.4 文本格式。场馆实验中，`GATEPOST_STATUS_BIND=10.77.20.10` 将状态服务绑定在员工网络，闸机 RPC 使用 7000 端口。指标接口允许本机及符合 `GATEPOST_STAFF_PREFIX=10.77.20.` 的来源访问。闸机可通过同一服务获取 `/tickets`，但闸机网段不能读取 `/metrics`。实际部署时，应把状态服务绑定在仅供员工使用的接口，并把前缀设为该网络。Hub 使用容量有上限的 C 语言进程内采集器，不增加依赖。最多保留 64 个不同的闸机标签；标签中的非法字符会替换为 `_`。
+
+| 名称 | 类型 | 标签 | 含义 |
+| --- | --- | --- | --- |
+| `gatepost_scans_total` | Counter | `gate`、`result`（`accept`、`reject_used`、`reject_unknown`、`error`） | 按闸机和结果统计 Hub 的扫描决定；无效扫描请求计入错误。 |
+| `gatepost_decision_seconds` | Histogram | `gate`、桶的 `le` | 从收到 SCAN 行到作出决定的时间。累积桶为 1、5、10、25、50、100、300 毫秒及 `+Inf`，同时提供 `_sum` 和 `_count`。300 毫秒桶对应闸机扫描期限。 |
+| `gatepost_connected_gates` | Gauge | `gate` | 已确认身份的闸机 RPC 连接打开时为 1，否则为 0。尚未确认身份的连接记作 `unknown`。 |
+| `gatepost_connected_gates_count` | Gauge | 无 | 当前已确认身份且保持 RPC 连接的闸机数。 |
+| `gatepost_last_stats_age_seconds` | Gauge | `gate` | 距该闸机最近一次 `STATS` 的秒数；首次收到之前不显示。 |
+| `gatepost_ticket_list_info` | Gauge | `version` | 当前 Hub 票单的值恒为 1；版本号是十六进制 SHA-256。 |
+| `gatepost_ticket_list_age_seconds` | Gauge | 无 | 当前票单文件自修改以来的秒数。 |
+| `gatepost_dc_sync_attempts_total` | Counter | `outcome`（`success`、`error`） | 后台数据中心同步完成的次数及结果。 |
+| `gatepost_worker_queue_depth` | Gauge | 无 | 等待线程池处理的闸机 RPC 连接数。 |
+| `gatepost_http_requests_total` | Counter | `route`（`tickets`、`health`、`other`）、`status` | 状态服务按路径和响应状态统计 HTTP 请求。`/metrics` 不计入；`/status` 标为 `health`，仪表盘可以从票务流量中排除。 |
+
+Hub 的票单响应同时携带 ETag 与 `X-Content-SHA256`；闸机安装前会核对下载内容。新票单和 ETag 元数据先写入临时文件；若元数据重命名失败，闸机会恢复旧票单。

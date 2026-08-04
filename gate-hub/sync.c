@@ -1,5 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "sync.h"
+#include "log.h"
+#include "prometheus.h"
 #include <curl/curl.h>
 #include <errno.h>
 #include <openssl/evp.h>
@@ -132,6 +134,9 @@ int hub_sync_once(const char *url, const char *output) {
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 8L);
     curl_easy_setopt(curl, CURLOPT_VERBOSE, getenv("GATEPOST_HTTP_VERBOSE") ? 1L : 0L);
     int result = -1;
+    long last_status = -1;
+    curl_off_t last_offset = -1;
+    int last_curl = -1, last_restart = -1;
     for (int attempt = 0; attempt < 5; ++attempt) {
         struct stat st;
         curl_off_t offset = stat(part, &st) == 0 ? st.st_size : 0;
@@ -164,8 +169,17 @@ int hub_sync_once(const char *url, const char *output) {
         long status = 0;
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
         int flush = state.file ? fclose(state.file) : -1;
-        fprintf(stderr, "sync attempt=%d offset=%lld status=%ld curl=%d restart=%d\n", attempt + 1,
-                (long long)offset, status, (int)rc, state.restart);
+        if (getenv("GATEPOST_HTTP_VERBOSE") &&
+            (status != last_status || offset != last_offset || (int)rc != last_curl ||
+             state.restart != last_restart)) {
+            gate_log("INFO", "dc_sync_attempt",
+                     "attempt=%d offset=%lld status=%ld curl=%d restart=%d", attempt + 1,
+                     (long long)offset, status, (int)rc, state.restart);
+            last_status = status;
+            last_offset = offset;
+            last_curl = (int)rc;
+            last_restart = state.restart;
+        }
         curl_slist_free_all(headers);
         if (state.etag[0]) {
             strncpy(etag, state.etag, sizeof etag - 1);
@@ -203,8 +217,10 @@ int hub_sync_once(const char *url, const char *output) {
                 long status = 0, new_connections = -1;
                 curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
                 curl_easy_getinfo(curl, CURLINFO_NUM_CONNECTS, &new_connections);
-                fprintf(stderr, "sync conditional status=%ld curl=%d new_connections=%ld\n", status,
-                        (int)rc, new_connections);
+                if (getenv("GATEPOST_HTTP_VERBOSE"))
+                    gate_log("INFO", "dc_sync_conditional",
+                             "status=%ld curl=%d new_connections=%ld", status, (int)rc,
+                             new_connections);
                 if (rc != CURLE_OK || status != 304)
                     result = -1;
             }
@@ -219,9 +235,16 @@ int hub_sync_once(const char *url, const char *output) {
 }
 static void *sync_loop(void *unused) {
     (void)unused;
+    int last_result = -2;
     for (;;) {
-        (void)hub_sync_once("http://api.elsworne.example:8080/tickets.gpb",
-                            "/tmp/gatepost-tickets.gpb");
+        int result = hub_sync_once("http://api.elsworne.example:8080/tickets.gpb",
+                                   "/tmp/gatepost-tickets.gpb");
+        prometheus_sync(result == 0);
+        if (result != last_result) {
+            gate_log(result == 0 ? "INFO" : "ERROR", "dc_sync", "state=%s",
+                     result == 0 ? "available" : "failed");
+            last_result = result;
+        }
         sleep(20);
     }
     return NULL;

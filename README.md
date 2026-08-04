@@ -69,6 +69,8 @@ The data-centre probe logs `event=dc_dns` when resolution becomes `resolved`, `s
 Mail submission logs `event=mail_alert gate=... state=failed` once when an incident cannot be submitted, and `state=sent` after submission and durable state update. Persistent alert-state file failures and their recovery use `event=mail_state state=failed` and `state=recovered`. Alert initialization failures use `event=operation_failed`.
 The hub serves `/tickets` over HTTP on port 8081. Gates with `--hub` fetch it on startup and periodically; set `GATEPOST_TICKETS_URL` to override the URL. The gate retains used-ticket state when installing a new list. The hub syncs its binary data-centre copy with range requests and verifies SHA-256 before installation.
 
+The hub also serves `/metrics` on its staff-side status listener, separate from the gate RPC port. In the lab it binds `10.77.20.10:8081`, and only staff-subnet or loopback clients may read metrics. See [metric names and labels](docs/operations/metrics.md). The hub sends `X-Content-SHA256` with each ticket list; a gate verifies the bytes and prepares its ETag metadata before replacing the old list.
+
 `lab/sigterm_latency.py` measures stop latency for each scanner backend: from SIGTERM to supervisor exit at random moments with an idle reader, and from just before gdb detaches to reader exit after queuing SIGTERM while the reader is stopped before `poll`. It needs gdb; open the build container with `./scripts/dev.sh shell`, then run `python3 lab/sigterm_latency.py build/debug/gated 50`.
 
 ## Documents

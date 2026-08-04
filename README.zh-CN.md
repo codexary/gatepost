@@ -69,6 +69,8 @@ time=1775170804235739 level=INFO event=hub_link gate=south state=online
 邮件发送失败时，每次故障只写一次 `event=mail_alert gate=... state=failed`；发送并持久化成功后写入 `state=sent`。告警状态文件持续失败及其恢复分别写入 `event=mail_state state=failed` 和 `state=recovered`。告警初始化失败写入 `event=operation_failed`。
 Hub 在 8081 端口通过 HTTP 提供 `/tickets`。使用 `--hub` 的闸机会在启动时和之后定期获取票单；可用 `GATEPOST_TICKETS_URL` 覆盖地址。闸机安装新票单时保留已使用状态。Hub 使用分段请求同步数据中心的二进制票单，安装前验证 SHA-256。
 
+Hub 还在员工网络一侧的状态服务上提供 `/metrics`，与闸机 RPC 端口分开。实验环境将其绑定到 `10.77.20.10:8081`；只有员工网段或本机能读取指标。指标名称和标签见[运维指标](docs/operations/metrics.zh-CN.md)。Hub 随票单发送 `X-Content-SHA256`；闸机验证文件内容，并在替换旧票单之前准备 ETag 元数据。
+
 `lab/sigterm_latency.py` 测量各扫描器后端的停止延迟：一组在读取进程空闲时随机发送 SIGTERM，计时到主进程退出；另一组用 gdb 将读取进程停在 `poll` 之前，发送 SIGTERM，从 gdb 脱离前的时间戳计时到读取进程退出。工具需要 gdb；先运行 `./scripts/dev.sh shell` 进入构建容器，再运行 `python3 lab/sigterm_latency.py build/debug/gated 50`。
 
 ## 文档

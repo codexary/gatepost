@@ -27,6 +27,8 @@ services:
       - GATEPOST_DC_PROBE=1
       - GATEPOST_ALERTS=1
       - GATEPOST_STATUS=1
+      - GATEPOST_STATUS_BIND=10.77.20.10
+      - GATEPOST_STAFF_PREFIX=10.77.20.
       - GATEPOST_SYNC=1
       - GATEPOST_HUB_CONFIG=/etc/gatepost/hub.conf
     dns: [10.77.20.53]

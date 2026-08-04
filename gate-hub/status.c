@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
+#include "prometheus.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <openssl/evp.h>
@@ -94,17 +95,20 @@ static void serve_tickets(int fd, const char *matching, const char *range) {
     FILE *file = fopen(ticket_path, "rb");
     if (!file) {
         (void)send_reply(fd, "503 Service Unavailable", "text/plain", "", "unavailable\n", 12);
+        prometheus_http("tickets", 503);
         return;
     }
     struct stat st;
-    char etag[68], extra[256];
+    char etag[68], extra[512];
     if (fstat(fileno(file), &st) != 0 || st.st_size < 0 || file_etag(file, etag) != 0) {
+        prometheus_http("tickets", 500);
         fclose(file);
         return;
     }
     if (matching && strcmp(matching, etag) == 0) {
         snprintf(extra, sizeof extra, "ETag: %s\r\nAccept-Ranges: bytes\r\n", etag);
         (void)send_reply(fd, "304 Not Modified", "application/octet-stream", extra, NULL, 0);
+        prometheus_http("tickets", 304);
         fclose(file);
         return;
     }
@@ -114,12 +118,14 @@ static void serve_tickets(int fd, const char *matching, const char *range) {
         char tail;
         if (sscanf(range, "bytes=%lld-%c", &requested, &tail) != 1 || requested < 0) {
             (void)send_reply(fd, "400 Bad Request", "text/plain", "", "bad range\n", 10);
+            prometheus_http("tickets", 400);
             fclose(file);
             return;
         }
         if (requested >= st.st_size) {
             snprintf(extra, sizeof extra, "Content-Range: bytes */%lld\r\n", (long long)st.st_size);
             (void)send_reply(fd, "416 Range Not Satisfiable", "text/plain", extra, NULL, 0);
+            prometheus_http("tickets", 416);
             fclose(file);
             return;
         }
@@ -127,10 +133,15 @@ static void serve_tickets(int fd, const char *matching, const char *range) {
     }
     if (range)
         snprintf(extra, sizeof extra,
-                 "ETag: %s\r\nAccept-Ranges: bytes\r\nContent-Range: bytes %lld-%lld/%lld\r\n",
-                 etag, (long long)start, (long long)st.st_size - 1, (long long)st.st_size);
+                 "ETag: %s\r\nX-Content-SHA256: %.64s\r\nAccept-Ranges: bytes\r\n"
+                 "Content-Range: bytes %lld-%lld/%lld\r\n",
+                 etag, etag + 1, (long long)start, (long long)st.st_size - 1,
+                 (long long)st.st_size);
     else
-        snprintf(extra, sizeof extra, "ETag: %s\r\nAccept-Ranges: bytes\r\n", etag);
+        snprintf(extra, sizeof extra,
+                 "ETag: %s\r\nX-Content-SHA256: %.64s\r\n"
+                 "Accept-Ranges: bytes\r\n",
+                 etag, etag + 1);
     char header[512], date[80];
     time_t now = time(NULL);
     struct tm utc;
@@ -154,7 +165,49 @@ static void serve_tickets(int fd, const char *matching, const char *range) {
     while ((count = fread(block, 1, sizeof block, file)) > 0)
         if (write_full(fd, block, count) != 0)
             break;
+    prometheus_http("tickets", range ? 206 : 200);
     fclose(file);
+}
+static bool metrics_peer_allowed(int fd) {
+    struct sockaddr_in peer = {0};
+    socklen_t length = sizeof peer;
+    if (getpeername(fd, (struct sockaddr *)&peer, &length) != 0 || peer.sin_family != AF_INET)
+        return false;
+    uint32_t address = ntohl(peer.sin_addr.s_addr);
+    if ((address >> 24) == 127)
+        return true;
+    const char *prefix = getenv("GATEPOST_STAFF_PREFIX");
+    if (!prefix)
+        return false;
+    char ip[INET_ADDRSTRLEN];
+    return inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof ip) &&
+           strncmp(ip, prefix, strlen(prefix)) == 0;
+}
+static void serve_metrics(int fd) {
+    if (!metrics_peer_allowed(fd)) {
+        (void)send_reply(fd, "403 Forbidden", "text/plain", "", "forbidden\n", 10);
+        return;
+    }
+    FILE *file = fopen(ticket_path, "rb");
+    struct stat st;
+    char version[68] = {0};
+    if (!file || fstat(fileno(file), &st) != 0 || file_etag(file, version) != 0) {
+        if (file)
+            fclose(file);
+        (void)send_reply(fd, "503 Service Unavailable", "text/plain", "", "unavailable\n", 12);
+        return;
+    }
+    fclose(file);
+    time_t now = time(NULL);
+    double age = now >= st.st_mtime ? difftime(now, st.st_mtime) : 0;
+    version[65] = 0;
+    char *body = NULL;
+    size_t length = 0;
+    if (prometheus_render(version + 1, age, &body, &length) == 0) {
+        (void)send_reply(fd, "200 OK", "text/plain; version=0.0.4; charset=utf-8", "", body,
+                         length);
+        free(body);
+    }
 }
 static void serve_status(int fd) {
     char request[2048] = {0};
@@ -201,17 +254,24 @@ static void serve_status(int fd) {
         }
         p = end + 2;
     }
-    if (hosts != 1 || !valid_host)
+    if (hosts != 1 || !valid_host) {
         (void)send_reply(fd, "400 Bad Request", "text/plain", "", "bad request\n", 12);
-    else if (strcmp(request, "GET /status HTTP/1.1") == 0)
+        prometheus_http("other", 400);
+    } else if (strcmp(request, "GET /metrics HTTP/1.1") == 0)
+        serve_metrics(fd);
+    else if (strcmp(request, "GET /status HTTP/1.1") == 0) {
         (void)send_reply(fd, "200 OK", "application/json", "", "{\"status\":\"ok\"}\n", 16);
-    else if (strcmp(request, "GET /tickets HTTP/1.1") == 0)
+        prometheus_http("health", 200);
+    } else if (strcmp(request, "GET /tickets HTTP/1.1") == 0)
         serve_tickets(fd, matching, range);
-    else if (strncmp(request, "GET ", 4) == 0)
+    else if (strncmp(request, "GET ", 4) == 0) {
         (void)send_reply(fd, "404 Not Found", "text/plain", "", "not found\n", 10);
-    else
+        prometheus_http("other", 404);
+    } else {
         (void)send_reply(fd, "405 Method Not Allowed", "text/plain", "", "method not allowed\n",
                          19);
+        prometheus_http("other", 405);
+    }
 }
 static void *status_loop(void *unused) {
     (void)unused;
@@ -223,8 +283,14 @@ static void *status_loop(void *unused) {
         close(listener);
         return NULL;
     }
-    struct sockaddr_in address = {
-        .sin_family = AF_INET, .sin_port = htons(8081), .sin_addr.s_addr = INADDR_ANY};
+    struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons(8081)};
+    const char *bind_ip = getenv("GATEPOST_STATUS_BIND");
+    if (bind_ip && inet_pton(AF_INET, bind_ip, &address.sin_addr) != 1) {
+        close(listener);
+        return NULL;
+    }
+    if (!bind_ip)
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (bind(listener, (struct sockaddr *)&address, sizeof address) != 0 ||
         listen(listener, 16) != 0) {
         close(listener);
