@@ -25,7 +25,8 @@ for name, request in cases.items():
             response += chunk
     status = bytes(response).split(b'\r\n', 1)[0].decode()
     headers, body = bytes(response).split(b'\r\n\r\n', 1)
-    length = next(int(line.split(b':',1)[1]) for line in headers.split(b'\r\n') if line.lower().startswith(b'content-length:'))
+    length = next(int(line.split(b':', 1)[1]) for line in headers.split(b'\r\n')
+                  if line.lower().startswith(b'content-length:'))
     print(f'{name}: {status}; body_bytes={len(body)}; content_length={length}')
     assert len(body) == length
     expected = {'valid_host': '200 OK', 'unknown_path': '404 Not Found',
