@@ -1,7 +1,7 @@
 Linux 6.8.0-151-generic aarch64
 $ curl -sS -i --http1.1 -H 'Host: hub.venue.lan' http://10.77.20.10:8081/status
 HTTP/1.1 200 OK
-Date: Wed, 05 Aug 2026 00:00:08 GMT
+Date: Wed, 05 Aug 2026 04:00:08 GMT
 Content-Type: application/json
 Content-Length: 16
 Connection: close
