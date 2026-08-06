@@ -70,6 +70,12 @@ with tempfile.TemporaryDirectory() as directory:
         assert gate.returncode == 0 and gate.stdout == 'ACCEPT\n', gate
         assert gate_file.read_bytes() == body
         assert (root / 'gate.txt.etag').read_text().strip().encode() == etag
+        # A crash between the list and metadata renames can leave this pair.
+        gate_file.write_bytes(b'GP-999999999999\n')
+        recovered = subprocess.run([GATED, '--hub', f'127.0.0.1:{port}', str(gate_file)],
+                                   input='', text=True, capture_output=True, timeout=5)
+        assert recovered.returncode == 0 and gate_file.read_bytes() == body, recovered
+        assert 'event=ticket_etag state=dropped reason=list_mismatch' in recovered.stderr
         for line, expected in ((b'STATS probe\n', b'scans='),
                                (b'SCAN probe GP-000000000002\n', b'ACCEPT\n'),
                                (b'SCAN probe GP-000000000002\n', b'REJECT\n'),
@@ -130,7 +136,8 @@ with tempfile.TemporaryDirectory() as directory:
                 old = b'GP-999999999999\n'
                 gate_file.write_bytes(old)
                 meta_file = root / 'gate.txt.etag'
-                meta_file.write_text('"old"\n')
+                old_etag = '"' + hashlib.sha256(old).hexdigest() + '"\n'
+                meta_file.write_text(old_etag)
                 server.corrupt = corrupt
                 environment = dict(os.environ,
                                    GATEPOST_TICKETS_URL=f'http://127.0.0.1:{server.server_port}/tickets')
@@ -141,7 +148,7 @@ with tempfile.TemporaryDirectory() as directory:
                                       capture_output=True, timeout=5, env=environment)
                 assert gate.returncode == 0 and gate.stdout == 'ACCEPT\n', gate
                 assert gate_file.read_bytes() == old
-                assert meta_file.read_text() == '"old"\n'
+                assert meta_file.read_text() == old_etag
         finally:
             server.shutdown()
             thread.join()

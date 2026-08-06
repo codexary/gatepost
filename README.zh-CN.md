@@ -71,6 +71,8 @@ Hub 在 8081 端口通过 HTTP 提供 `/tickets`。使用 `--hub` 的闸机会�
 
 Hub 还在员工网络一侧的状态服务上提供 `/metrics`，与闸机 RPC 端口分开。实验环境将其绑定到 `10.77.20.10:8081`；只有员工网段或本机能读取指标。指标名称和标签见[运维指标](docs/operations/metrics.zh-CN.md)。Hub 随票单发送 `X-Content-SHA256`；闸机验证文件内容，并在替换旧票单之前准备 ETag 元数据。
 
+闸机重启后，如果已保存的 ETag 与已安装票单不符，就丢弃 ETag 并记录 `event=ticket_etag state=dropped reason=list_mismatch`，随后重新下载完整票单。
+
 `lab/sigterm_latency.py` 测量各扫描器后端的停止延迟：一组在读取进程空闲时随机发送 SIGTERM，计时到主进程退出；另一组用 gdb 将读取进程停在 `poll` 之前，发送 SIGTERM，从 gdb 脱离前的时间戳计时到读取进程退出。工具需要 gdb；先运行 `./scripts/dev.sh shell` 进入构建容器，再运行 `python3 lab/sigterm_latency.py build/debug/gated 50`。
 
 ## 文档

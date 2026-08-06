@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "ticket_sync.h"
+#include "../libgate/log.h"
 #include <curl/curl.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -92,6 +93,20 @@ int gate_fetch_tickets(const char *url, const char *path) {
         (void)fgets(etag, sizeof etag, meta);
         fclose(meta);
         etag[strcspn(etag, "\r\n")] = 0;
+    }
+    if (etag[0]) {
+        char expected[65] = {0};
+        int valid = strlen(etag) == 66 && etag[0] == '"' && etag[65] == '"';
+        if (valid) {
+            memcpy(expected, etag + 1, 64);
+            valid = digest_matches(path, expected);
+        }
+        if (!valid) {
+            gate_log("WARN", "ticket_etag", "state=dropped reason=list_mismatch");
+            etag[0] = 0;
+            if (unlink(meta_path) != 0 && errno != ENOENT)
+                gate_log_errno("ticket_etag_unlink");
+        }
     }
     int fd = mkstemp(temporary);
     if (fd < 0)

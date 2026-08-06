@@ -15,4 +15,4 @@ Hub 在员工网络一侧的 8081 端口通过 `GET /metrics` 提供 Prometheus 
 | `gatepost_worker_queue_depth` | Gauge | 无 | 等待线程池处理的闸机 RPC 连接数。 |
 | `gatepost_http_requests_total` | Counter | `route`（`tickets`、`health`、`other`）、`status` | 状态服务按路径和响应状态统计 HTTP 请求。`/metrics` 不计入；`/status` 标为 `health`，仪表盘可以从票务流量中排除。 |
 
-Hub 的票单响应同时携带 ETag 与 `X-Content-SHA256`；闸机安装前会核对下载内容。新票单和 ETag 元数据先写入临时文件；若元数据重命名失败，闸机会恢复旧票单。
+Hub 的票单响应同时携带 ETag 与 `X-Content-SHA256`；闸机安装前会核对下载内容。新票单和 ETag 元数据先写入临时文件；若元数据重命名失败，闸机会恢复旧票单。重启后，闸机会计算已安装票单的 SHA-256，并与已保存 ETag 中的摘要比较。两者不符时会丢弃 ETag，记录 `event=ticket_etag state=dropped reason=list_mismatch`，下一次请求便重新下载完整票单。即使两次重命名之间断电，也能这样恢复。
