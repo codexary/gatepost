@@ -81,7 +81,9 @@ static int digest_matches(const char *path, const char *expected) {
             failed = 1;
     return !failed;
 }
-int gate_fetch_tickets(const char *url, const char *path) {
+static long last_http_status;
+static CURLcode last_curl_result;
+static int fetch_tickets(const char *url, const char *path) {
     char temporary[512], meta_path[512], meta_temp[512], backup[512], etag[100] = {0};
     if (snprintf(temporary, sizeof temporary, "%s.downloadXXXXXX", path) >= (int)sizeof temporary ||
         snprintf(meta_path, sizeof meta_path, "%s.etag", path) >= (int)sizeof meta_path ||
@@ -144,6 +146,8 @@ int gate_fetch_tickets(const char *url, const char *path) {
     CURLcode result = curl_easy_perform(curl);
     long status = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+    last_http_status = status;
+    last_curl_result = result;
     if (result != CURLE_OK || (status != 200 && status != 304))
         goto fail;
     if (status == 304) {
@@ -229,4 +233,17 @@ fail:
     curl_slist_free_all(headers);
     curl_easy_cleanup(curl);
     return -1;
+}
+int gate_fetch_tickets(const char *url, const char *path) {
+    static bool failing;
+    last_http_status = 0;
+    last_curl_result = CURLE_OK;
+    int result = fetch_tickets(url, path);
+    if (result < 0 && !failing)
+        gate_log("WARN", "ticket_fetch", "state=failed http=%ld curl=%d", last_http_status,
+                 (int)last_curl_result);
+    else if (result >= 0 && failing)
+        gate_log("INFO", "ticket_fetch", "state=recovered");
+    failing = result < 0;
+    return result;
 }

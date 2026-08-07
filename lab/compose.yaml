@@ -28,6 +28,7 @@ services:
       - GATEPOST_ALERTS=1
       - GATEPOST_STATUS=1
       - GATEPOST_STATUS_BIND=10.77.20.10
+      - GATEPOST_STATUS_HOSTS=hub.venue.lan,hub.venue.lan:8081,10.77.20.10:8081,127.0.0.1:8081,localhost:8081
       - GATEPOST_STAFF_PREFIX=10.77.20.
       - GATEPOST_SYNC=1
       - GATEPOST_HUB_CONFIG=/etc/gatepost/hub.conf

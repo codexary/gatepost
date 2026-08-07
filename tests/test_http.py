@@ -51,6 +51,9 @@ with tempfile.TemporaryDirectory() as directory:
         assert wrong.startswith(b'HTTP/1.1 400'), wrong[:120]
         good = raw_http(b'GET /status HTTP/1.1\r\nHost: hub.venue.lan\r\n\r\n')
         assert good.startswith(b'HTTP/1.1 200'), good[:120]
+        # A gate started with --hub <address> asks with that address as Host; the default list has names.
+        by_address = raw_http(b'GET /tickets HTTP/1.1\r\nHost: 10.77.20.10:8081\r\n\r\n')
+        assert by_address.startswith(b'HTTP/1.1 400'), by_address[:120]
         full = raw_http(b'GET /tickets HTTP/1.1\r\nHost: hub.venue.lan\r\n\r\n')
         head, body = full.split(b'\r\n\r\n', 1)
         assert body == source.read_bytes()
@@ -109,6 +112,34 @@ with tempfile.TemporaryDirectory() as directory:
         for expected in expected_lines:
             assert expected in metrics_body, expected
         assert metrics_body.count(b'# HELP ') >= 8
+    finally:
+        hub.terminate()
+        hub.wait(timeout=3)
+
+    # With the address in GATEPOST_STATUS_HOSTS the same Host is accepted, and a Host left out is refused.
+    listed_hosts = dict(environment, GATEPOST_STATUS_HOSTS='hub.venue.lan,10.77.20.10:8081')
+    refusing_port = free_port()
+    hub = subprocess.Popen([HUB, str(source), str(refusing_port), 'pool'], env=listed_hosts,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    try:
+        for _ in range(100):
+            try:
+                with socket.create_connection(('127.0.0.1', 8081), timeout=.1):
+                    break
+            except OSError:
+                time.sleep(.02)
+        else:
+            raise AssertionError('HTTP listener did not start with a Host list')
+        listed = raw_http(b'GET /status HTTP/1.1\r\nHost: 10.77.20.10:8081\r\n\r\n')
+        assert listed.startswith(b'HTTP/1.1 200'), listed[:120]
+        # This gate asks with Host 127.0.0.1:8081, outside the list: it keeps its list and logs once.
+        kept = b'GP-999999999999\n'
+        gate_file.write_bytes(kept)
+        (root / 'gate.txt.etag').unlink(missing_ok=True)
+        refused = subprocess.run([GATED, '--hub', f'127.0.0.1:{refusing_port}', str(gate_file)],
+                                 input='', text=True, capture_output=True, timeout=5)
+        assert refused.returncode == 0 and gate_file.read_bytes() == kept, refused
+        assert refused.stderr.count('event=ticket_fetch state=failed http=400 curl=0') == 1, refused
     finally:
         hub.terminate()
         hub.wait(timeout=3)
