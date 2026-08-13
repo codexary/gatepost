@@ -25,24 +25,48 @@ int gate_frame_encode(const gate_message *message, unsigned char *out, size_t ca
     *written = GATE_WIRE_HEADER + message->length;
     return 0;
 }
-/* Assumes one recv returns one whole frame. */
 int gate_frame_feed(gate_frame_reader *reader, const unsigned char *bytes, size_t length,
                     size_t *consumed, gate_message *message) {
-    (void)reader;
-    if (!bytes || !consumed || !message)
+    if (!reader || (!bytes && length) || !consumed || !message)
         return -1;
-    *consumed = length;
-    if (length < GATE_WIRE_HEADER || memcmp(bytes, "GTP1", 4) != 0)
-        return -1;
-    uint32_t size = read32(bytes + 8);
-    if (size > GATE_WIRE_MAX || length != GATE_WIRE_HEADER + size)
-        return -1;
-    if (bytes[4] != GATE_WIRE_VERSION && bytes[4] != 1)
+    *consumed = 0;
+    while (*consumed < length) {
+        size_t target = GATE_WIRE_HEADER;
+        if (reader->used >= GATE_WIRE_HEADER)
+            target += read32(reader->bytes + 8);
+        if (reader->used == target)
+            break;
+        size_t amount = target - reader->used;
+        if (amount > length - *consumed)
+            amount = length - *consumed;
+        memcpy(reader->bytes + reader->used, bytes + *consumed, amount);
+        reader->used += amount;
+        *consumed += amount;
+        if (reader->used >= 4 && memcmp(reader->bytes, "GTP1", 4) != 0) {
+            reader->used = 0;
+            return -1;
+        }
+        if (reader->used >= GATE_WIRE_HEADER) {
+            if (reader->bytes[6] || reader->bytes[7] || read32(reader->bytes + 8) > GATE_WIRE_MAX) {
+                reader->used = 0;
+                return -1;
+            }
+        }
+    }
+    if (reader->used < GATE_WIRE_HEADER)
+        return 0;
+    uint32_t size = read32(reader->bytes + 8);
+    if (reader->used < GATE_WIRE_HEADER + size)
+        return 0;
+    if (reader->bytes[4] != GATE_WIRE_VERSION && reader->bytes[4] != 1) {
+        reader->used = 0;
         return -2;
-    message->version = bytes[4];
-    message->type = bytes[5];
+    }
+    message->version = reader->bytes[4];
+    message->type = reader->bytes[5];
     message->length = (uint16_t)size;
-    message->request_id = read32(bytes + 12);
-    memcpy(message->payload, bytes + GATE_WIRE_HEADER, size);
+    message->request_id = read32(reader->bytes + 12);
+    memcpy(message->payload, reader->bytes + GATE_WIRE_HEADER, size);
+    reader->used = 0;
     return 1;
 }
