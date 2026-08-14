@@ -1,10 +1,12 @@
 #define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
+#include "log.h"
 #include "prometheus.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <openssl/evp.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -17,6 +19,16 @@
 #include <unistd.h>
 
 static const char *ticket_path;
+static atomic_uint legacy_connections;
+void status_note_legacy(int fd) {
+    atomic_fetch_add(&legacy_connections, 1);
+    struct sockaddr_in peer = {0};
+    socklen_t length = sizeof peer;
+    char address[INET_ADDRSTRLEN] = "unknown";
+    if (getpeername(fd, (struct sockaddr *)&peer, &length) == 0)
+        (void)inet_ntop(AF_INET, &peer.sin_addr, address, sizeof address);
+    gate_log("WARN", "legacy_protocol", "peer=%s", address);
+}
 static bool host_allowed(const char *value) {
     const char *names = getenv("GATEPOST_STATUS_HOSTS");
     if (!names || !*names)
@@ -260,7 +272,11 @@ static void serve_status(int fd) {
     } else if (strcmp(request, "GET /metrics HTTP/1.1") == 0)
         serve_metrics(fd);
     else if (strcmp(request, "GET /status HTTP/1.1") == 0) {
-        (void)send_reply(fd, "200 OK", "application/json", "", "{\"status\":\"ok\"}\n", 16);
+        char body[128];
+        int n = snprintf(body, sizeof body, "{\"status\":\"ok\",\"legacy_connections\":%u}\n",
+                         atomic_load(&legacy_connections));
+        if (n > 0 && (size_t)n < sizeof body)
+            (void)send_reply(fd, "200 OK", "application/json", "", body, (size_t)n);
         prometheus_http("health", 200);
     } else if (strcmp(request, "GET /tickets HTTP/1.1") == 0)
         serve_tickets(fd, matching, range);

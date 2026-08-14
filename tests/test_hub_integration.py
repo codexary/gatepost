@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory() as directory:
                 attempted.settimeout(1)
                 request = attempted.recv(128)
                 attempted.close()
-                assert request == b'STATS gate-1\n', request
+                assert request.startswith(b'GTP1'), request
 
         # The hub accepts a scan and never replies. The gate must decide offline
         # within its scan budget, even when the TCP connection succeeds.

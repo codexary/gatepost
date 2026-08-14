@@ -20,6 +20,7 @@ if(GPIOD_FOUND)
 endif()
 add_library(gate_hub_client STATIC gated/hub.c)
 target_include_directories(gate_hub_client PUBLIC gated libgate)
+target_link_libraries(gate_hub_client PUBLIC gate)
 find_package(CURL REQUIRED)
 set(GATED_SOURCES gated/main.c gated/ticket_sync.c)
 foreach(target gated gated-test)
@@ -133,3 +134,6 @@ add_test(NAME http_distribution COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_http.py $<TARGET_FILE:gated-test> $<TARGET_FILE:gate-hub>)
 add_test(NAME http_sync_integrity COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_http_sync.py $<TARGET_FILE:hub-sync>)
+add_test(NAME protocol_compat COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/tests/test_protocol_compat.py $<TARGET_FILE:gate-hub>)
+

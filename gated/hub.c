@@ -2,6 +2,8 @@
 #define _POSIX_C_SOURCE 200809L
 #include "hub.h"
 #include "log.h"
+#include "protocol_io.h"
+#include "tickets.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -211,9 +213,7 @@ static int connect_one(const struct sockaddr_storage *address, socklen_t length,
     return -1;
 }
 
-static int hub_exchange(hub_endpoint *endpoint, const char *request, char *response,
-                        size_t capacity) {
-    long long deadline = now_ms() + HUB_SCAN_DEADLINE_MS;
+static int hub_connect(hub_endpoint *endpoint, long long deadline) {
     address_update update;
     while (read(endpoint->resolver_fd, &update, sizeof update) == sizeof update) {
         memcpy(endpoint->addresses, update.addresses,
@@ -224,68 +224,89 @@ static int hub_exchange(hub_endpoint *endpoint, const char *request, char *respo
     int fd = -1;
     for (int i = 0; i < endpoint->count && fd < 0; ++i)
         fd = connect_one(&endpoint->addresses[i], endpoint->lengths[i], deadline);
-    if (fd < 0) {
+    if (fd < 0)
         endpoint->last_reason = endpoint->count == 0    ? "resolver"
                                 : errno == ECONNREFUSED ? "refused"
                                                         : "timeout";
+    else
+        endpoint->last_reason = "timeout";
+    return fd;
+}
+
+static int one_rpc(int fd, gate_frame_reader *reader, const gate_message *request,
+                   gate_message *reply, long long deadline) {
+    long long remaining = deadline - now_ms();
+    if (remaining <= 0 || gate_send_message(fd, request, (int)remaining) != 0)
         return -1;
-    }
-    endpoint->last_reason = "timeout";
-    size_t request_length = strlen(request);
-    size_t offset = 0;
-    while (offset < request_length) {
-        if (wait_fd(fd, POLLOUT, deadline) != 0) {
-            close(fd);
-            return -1;
-        }
-        ssize_t written = send(fd, request + offset, request_length - offset, MSG_NOSIGNAL);
-        if (written < 0 && (errno == EAGAIN || errno == EINTR))
-            continue;
-        if (written <= 0) {
-            close(fd);
-            return -1;
-        }
-        offset += (size_t)written;
-    }
-    size_t used = 0;
-    while (used + 1 < capacity) {
-        if (wait_fd(fd, POLLIN, deadline) != 0) {
-            close(fd);
-            return -1;
-        }
-        ssize_t received = recv(fd, response + used, 1, 0);
-        if (received < 0 && (errno == EAGAIN || errno == EINTR))
-            continue;
-        if (received <= 0) {
-            close(fd);
-            return -1;
-        }
-        if (response[used++] == '\n')
-            break;
-    }
-    close(fd);
-    response[used] = '\0';
-    return used && response[used - 1] == '\n' ? 0 : -1;
+    remaining = deadline - now_ms();
+    if (remaining <= 0 || gate_recv_message(fd, reader, reply, (int)remaining) != 0)
+        return -1;
+    return reply->request_id == request->request_id ? 0 : -1;
 }
 
 int hub_scan(hub_endpoint *endpoint, const char *barcode) {
-    char request[128], response[16];
-    int length = snprintf(request, sizeof request, "SCAN %s %s\n", endpoint->gate_id, barcode);
-    if (length < 0 || (size_t)length >= sizeof request ||
-        hub_exchange(endpoint, request, response, sizeof response) != 0)
+    size_t length = strlen(barcode);
+    if (!length || length > GATE_BARCODE_MAX)
         return -1;
-    if (strcmp(response, "ACCEPT\n") == 0)
+    long long deadline = now_ms() + HUB_SCAN_DEADLINE_MS;
+    int fd = hub_connect(endpoint, deadline);
+    if (fd < 0)
+        return -1;
+    gate_frame_reader reader = {0};
+    size_t gate_length = strlen(endpoint->gate_id);
+    if (!gate_length || gate_length > 63) {
+        close(fd);
+        return -1;
+    }
+    gate_message hello = {.version = GATE_WIRE_VERSION,
+                          .type = GATE_HELLO,
+                          .request_id = 1,
+                          .length = (uint16_t)gate_length};
+    memcpy(hello.payload, endpoint->gate_id, gate_length);
+    gate_message reply;
+    if (one_rpc(fd, &reader, &hello, &reply, deadline) != 0 || reply.type != GATE_HELLO_REPLY) {
+        close(fd);
+        return -1;
+    }
+    gate_message request = {.version = GATE_WIRE_VERSION,
+                            .type = GATE_SCAN,
+                            .request_id = 2,
+                            .length = (uint16_t)length};
+    memcpy(request.payload, barcode, length);
+    int result = one_rpc(fd, &reader, &request, &reply, deadline);
+    close(fd);
+    if (result != 0 || reply.type != GATE_SCAN_REPLY)
+        return -1;
+    if (reply.length == 6 && memcmp(reply.payload, "ACCEPT", 6) == 0)
         return 1;
-    if (strcmp(response, "REJECT\n") == 0)
+    if (reply.length == 6 && memcmp(reply.payload, "REJECT", 6) == 0)
         return 0;
     return -1;
 }
 
 int hub_link_check(hub_endpoint *endpoint, const char *gate_id) {
-    char request[64], response[64];
-    int length = snprintf(request, sizeof request, "STATS %s\n", gate_id);
-    if (length < 0 || (size_t)length >= sizeof request)
+    size_t length = strlen(gate_id);
+    if (!length || length > 63)
         return 0;
-    return hub_exchange(endpoint, request, response, sizeof response) == 0 &&
-           strncmp(response, "scans=", 6) == 0 && strstr(response, " tickets=") != NULL;
+    long long deadline = now_ms() + HUB_SCAN_DEADLINE_MS;
+    int fd = hub_connect(endpoint, deadline);
+    if (fd < 0)
+        return 0;
+    gate_frame_reader reader = {0};
+    gate_message hello = {.version = GATE_WIRE_VERSION,
+                          .type = GATE_HELLO,
+                          .request_id = 1,
+                          .length = (uint16_t)length};
+    memcpy(hello.payload, gate_id, length);
+    gate_message reply;
+    int okay =
+        one_rpc(fd, &reader, &hello, &reply, deadline) == 0 && reply.type == GATE_HELLO_REPLY;
+    if (okay) {
+        gate_message config = {.version = GATE_WIRE_VERSION, .type = GATE_CONFIG, .request_id = 2};
+        okay = one_rpc(fd, &reader, &config, &reply, deadline) == 0 &&
+               reply.type == GATE_CONFIG_REPLY && reply.length >= 6 &&
+               memcmp(reply.payload, "scans=", 6) == 0;
+    }
+    close(fd);
+    return okay;
 }

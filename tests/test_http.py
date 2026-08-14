@@ -92,6 +92,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert b'text/plain; version=0.0.4' in metrics_head
         expected_lines = (
             b'# TYPE gatepost_scans_total counter',
+            b'gatepost_scans_total{gate="gate-1",result="accept"} 1',
             b'gatepost_scans_total{gate="probe",result="accept"} 1',
             b'gatepost_scans_total{gate="probe",result="reject_used"} 1',
             b'gatepost_scans_total{gate="probe",result="reject_unknown"} 1',

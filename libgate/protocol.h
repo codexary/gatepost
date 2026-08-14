@@ -11,6 +11,8 @@ enum gate_message_type {
     GATE_SCAN_REPLY = 4,
     GATE_CONFIG = 5,
     GATE_CONFIG_REPLY = 6,
+    GATE_HELLO = 7,
+    GATE_HELLO_REPLY = 8,
     GATE_ERROR = 127
 };
 typedef struct {

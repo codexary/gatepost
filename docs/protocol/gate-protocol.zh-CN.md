@@ -13,10 +13,8 @@
 | 8 | 4 | payload length，0–4096 |
 | 12 | 4 | request ID，响应原样返回 |
 
-类型：`1 LOOKUP` → `2 LOOKUP_REPLY`、`3 SCAN` → `4 SCAN_REPLY`、`5 CONFIG` → `6 CONFIG_REPLY`、`127 ERROR`。LOOKUP 和 SCAN 的 payload 是无 NUL 的 barcode 字节；响应是 `FOUND`、`MISSING`、`ACCEPT` 或 `REJECT`。CONFIG 的请求为空，响应是 `scans=N tickets=N`。未知类型收到相同 request ID 的 ERROR。magic、保留位或长度非法时关闭连接。
+类型：`1 LOOKUP` → `2 LOOKUP_REPLY`、`3 SCAN` → `4 SCAN_REPLY`、`5 CONFIG` → `6 CONFIG_REPLY`、`7 HELLO` → `8 HELLO_REPLY`、`127 ERROR`。LOOKUP 和 SCAN 的 payload 是无 NUL 的 barcode 字节；响应是 `FOUND`、`MISSING`、`ACCEPT` 或 `REJECT`。CONFIG 的请求为空，响应是 `scans=N tickets=N`。HELLO 携带闸机 ID，并刷新 hub 的连接监视状态。未知类型收到相同 request ID 的 ERROR。magic、保留位或长度非法时关闭连接。
 
-连接状态：connect → 读取 header → 校验长度和版本 → 读取 payload → 执行 → 发送匹配响应 → 重复；EOF 后关闭。客户端等待一秒，最多重试两次，request ID 不变。hub 在每条连接上缓存最后一个响应，使重试的 SCAN 不会重复消费 ticket。重连会清空该缓存；跨重连的持久去重需要后续版本引入持久 scan ID。
+连接状态：connect → 读取 header → 校验长度和版本 → 读取 payload → 执行 → 发送匹配响应 → 重复；EOF 后关闭。闸机对每次扫描 RPC 使用总计 300 ms 的截止时间。hub 为每条连接缓存最近八个请求及响应。同一 ID 与相同类型、payload 的重试得到缓存响应；相同 ID 携带不同内容时收到 ERROR。重连会清空缓存。离线报告使用独立且持久的 scan ID。
 
-一个 release 内，hub 接受 version 1 frame，并以 version 1 回复；version 3 及以上被拒绝。此处 version 1 是先前的*有 framing*版本；早期实验用的文本行协议在本 milestone 退役。兼容窗口在下一个 release 结束。
-
-提交 `2716ad9` 假设一次 `recv` 等于完整 frame。测试提交 `216ba4a` 逐 byte 输入，失败为 `Expected 0 Was -1`。framing buffer 修复后，分段、截断、超长、错误版本及连续 frame 测试通过。
+当前版本中，hub 根据连接的前四个字节选择协议：`GTP1` 使用 frame，其他字节使用旧的文本行协议。运营方升级旧闸机后，下一个主版本移除文本行协议。在兼容期，hub 为每条旧协议连接记录包含对端地址的 `legacy gate protocol` 日志，并在 `/status` 中统计此类连接，让工作人员找到尚未升级的闸机。version 1 的 frame 也在同一兼容期内被接受；version 3 及以上被拒绝。

@@ -4,6 +4,7 @@
 #include "log.h"
 #include "metrics.h"
 #include "prometheus.h"
+#include "protocol_io.h"
 #include "tickets.h"
 #include <arpa/inet.h>
 #include <errno.h>
@@ -96,10 +97,7 @@ static int read_line(int fd, char *line, size_t capacity) {
     return -1;
 }
 
-static void serve(hub *owner, int fd) {
-    char line[LINE_SIZE] = {0};
-    char gate[64] = "unknown";
-    char peer[INET6_ADDRSTRLEN + 8] = "unknown";
+static void peer_name(int fd, char *peer, size_t capacity) {
     struct sockaddr_storage address;
     socklen_t address_length = sizeof address;
     if (getpeername(fd, (struct sockaddr *)&address, &address_length) == 0) {
@@ -117,9 +115,16 @@ static void serve(hub *owner, int fd) {
         if (ip) {
             char host[INET6_ADDRSTRLEN];
             if (inet_ntop(address.ss_family, ip, host, sizeof host))
-                (void)snprintf(peer, sizeof peer, "%s:%u", host, port);
+                (void)snprintf(peer, capacity, "%s:%u", host, port);
         }
     }
+}
+
+static void serve_line(hub *owner, int fd) {
+    char line[LINE_SIZE] = {0};
+    char gate[64] = "unknown";
+    char peer[INET6_ADDRSTRLEN + 8] = "unknown";
+    peer_name(fd, peer, sizeof peer);
     log_connection("connection_open", gate, peer);
     prometheus_connection(gate, 1);
     int result;
@@ -211,6 +216,153 @@ static void serve(hub *owner, int fd) {
     prometheus_connection(gate, -1);
     if (close(fd) != 0)
         gate_log_errno("close_client");
+}
+
+typedef struct {
+    uint32_t id;
+    uint8_t type;
+    uint16_t length;
+    unsigned char payload[GATE_WIRE_MAX];
+    gate_message reply;
+    bool valid;
+} cached_reply;
+
+static void reply_text(gate_message *reply, uint8_t type, const char *text) {
+    reply->type = type;
+    reply->length = (uint16_t)strlen(text);
+    memcpy(reply->payload, text, reply->length);
+}
+
+static void serve_binary(hub *owner, int fd) {
+    gate_frame_reader reader = {0};
+    cached_reply cache[8] = {0};
+    size_t next_cache = 0;
+    gate_message request, reply;
+    char gate[64] = "unknown";
+    char peer[INET6_ADDRSTRLEN + 8] = "unknown";
+    peer_name(fd, peer, sizeof peer);
+    log_connection("connection_open", gate, peer);
+    prometheus_connection(gate, 1);
+    while (gate_recv_message(fd, &reader, &request, 10000) == 0) {
+        long long started = timestamp_us(CLOCK_MONOTONIC);
+        reply = (gate_message){.version = request.version, .request_id = request.request_id};
+        cached_reply *previous = NULL;
+        for (size_t i = 0; i < 8; ++i)
+            if (cache[i].valid && cache[i].id == request.request_id) {
+                previous = &cache[i];
+                break;
+            }
+        if (previous) {
+            if (previous->type != request.type || previous->length != request.length ||
+                memcmp(previous->payload, request.payload, request.length) != 0)
+                reply_text(&reply, GATE_ERROR, "request id reused with different payload");
+            else
+                reply = previous->reply;
+        } else if (request.type == GATE_SCAN || request.type == GATE_LOOKUP) {
+            if (!request.length || request.length > GATE_BARCODE_MAX ||
+                memchr(request.payload, 0, request.length)) {
+                reply_text(&reply, GATE_ERROR, "invalid barcode");
+                if (request.type == GATE_SCAN)
+                    prometheus_scan(gate, "error",
+                                    (double)(timestamp_us(CLOCK_MONOTONIC) - started) / 1000000.0);
+            } else {
+                char barcode[GATE_BARCODE_MAX + 1];
+                memcpy(barcode, request.payload, request.length);
+                barcode[request.length] = 0;
+                if (pthread_mutex_lock(&owner->metrics.store_lock) != 0)
+                    break;
+                gate_ticket *found = gate_store_find(&owner->store, barcode);
+                admission_result decision = ADMISSION_REJECT;
+                if (found && request.type == GATE_SCAN)
+                    decision = admission_scan(&owner->entries[found - owner->store.items]);
+                if (pthread_mutex_unlock(&owner->metrics.store_lock) != 0)
+                    break;
+                if (request.type == GATE_SCAN) {
+                    if (metrics_record(&owner->metrics, NULL) != 0)
+                        gate_log("ERROR", "metrics_record", "state=failed total=%u",
+                                 atomic_load(&owner->metrics.record_failures));
+                    prometheus_scan(gate,
+                                    decision == ADMISSION_ERROR    ? "error"
+                                    : decision == ADMISSION_ACCEPT ? "accept"
+                                    : !found                       ? "reject_unknown"
+                                                                   : "reject_used",
+                                    (double)(timestamp_us(CLOCK_MONOTONIC) - started) / 1000000.0);
+                    log_scan(gate, barcode,
+                             decision == ADMISSION_ERROR    ? "ERROR"
+                             : decision == ADMISSION_ACCEPT ? "ACCEPT"
+                                                            : "REJECT",
+                             started);
+                    reply_text(&reply, decision == ADMISSION_ERROR ? GATE_ERROR : GATE_SCAN_REPLY,
+                               decision == ADMISSION_ACCEPT  ? "ACCEPT"
+                               : decision == ADMISSION_ERROR ? "ERROR"
+                                                             : "REJECT");
+                } else
+                    reply_text(&reply, GATE_LOOKUP_REPLY, found ? "FOUND" : "MISSING");
+            }
+        } else if (request.type == GATE_CONFIG) {
+            if (request.length != 0)
+                reply_text(&reply, GATE_ERROR, "CONFIG payload must be empty");
+            else {
+                unsigned scans, tickets;
+                char status[64];
+                if (metrics_snapshot(&owner->metrics, NULL, &scans, &tickets) != 0)
+                    break;
+                int length = snprintf(status, sizeof status, "scans=%u tickets=%u", scans, tickets);
+                if (length < 0 || (size_t)length >= sizeof status)
+                    break;
+                reply_text(&reply, GATE_CONFIG_REPLY, status);
+                prometheus_stats(gate);
+            }
+        } else if (request.type == GATE_HELLO) {
+            if (!request.length || request.length > 63 ||
+                memchr(request.payload, 0, request.length))
+                reply_text(&reply, GATE_ERROR, "invalid gate id");
+            else {
+                prometheus_connection(gate, -1);
+                memcpy(gate, request.payload, request.length);
+                gate[request.length] = 0;
+                prometheus_connection(gate, 1);
+                if (getenv("GATEPOST_ALERTS") && gate_watch_seen(&owner->watch, gate) != 0)
+                    break;
+                reply_text(&reply, GATE_HELLO_REPLY, "OK");
+            }
+        } else
+            reply_text(&reply, GATE_ERROR, "unknown message type");
+        if (gate_send_message(fd, &reply, 1000) != 0)
+            break;
+        if (!previous) {
+            cached_reply *entry = &cache[next_cache++ % 8];
+            entry->id = request.request_id;
+            entry->type = request.type;
+            entry->length = request.length;
+            memcpy(entry->payload, request.payload, request.length);
+            entry->reply = reply;
+            entry->valid = true;
+        }
+    }
+    log_connection("connection_close", gate, peer);
+    prometheus_connection(gate, -1);
+    if (close(fd) != 0)
+        gate_log_errno("close_client");
+}
+
+static void serve(hub *owner, int fd) {
+    unsigned char first[4];
+    ssize_t count;
+    do {
+        count = recv(fd, first, sizeof first, MSG_PEEK | MSG_WAITALL);
+    } while (count < 0 && errno == EINTR);
+    if (count <= 0) {
+        (void)close(fd);
+        return;
+    }
+    if (count == 4 && memcmp(first, "GTP1", 4) == 0)
+        serve_binary(owner, fd);
+    else {
+        extern void status_note_legacy(int fd);
+        status_note_legacy(fd);
+        serve_line(owner, fd);
+    }
 }
 
 static void *connection_thread(void *argument) {
