@@ -136,4 +136,6 @@ add_test(NAME http_sync_integrity COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_http_sync.py $<TARGET_FILE:hub-sync>)
 add_test(NAME protocol_compat COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_protocol_compat.py $<TARGET_FILE:gate-hub>)
+add_test(NAME protocol_probe_timeout COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/tests/test_probe_timeout.py $<TARGET_FILE:gate-hub>)
 
