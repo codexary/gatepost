@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -347,16 +348,32 @@ static void serve_binary(hub *owner, int fd) {
 }
 
 static void serve(hub *owner, int fd) {
+    enum { PROBE_DEADLINE_US = 100000 };
     unsigned char first[4];
-    ssize_t count;
-    do {
+    long long until = timestamp_us(CLOCK_MONOTONIC) + PROBE_DEADLINE_US;
+    ssize_t count = -1;
+    for (;;) {
+        long long remaining = until - timestamp_us(CLOCK_MONOTONIC);
+        if (remaining <= 0)
+            break;
+        struct timeval timeout = {.tv_sec = (time_t)(remaining / 1000000),
+                                  .tv_usec = (suseconds_t)(remaining % 1000000)};
+        if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout) != 0)
+            break;
         count = recv(fd, first, sizeof first, MSG_PEEK | MSG_WAITALL);
-    } while (count < 0 && errno == EINTR);
-    if (count <= 0) {
+        if (count < 0 && errno == EINTR)
+            continue;
+        break;
+    }
+    struct timeval no_timeout = {0};
+    if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &no_timeout, sizeof no_timeout) != 0 ||
+        count != (ssize_t)sizeof first) {
+        gate_log("WARN", "protocol_probe", "state=incomplete bytes=%zd deadline_ms=100",
+                 count > 0 ? count : 0);
         (void)close(fd);
         return;
     }
-    if (count == 4 && memcmp(first, "GTP1", 4) == 0)
+    if (memcmp(first, "GTP1", 4) == 0)
         serve_binary(owner, fd);
     else {
         extern void status_note_legacy(int fd);
