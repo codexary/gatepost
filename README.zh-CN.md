@@ -49,7 +49,7 @@ time=1775170804235739 level=INFO event=hub_link gate=south state=online
 
 `gated` 会监管读取扫描器的子进程。父进程保留票单及已使用标记，读取进程重启后不会丢失。收到 SIGCHLD、SIGHUP 或 SIGTERM 时，自唤醒管道会唤醒父进程。`READY=1` 只表明读取进程已启动且 `exec` 成功，不能证明硬件已连接。`lab/systemd/gated.service` 提供重启限制、看门狗和系统日志接入。默认情况下，`gated` 从标准输入逐行读取条码，每次扫描向标准输出写一行 `ACCEPT` 或 `REJECT`。实体扫描器可用 `--scanner tty:/dev/ttyACM0`，设备输出可用 `--outputs gpio:/dev/gpiochip0`。GPIO 引脚编号由 `GATEPOST_GPIO_GREEN`、`GATEPOST_GPIO_RED`、`GATEPOST_GPIO_RELAY`、`GATEPOST_GPIO_NET` 指定，默认为 0–3。GPIO 实现只在 CI 中编译和做类型检查；设备行为用模拟器验证，没有在实体闸机上验证过。`--scanner sim:HOST:PORT` 和 `--outputs sim:HOST:PORT` 可连接模拟器。用 `--gate-id ID` 标识闸机；`GATEPOST_SCANNER`、`GATEPOST_OUTPUTS`、`GATEPOST_GATE_ID` 是对应的环境变量。
 
-`gate-hub TICKETS PORT per-connection|pool` 在本机监听，接受 `LOOKUP barcode` 与 `SCAN gate-id barcode`。前一种运行模式为每个连接启动一个 `pthread`；`pool` 模式使用八个工作线程和最多容纳 64 个连接的队列。`gated --hub HOST:PORT` 向 `hub` 查询已知门票；不同闸机同时扫描时，以 `hub` 首次放行为准。独立进程定期解析 `hub` 地址，不占用扫描路径。查询和地址解析均在 300 毫秒后截止。无法取得回答时，闸机改用本机的已使用记录；断网期间，两台闸机可能各放行同一张票一次，后续的离线记录上报会让工作人员发现重复入场。
+`gate-hub TICKETS PORT per-connection|pool` 在本机监听，接受帧格式的 LOOKUP、SCAN、HELLO 和 CONFIG RPC；旧的 `LOOKUP barcode` 与 `SCAN gate-id barcode` 文本行仍暂时兼容。协议探测在 100 毫秒后截止，并关闭未发送完整前四个字节的连接。详见[闸机协议](docs/protocol/gate-protocol.zh-CN.md)。前一种运行模式为每个连接启动一个 `pthread`；`pool` 模式使用八个工作线程和最多容纳 64 个连接的队列。`gated --hub HOST:PORT` 向 `hub` 查询已知门票；不同闸机同时扫描时，以 `hub` 首次放行为准。独立进程定期解析 `hub` 地址，不占用扫描路径。查询和地址解析均在 300 毫秒后截止。无法取得回答时，闸机改用本机的已使用记录；断网期间，两台闸机可能各放行同一张票一次，后续的离线记录上报会让工作人员发现重复入场。
 
 `hub` 用 `mutex` 保护每张票的入场状态；入场性能测试另有基于原子操作 CAS 的模式。票单锁必须先于统计锁获取。统计失败会留下错误日志，但不会撤销已放行的记录，也不会改变扫描结果。`scripts/two-gates-race.py`、`scripts/admission-tsan.sh` 和 `scripts/lock-order-helgrind.sh` 可重现并检查这些并发问题。
 
@@ -63,7 +63,7 @@ time=1775170804235739 level=INFO event=hub_link gate=south state=online
 
 仓库中的门票均为测试数据，可用 `tools/gen_tickets.py` 生成。设备启动时选择扫描器与输出设备。标准输出给出放行结果，标准错误输出给出设备故障。`hub` 向标准错误输出写日志：每次扫描一行 `event=scan`，其中 `time` 是 Unix 时间戳（微秒），`level` 是级别，`gate` 是闸机，`ticket` 是票号，`result` 是决定，`decision_us` 是决定耗时（微秒）。连接建立和关闭各有一行，记录对端地址；收到 `SCAN` 前，闸机标识为 `unknown`。`event=admission_unlock_failed state=after_decision` 表示门票互斥锁在作出决定后解锁失败；`event=operation_failed` 表示系统操作失败。`gated` 只在连接状态改变时向标准错误输出写一行 `event=hub_link`；状态为 `online` 或 `offline`，断开原因是 `refused`、`timeout` 或 `resolver`。地址解析进程仅在状态切换为 `failed` 或 `resolved` 时记录 `event=hub_resolver`。两个守护进程的诊断日志均使用空格分隔的 `key=value` 字段，`time` 为 Unix 时间戳（微秒），并包含 `level` 与 `event`。持续断开时不会每次扫描重复记录。闸机独立作出的决定仍写入标准输出和可选的扫描日志。可选的扫描日志文件逐行记录 `barcode=... result=...`，并保持文件打开以减少系统调用。在构建容器内运行 `scripts/scan-syscalls.sh` 和 `scripts/scan-latency.sh`，可查看系统调用与延迟；实测数据见[扫描路径测量](docs/perf/scan-syscalls.zh-CN.md)。
 
-票单构建开始、完成或失败时，日志写入 `event=ticket_sync`；映射票单切换成功后写入 `event=ticket_reload state=complete`，失败时写入错误级别的 `event=ticket_reload`。每次尝试只记录一次相应状态变化。
+票单构建开始、完成或失败时，日志写入 `event=ticket_sync`；映射票单切换成功后写入 `event=ticket_reload state=complete`，失败时写入错误级别的 `event=ticket_reload`。连接在 100 毫秒内未发送完整的四个协议字节时，Hub 关闭连接前记录一次 `event=protocol_probe state=incomplete`。旧协议连接会记录带对端地址的 `event=legacy_protocol`。每次尝试只记录一次相应状态变化。
 
 数据中心探测的地址解析状态变为 `resolved`、`stale`、`failed` 或 `recovered` 时写入 `event=dc_dns`。旧地址最多沿用 30 秒；`reason=stale_expired` 表示宽限期结束，`reason=never_resolved` 表示 hub 启动以来这个名字还没解析成功过。`resolved` 是第一次解析成功，`recovered` 是失败之后再次成功。连接状态变化时写入 `event=dc_link state=connected` 或 `state=failed`；连接一直正常、只是换到另一个地址时，写入 `state=connected address=... previous=...`。探测启动或关闭套接字失败时写入 `event=operation_failed`。
 

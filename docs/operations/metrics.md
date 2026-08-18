@@ -8,7 +8,7 @@ The hub exposes Prometheus text format 0.0.4 at `GET /metrics` on its staff-side
 | `gatepost_decision_seconds` | Histogram | `gate`, `le` on buckets | Time from receiving a SCAN line to the decision. Cumulative buckets at 1, 5, 10, 25, 50, 100 and 300 ms, plus `+Inf`; `_sum` and `_count` accompany them. The 300 ms bucket matches the gate's scan deadline. |
 | `gatepost_connected_gates` | Gauge | `gate` | 1 while that gate has an identified open RPC connection, otherwise 0. Connections not yet identified appear as `unknown`. |
 | `gatepost_connected_gates_count` | Gauge | None | Number of gates with an open identified RPC connection. |
-| `gatepost_last_stats_age_seconds` | Gauge | `gate` | Seconds since the last `STATS` from that gate; absent until first STATS. |
+| `gatepost_last_stats_age_seconds` | Gauge | `gate` | Seconds since the last text `STATS` or framed CONFIG from that gate; absent until first report. |
 | `gatepost_ticket_list_info` | Gauge | `version` | Always 1 for the active hub list. Version is its SHA-256 in hex. |
 | `gatepost_ticket_list_age_seconds` | Gauge | None | Seconds since the active list file's modification time. |
 | `gatepost_dc_sync_attempts_total` | Counter | `outcome` (`success`, `error`) | Completed background data-centre synchronization runs. |

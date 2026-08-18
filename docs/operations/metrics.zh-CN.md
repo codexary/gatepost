@@ -8,7 +8,7 @@ Hub 在员工网络一侧的 8081 端口通过 `GET /metrics` 提供 Prometheus 
 | `gatepost_decision_seconds` | Histogram | `gate`、桶的 `le` | 从收到 SCAN 行到作出决定的时间。累积桶为 1、5、10、25、50、100、300 毫秒及 `+Inf`，同时提供 `_sum` 和 `_count`。300 毫秒桶对应闸机扫描期限。 |
 | `gatepost_connected_gates` | Gauge | `gate` | 已确认身份的闸机 RPC 连接打开时为 1，否则为 0。尚未确认身份的连接记作 `unknown`。 |
 | `gatepost_connected_gates_count` | Gauge | 无 | 当前已确认身份且保持 RPC 连接的闸机数。 |
-| `gatepost_last_stats_age_seconds` | Gauge | `gate` | 距该闸机最近一次 `STATS` 的秒数；首次收到之前不显示。 |
+| `gatepost_last_stats_age_seconds` | Gauge | `gate` | 距该闸机最近一次文本 `STATS` 或帧格式 CONFIG 的秒数；首次收到之前不显示。 |
 | `gatepost_ticket_list_info` | Gauge | `version` | 当前 Hub 票单的值恒为 1；版本号是十六进制 SHA-256。 |
 | `gatepost_ticket_list_age_seconds` | Gauge | 无 | 当前票单文件自修改以来的秒数。 |
 | `gatepost_dc_sync_attempts_total` | Counter | `outcome`（`success`、`error`） | 后台数据中心同步完成的次数及结果。 |
