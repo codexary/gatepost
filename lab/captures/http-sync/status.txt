@@ -1,16 +1,16 @@
 Linux 6.8.0-151-generic aarch64
 $ curl -sS -i --http1.1 -H 'Host: hub.venue.lan' http://10.77.20.10:8081/status
 HTTP/1.1 200 OK
-Date: Thu, 06 Aug 2026 04:00:08 GMT
+Date: Fri, 21 Aug 2026 00:00:14 GMT
 Content-Type: application/json
-Content-Length: 16
+Content-Length: 39
 Connection: close
 
-{"status":"ok"}
+{"status":"ok","legacy_connections":1}
 $ raw HTTP/1.1 requests
 missing_host: HTTP/1.1 400 Bad Request; body_bytes=12; content_length=12
 duplicate_host: HTTP/1.1 400 Bad Request; body_bytes=12; content_length=12
 wrong_host: HTTP/1.1 400 Bad Request; body_bytes=12; content_length=12
-valid_host: HTTP/1.1 200 OK; body_bytes=16; content_length=16
+valid_host: HTTP/1.1 200 OK; body_bytes=39; content_length=39
 unknown_path: HTTP/1.1 404 Not Found; body_bytes=10; content_length=10
 post_method: HTTP/1.1 405 Method Not Allowed; body_bytes=19; content_length=19
