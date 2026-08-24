@@ -1,0 +1,6 @@
+window=1 delivered=100 retransmissions=0 elapsed_ms=2576 reports_per_sec=38.82
+window=8 delivered=100 retransmissions=0 elapsed_ms=316 reports_per_sec=316.46
+window=1 delivered=100 retransmissions=5 elapsed_ms=3677 reports_per_sec=27.20
+window=8 delivered=100 retransmissions=34 elapsed_ms=1387 reports_per_sec=72.10
+window=1 delivered=100 retransmissions=24 elapsed_ms=7542 reports_per_sec=13.26
+window=8 delivered=100 retransmissions=73 elapsed_ms=2516 reports_per_sec=39.75

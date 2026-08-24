@@ -32,8 +32,8 @@ services:
       - GATEPOST_STAFF_PREFIX=10.77.20.
       - GATEPOST_SYNC=1
       - GATEPOST_HUB_CONFIG=/etc/gatepost/hub.conf
+      - GATEPOST_REPORT_FILE=/var/lib/gatepost/reports.log
     dns: [10.77.20.53]
-
     volumes: ["./hub.conf:/etc/gatepost/hub.conf:ro", "./runtime/hub:/var/lib/gatepost"]
     command:
       - sh
@@ -42,9 +42,11 @@ services:
         printf 'nameserver 10.77.20.53\noptions timeout:1 attempts:1\n' > /etc/resolv.conf;
         ip route add 10.77.10.0/24 via 10.77.20.2;
         ip route add 10.77.30.0/24 via 10.77.20.2;
+        /src/build/debug/udp_scan server &
         exec /src/build/debug/gate-hub /src/lab/tickets.txt 7000 pool
     cap_add: [NET_ADMIN]
     networks:
+      gates: {ipv4_address: 10.77.10.10}
       venue: {ipv4_address: 10.77.20.10}
   gate1:
     <<: *app
