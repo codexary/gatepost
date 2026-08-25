@@ -140,3 +140,5 @@ add_test(NAME protocol_compat COMMAND ${Python3_EXECUTABLE}
 add_test(NAME protocol_probe_timeout COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_probe_timeout.py $<TARGET_FILE:gate-hub>)
 
+add_test(NAME udp_scan COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/tests/test_udp_scan.py $<TARGET_FILE:udp_scan>)
