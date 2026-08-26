@@ -2,7 +2,7 @@
 
 # 场馆 lab 的 UDP scan 可靠性
 
-hub 上的测量服务端也会在 `10.77.10.255:7002` 上回答 `DISCOVER`，报出 `10.77.10.10`；但测量客户端直接发往给定的地址，闸机也不使用这种发现，而是按 `--hub` 给出的地址连接 hub。scan datagram 为八字节：ASCII `SCAN` 加网络字节序 32-bit sequence。hub 回复 `ACK!` 加已连续接收的最大 sequence。它保存最多 32 个乱序 sequence、丢弃重复项，并在缺口补齐后推进 cumulative ACK。发送端 200 ms 后重传未确认 datagram。window 1 是 stop-and-wait；window 8 允许八个在途。新的 UDP source port 开始新的测量 session。这个 lab 服务只支持单个 session，不是生产级身份认证或持久化协议。
+闸机向 `10.77.10.255:7002` 广播 `DISCOVER`；hub 回复 `10.77.10.10`。测量 datagram 为 24 byte：`SCAN`、网络字节序的 32-bit 序号，以及 16-byte 闸机 ID。hub 按来源地址、端口和闸机 ID 分别保存 32 包的接收窗口。超长 datagram、重复序号和窗口外的 datagram 被忽略。ACK（`ACK!` 加序号）携带已连续收到的最大序号。发送端在 200 ms 后重传未确认的数据，并拒绝超出已发送最大序号的 ACK。window 1 是 stop-and-wait；window 8 允许八个在途。这个 lab 服务不是生产级身份认证或持久化协议。
 
 下表来自 `lab/captures/udp-reliability/netem.txt`，arm64 Docker Desktop 上的 LinuxKit `7.0.14-linuxkit`。每轮发送 100 个 report。gate1 `eth0` 上的 `tc netem` 增加 20 ms 出站 delay 和所列随机 loss；每行只测一次，因此包含随机波动。吞吐量是每秒收到 ACK 的应用 report 数。
 

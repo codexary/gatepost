@@ -10,7 +10,50 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { PORT = 7001, DISCOVERY = 7002, LIMIT = 32 };
+enum {
+    PORT = 7001,
+    DISCOVERY = 7002,
+    LIMIT = 32,
+    SESSIONS = 64,
+    GATE_ID_SIZE = 16,
+    PACKET_SIZE = 24
+};
+typedef struct {
+    struct sockaddr_in peer;
+    unsigned char gate_id[GATE_ID_SIZE];
+    uint32_t next, pending[LIMIT];
+    int active;
+} session;
+static ssize_t receive_datagram(int fd, unsigned char *buffer, size_t capacity,
+                                struct sockaddr_in *peer, int *truncated) {
+    struct iovec data = {.iov_base = buffer, .iov_len = capacity};
+    struct msghdr message = {
+        .msg_name = peer, .msg_namelen = sizeof *peer, .msg_iov = &data, .msg_iovlen = 1};
+    ssize_t length = recvmsg(fd, &message, MSG_TRUNC);
+    *truncated = (message.msg_flags & MSG_TRUNC) != 0 || length > (ssize_t)capacity;
+    return length;
+}
+static session *find_session(session *entries, const struct sockaddr_in *peer,
+                             const unsigned char *gate_id) {
+    session *empty = NULL;
+    for (size_t i = 0; i < SESSIONS; ++i) {
+        session *item = &entries[i];
+        if (!item->active) {
+            if (!empty)
+                empty = item;
+            continue;
+        }
+        if (item->peer.sin_addr.s_addr == peer->sin_addr.s_addr &&
+            item->peer.sin_port == peer->sin_port &&
+            memcmp(item->gate_id, gate_id, GATE_ID_SIZE) == 0)
+            return item;
+    }
+    if (empty) {
+        *empty = (session){.peer = *peer, .next = 1, .active = 1};
+        memcpy(empty->gate_id, gate_id, GATE_ID_SIZE);
+    }
+    return empty;
+}
 static long long milliseconds(void) {
     struct timespec t;
     if (clock_gettime(CLOCK_MONOTONIC, &t) != 0) {
@@ -40,9 +83,7 @@ static int bind_udp(int port) {
 }
 static void server(void) {
     int fd = bind_udp(PORT), discover = bind_udp(DISCOVERY);
-    uint32_t next = 1, pending[LIMIT] = {0};
-    uint32_t active_address = 0;
-    uint16_t active_port = 0;
+    session entries[SESSIONS] = {0};
     printf("udp server port=%d discovery=%d\n", PORT, DISCOVERY);
     fflush(stdout);
     for (;;) {
@@ -54,51 +95,52 @@ static void server(void) {
             exit(1);
         }
         if (p[1].revents & POLLIN) {
-            char request[32];
+            unsigned char request[256];
             struct sockaddr_in source;
-            socklen_t length = sizeof source;
-            ssize_t n =
-                recvfrom(discover, request, sizeof request, 0, (struct sockaddr *)&source, &length);
-            if (n == 8 && memcmp(request, "DISCOVER", 8) == 0) {
+            int truncated = 0;
+            ssize_t n = receive_datagram(discover, request, sizeof request, &source, &truncated);
+            if (!truncated && n == 8 && memcmp(request, "DISCOVER", 8) == 0) {
                 const char *reply = "10.77.10.10";
-                if (sendto(discover, reply, strlen(reply), 0, (struct sockaddr *)&source, length) <
-                    0)
+                if (sendto(discover, reply, strlen(reply), 0, (struct sockaddr *)&source,
+                           sizeof source) < 0)
                     perror("discovery reply");
             }
         }
         if (p[0].revents & POLLIN) {
-            unsigned char packet[8];
+            unsigned char packet[256];
             struct sockaddr_in source;
-            socklen_t length = sizeof source;
-            ssize_t n = recvfrom(fd, packet, sizeof packet, 0, (struct sockaddr *)&source, &length);
-            if (n != 8 || memcmp(packet, "SCAN", 4) != 0)
+            int truncated = 0;
+            ssize_t n = receive_datagram(fd, packet, sizeof packet, &source, &truncated);
+            if (truncated || n != PACKET_SIZE || memcmp(packet, "SCAN", 4) != 0)
                 continue;
-            if (source.sin_addr.s_addr != active_address || source.sin_port != active_port) {
-                active_address = source.sin_addr.s_addr;
-                active_port = source.sin_port;
-                next = 1;
-                memset(pending, 0, sizeof pending);
-            }
+            session *current = find_session(entries, &source, packet + 8);
+            if (!current)
+                continue;
             uint32_t network_seq;
             memcpy(&network_seq, packet + 4, 4);
             uint32_t seq = ntohl(network_seq);
-            if (seq >= next && seq < next + LIMIT)
-                pending[seq % LIMIT] = seq;
-            while (pending[next % LIMIT] == next) {
-                pending[next % LIMIT] = 0;
-                ++next;
+            if (seq >= current->next && seq < current->next + LIMIT)
+                current->pending[seq % LIMIT] = seq;
+            while (current->pending[current->next % LIMIT] == current->next) {
+                current->pending[current->next % LIMIT] = 0;
+                ++current->next;
             }
             unsigned char ack[8] = {'A', 'C', 'K', '!'};
-            uint32_t network_ack = htonl(next - 1);
+            uint32_t network_ack = htonl(current->next - 1);
             memcpy(ack + 4, &network_ack, 4);
-            if (sendto(fd, ack, sizeof ack, 0, (struct sockaddr *)&source, length) < 0)
+            if (sendto(fd, ack, sizeof ack, 0, (struct sockaddr *)&source, sizeof source) < 0)
                 perror("ack");
         }
     }
 }
-static void client(const char *host, unsigned count, unsigned window) {
+static void client(const char *host, unsigned count, unsigned window, const char *gate_id) {
     if (window == 0 || window > LIMIT || count == 0)
         exit(2);
+    if (!gate_id || !*gate_id || strlen(gate_id) > GATE_ID_SIZE)
+        exit(2);
+    unsigned char identity[GATE_ID_SIZE] = {0};
+    for (size_t i = 0; i < strlen(gate_id); ++i)
+        identity[i] = (unsigned char)gate_id[i];
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
     if (fd < 0) {
         perror("socket");
@@ -115,9 +157,10 @@ static void client(const char *host, unsigned count, unsigned window) {
     long long began = milliseconds(), last_send = began;
     while (base <= count) {
         while (next <= count && next < base + window) {
-            unsigned char packet[8] = {'S', 'C', 'A', 'N'};
+            unsigned char packet[PACKET_SIZE] = {'S', 'C', 'A', 'N'};
             uint32_t seq = htonl(next++);
             memcpy(packet + 4, &seq, 4);
+            memcpy(packet + 8, identity, GATE_ID_SIZE);
             if (send(fd, packet, sizeof packet, 0) != sizeof packet) {
                 perror("send");
                 exit(1);
@@ -134,21 +177,24 @@ static void client(const char *host, unsigned count, unsigned window) {
             exit(1);
         }
         if (ready > 0 && (p.revents & POLLIN)) {
-            unsigned char ack[8];
-            ssize_t n = recv(fd, ack, sizeof ack, 0);
-            if (n == 8 && memcmp(ack, "ACK!", 4) == 0) {
+            unsigned char ack[256];
+            struct sockaddr_in source;
+            int truncated = 0;
+            ssize_t n = receive_datagram(fd, ack, sizeof ack, &source, &truncated);
+            if (!truncated && n == 8 && memcmp(ack, "ACK!", 4) == 0) {
                 uint32_t value;
                 memcpy(&value, ack + 4, 4);
                 value = ntohl(value);
-                if (value >= base && value <= count)
+                if (value >= base && value < next && value <= count)
                     base = value + 1;
             }
         }
         if (base < next && milliseconds() - last_send >= 200) {
             for (uint32_t seq = base; seq < next; ++seq) {
-                unsigned char packet[8] = {'S', 'C', 'A', 'N'};
+                unsigned char packet[PACKET_SIZE] = {'S', 'C', 'A', 'N'};
                 uint32_t number = htonl(seq);
                 memcpy(packet + 4, &number, 4);
+                memcpy(packet + 8, identity, GATE_ID_SIZE);
                 if (send(fd, packet, sizeof packet, 0) != sizeof packet) {
                     perror("retransmit");
                     exit(1);
@@ -173,7 +219,7 @@ int main(int argc, char **argv) {
         server();
         return 0;
     }
-    if (argc == 5 && !strcmp(argv[1], "client")) {
+    if ((argc == 5 || argc == 6) && !strcmp(argv[1], "client")) {
         char *end;
         unsigned long count = strtoul(argv[3], &end, 10);
         if (*end || count > 1000000)
@@ -181,9 +227,9 @@ int main(int argc, char **argv) {
         unsigned long window = strtoul(argv[4], &end, 10);
         if (*end || window > LIMIT)
             return 2;
-        client(argv[2], (unsigned)count, (unsigned)window);
+        client(argv[2], (unsigned)count, (unsigned)window, argc == 6 ? argv[5] : "gate1");
         return 0;
     }
-    fprintf(stderr, "usage: udp_scan server | client ADDRESS COUNT WINDOW\n");
+    fprintf(stderr, "usage: udp_scan server | client ADDRESS COUNT WINDOW [GATE_ID]\n");
     return 2;
 }
