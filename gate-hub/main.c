@@ -5,6 +5,7 @@
 #include "metrics.h"
 #include "prometheus.h"
 #include "protocol_io.h"
+#include "reports.h"
 #include "tickets.h"
 #include <arpa/inet.h>
 #include <errno.h>
@@ -33,6 +34,7 @@ typedef struct {
     admission_mode admission_mode;
     hub_metrics metrics;
     gate_watch watch;
+    report_store reports;
     queue work;
 } hub;
 typedef struct {
@@ -314,6 +316,30 @@ static void serve_binary(hub *owner, int fd) {
                 reply_text(&reply, GATE_CONFIG_REPLY, status);
                 prometheus_stats(gate);
             }
+        } else if (request.type == GATE_REPORT) {
+            if (!request.length || request.length >= 192 ||
+                memchr(request.payload, 0, request.length))
+                reply_text(&reply, GATE_ERROR, "invalid report");
+            else {
+                char text[192], id[33], gate_id[64], barcode[GATE_BARCODE_MAX + 1], extra;
+                memcpy(text, request.payload, request.length);
+                text[request.length] = 0;
+                if (sscanf(text, "%32s %63s %63s %c", id, gate_id, barcode, &extra) != 3)
+                    reply_text(&reply, GATE_ERROR, "invalid report");
+                else {
+                    int recorded = reports_record(&owner->reports, id, gate_id, barcode);
+                    if (recorded < 0)
+                        reply_text(&reply, GATE_ERROR, "report rejected");
+                    else {
+                        if (recorded == 1) {
+                            extern void status_set_duplicates(unsigned count);
+                            status_set_duplicates(reports_duplicate_count(&owner->reports));
+                            (void)metrics_record(&owner->metrics, NULL);
+                        }
+                        reply_text(&reply, GATE_REPORT_REPLY, "RECORDED");
+                    }
+                }
+            }
         } else if (request.type == GATE_HELLO) {
             if (!request.length || request.length > 63 ||
                 memchr(request.payload, 0, request.length))
@@ -456,6 +482,7 @@ static void *pool_worker(void *argument) {
 int dc_probe_start(void);
 int status_start(const char *path);
 int hub_sync_start(void);
+void status_set_duplicates(unsigned count);
 
 int main(int argc, char **argv) {
     if (argc != 4 || (strcmp(argv[3], "per-connection") != 0 && strcmp(argv[3], "pool") != 0)) {
@@ -491,6 +518,17 @@ int main(int argc, char **argv) {
         goto finish;
     }
     owner.metrics.tickets = (unsigned)owner.store.count;
+    char report_path[512];
+    const char *configured_reports = getenv("GATEPOST_REPORT_FILE");
+    int report_length = snprintf(report_path, sizeof report_path, "%s%s",
+                                 configured_reports ? configured_reports : argv[1],
+                                 configured_reports ? "" : ".reports");
+    if (report_length < 0 || (size_t)report_length >= sizeof report_path ||
+        reports_init(&owner.reports, report_path, &owner.store, owner.entries) != 0) {
+        perror("reports_init");
+        goto finish;
+    }
+    status_set_duplicates(reports_duplicate_count(&owner.reports));
     if (getenv("GATEPOST_ALERTS") &&
         gate_watch_start(&owner.watch, getenv("GATEPOST_HUB_CONFIG")) != 0) {
         gate_log_errno("gate_watch_start");

@@ -20,6 +20,8 @@
 
 static const char *ticket_path;
 static atomic_uint legacy_connections;
+static atomic_uint offline_duplicates;
+void status_set_duplicates(unsigned count) { atomic_store(&offline_duplicates, count); }
 void status_note_legacy(int fd) {
     atomic_fetch_add(&legacy_connections, 1);
     struct sockaddr_in peer = {0};
@@ -273,8 +275,10 @@ static void serve_status(int fd) {
         serve_metrics(fd);
     else if (strcmp(request, "GET /status HTTP/1.1") == 0) {
         char body[128];
-        int n = snprintf(body, sizeof body, "{\"status\":\"ok\",\"legacy_connections\":%u}\n",
-                         atomic_load(&legacy_connections));
+        int n =
+            snprintf(body, sizeof body,
+                     "{\"status\":\"ok\",\"legacy_connections\":%u,\"offline_duplicates\":%u}\n",
+                     atomic_load(&legacy_connections), atomic_load(&offline_duplicates));
         if (n > 0 && (size_t)n < sizeof body)
             (void)send_reply(fd, "200 OK", "application/json", "", body, (size_t)n);
         prometheus_http("health", 200);

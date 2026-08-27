@@ -172,7 +172,8 @@ with tempfile.TemporaryDirectory() as directory:
                 meta_file.write_text(old_etag)
                 server.corrupt = corrupt
                 environment = dict(os.environ,
-                                   GATEPOST_TICKETS_URL=f'http://127.0.0.1:{server.server_port}/tickets')
+                                   GATEPOST_TICKETS_URL=f'http://127.0.0.1:{server.server_port}/tickets',
+                                   GATEPOST_OFFLINE_FILE=str(root / f"offline-{fault or corrupt}.log"))
                 if fault:
                     environment[fault] = '1'
                 gate = subprocess.run([GATED, '--hub', f'127.0.0.1:{free_port()}',

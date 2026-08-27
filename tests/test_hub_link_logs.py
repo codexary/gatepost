@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check resolver and request timeout transitions, including log deduplication."""
 import select
+import os
 import socket
 import subprocess
 import sys
@@ -10,8 +11,9 @@ from pathlib import Path
 
 
 def run_gate(binary, tickets, hub):
+    env = dict(os.environ, GATEPOST_OFFLINE_FILE=str(tickets.parent / "first.offline"))
     gate = subprocess.Popen([binary, '--hub', hub, str(tickets)], stdin=subprocess.PIPE,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, env=env)
     try:
         try:
             for barcode in ('GP-000000000000', 'GP-000000000001'):
@@ -20,7 +22,7 @@ def run_gate(binary, tickets, hub):
                 assert ready, (
                     "expected decision=b'ACCEPT\\n'; "
                     f'ready={ready!r}; nothing read before timeout')
-                decision = gate.stdout.readline()
+                decision = os.read(gate.stdout.fileno(), 7)
                 assert decision == b'ACCEPT\n', (
                     "expected decision=b'ACCEPT\\n'; "
                     f'decision={decision!r}')
@@ -59,7 +61,8 @@ with tempfile.TemporaryDirectory() as directory:
         gate = subprocess.Popen([sys.argv[1], '--hub',
                                  f'127.0.0.1:{listener.getsockname()[1]}', str(tickets)],
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, bufsize=0)
+                                stderr=subprocess.PIPE, bufsize=0,
+                                env=dict(os.environ, GATEPOST_OFFLINE_FILE=str(tickets.parent / "second.offline")))
         try:
             try:
                 for barcode in ('GP-000000000000', 'GP-000000000001'):
@@ -71,7 +74,7 @@ with tempfile.TemporaryDirectory() as directory:
                         assert ready, (
                             "expected decision=b'ACCEPT\\n'; "
                             f'ready={ready!r}; nothing read before timeout')
-                        decision = gate.stdout.readline()
+                        decision = os.read(gate.stdout.fileno(), 7)
                         assert decision == b'ACCEPT\n', (
                             "expected decision=b'ACCEPT\\n'; "
                             f'decision={decision!r}')

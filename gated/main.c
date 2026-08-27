@@ -4,6 +4,7 @@
 #include "hub.h"
 #include "log.h"
 #include "mapped.h"
+#include "offline.h"
 #include "ticket_sync.h"
 #include "tickets.h"
 #include <errno.h>
@@ -31,6 +32,15 @@ static int wake_fd = -1;
 static long long elapsed_us(struct timespec start, struct timespec end) {
     return ((long long)(end.tv_sec - start.tv_sec) * 1000000000LL + end.tv_nsec - start.tv_nsec) /
            1000;
+}
+
+static uint64_t gate_id_hash(const char *gate_id) {
+    uint64_t hash = UINT64_C(14695981039346656037);
+    for (const unsigned char *p = (const unsigned char *)gate_id; *p; ++p) {
+        hash ^= *p;
+        hash *= UINT64_C(1099511628211);
+    }
+    return hash;
 }
 
 /* Validate and atomically install a sorted ticket list. */
@@ -190,7 +200,8 @@ static int barcode_valid(const char *barcode) {
 }
 
 static int process_record(int fd, gate_store *store, gate_mapped *mapped, FILE *log,
-                          device_outputs *outputs, hub_endpoint *hub, unsigned hold_ms) {
+                          device_outputs *outputs, hub_endpoint *hub, const char *gate_id,
+                          const char *offline_path, unsigned hold_ms) {
     unsigned char header[2];
     int result = read_full(fd, header, sizeof header);
     if (result <= 0)
@@ -207,6 +218,7 @@ static int process_record(int fd, gate_store *store, gate_mapped *mapped, FILE *
     int known = barcode_valid(barcode) &&
                 (mapped->map ? gate_mapped_contains(mapped, barcode) : ticket != NULL);
     int accepted = 0;
+    int offline_admission = 0;
     if (known) {
         if (hub) {
             int remote = hub_scan(hub, barcode);
@@ -232,6 +244,7 @@ static int process_record(int fd, gate_store *store, gate_mapped *mapped, FILE *
                     return -1;
                 accepted =
                     mapped->map ? gate_mapped_use(mapped, barcode) : gate_store_use(store, barcode);
+                offline_admission = accepted;
             }
         } else
             accepted =
@@ -239,6 +252,10 @@ static int process_record(int fd, gate_store *store, gate_mapped *mapped, FILE *
     }
     if (log && fprintf(log, "barcode=%s result=%s\n", barcode, accepted ? "ACCEPT" : "REJECT") < 0)
         return -1;
+    if (offline_admission && offline_record(offline_path, gate_id, barcode) != 0) {
+        perror("offline admission record");
+        return -1;
+    }
     if (device_outputs_decide(outputs, accepted, hold_ms) != 0)
         return -1;
     return 1;
@@ -373,7 +390,17 @@ int main(int argc, char **argv) {
             return 2;
     }
     char ticket_url[512];
+    char offline_path[512];
     if (hub_text) {
+        const char *configured_offline = getenv("GATEPOST_OFFLINE_FILE");
+        int offline_length = snprintf(offline_path, sizeof offline_path, "%s",
+                                      configured_offline ? configured_offline : tickets);
+        if (offline_length < 0 || (size_t)offline_length >= sizeof offline_path)
+            return 2;
+        if (!configured_offline &&
+            snprintf(offline_path, sizeof offline_path, "%s.%016llx.offline", tickets,
+                     (unsigned long long)gate_id_hash(gate_id)) >= (int)sizeof offline_path)
+            return 2;
         const char *configured_url = getenv("GATEPOST_TICKETS_URL");
         if (configured_url) {
             if (snprintf(ticket_url, sizeof ticket_url, "%s", configured_url) >=
@@ -421,6 +448,10 @@ int main(int argc, char **argv) {
         gate_store_free(&store);
         if (hub_text)
             hub_stop(&hub);
+        return 1;
+    }
+    if (hub_text && offline_restore(offline_path, &store, &mapped) != 0) {
+        perror("offline admission restore");
         return 1;
     }
     char sync_path[] = "/tmp/gatepost-sync-XXXXXX";
@@ -481,6 +512,7 @@ int main(int argc, char **argv) {
     int done = 0, error = 0;
     time_t last_link_check = 0;
     time_t last_ticket_fetch = time(NULL);
+    long report_offset = 0;
     while (!stop_requested && !done) {
         int stream = -1;
         const char *program = getenv("GATEPOST_READER_BINARY");
@@ -574,12 +606,14 @@ int main(int argc, char **argv) {
                                  "state=inline_complete rebuild_us=%lld install_us=%lld",
                                  elapsed_us(start, rebuilt), elapsed_us(rebuilt, installed));
                 }
+                if (hub_text && offline_restore(offline_path, &store, &mapped) != 0)
+                    perror("offline admission restore");
             }
             if (stop_requested)
                 (void)kill(child, SIGTERM);
             if (fds[0].revents) {
                 int result = process_record(stream, &store, &mapped, log, &outputs,
-                                            hub_text ? &hub : NULL, hold_ms);
+                                            hub_text ? &hub : NULL, gate_id, offline_path, hold_ms);
                 if (result == 0)
                     eof = 1;
                 else if (result < 0) {
@@ -597,7 +631,10 @@ int main(int argc, char **argv) {
                 }
                 if (now != (time_t)-1 && now != last_link_check) {
                     last_link_check = now;
-                    if (device_outputs_network(&outputs, hub_link_check(&hub, gate_id)) != 0) {
+                    int connected = hub_link_check(&hub, gate_id);
+                    if (connected)
+                        (void)offline_upload_next(offline_path, &report_offset, &hub);
+                    if (device_outputs_network(&outputs, connected) != 0) {
                         error = 1;
                         eof = 1;
                         (void)kill(child, SIGTERM);

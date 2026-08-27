@@ -22,7 +22,7 @@ add_library(gate_hub_client STATIC gated/hub.c)
 target_include_directories(gate_hub_client PUBLIC gated libgate)
 target_link_libraries(gate_hub_client PUBLIC gate)
 find_package(CURL REQUIRED)
-set(GATED_SOURCES gated/main.c gated/ticket_sync.c)
+set(GATED_SOURCES gated/main.c gated/ticket_sync.c gated/offline.c)
 foreach(target gated gated-test)
   add_executable(${target} ${GATED_SOURCES})
   target_link_libraries(${target} PRIVATE gate_device gate_hub_client CURL::libcurl)
@@ -52,7 +52,7 @@ endif()
 find_package(Threads REQUIRED)
 set(GATE_HUB_SOURCES gate-hub/main.c gate-hub/admission.c gate-hub/metrics.c
   gate-hub/prometheus.c gate-hub/dc_probe.c gate-hub/alert.c gate-hub/sync.c
-  gate-hub/status.c)
+  gate-hub/status.c gate-hub/reports.c)
 foreach(target gate-hub gate-hub-test)
   add_executable(${target} ${GATE_HUB_SOURCES})
   target_link_libraries(${target} PRIVATE gate Threads::Threads)
@@ -142,3 +142,5 @@ add_test(NAME protocol_probe_timeout COMMAND ${Python3_EXECUTABLE}
 
 add_test(NAME udp_scan COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_udp_scan.py $<TARGET_FILE:udp_scan>)
+add_test(NAME offline_reports COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/tests/test_offline_reports.py $<TARGET_FILE:gated> $<TARGET_FILE:gate-hub>)

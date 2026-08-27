@@ -310,3 +310,28 @@ int hub_link_check(hub_endpoint *endpoint, const char *gate_id) {
     close(fd);
     return okay;
 }
+
+int hub_report(hub_endpoint *endpoint, const char *scan_id, const char *gate_id,
+               const char *barcode) {
+    char payload[192];
+    int length = snprintf(payload, sizeof payload, "%s %s %s", scan_id, gate_id, barcode);
+    if (length <= 0 || (size_t)length >= sizeof payload)
+        return -1;
+    long long deadline = now_ms() + HUB_SCAN_DEADLINE_MS;
+    int fd = hub_connect(endpoint, deadline);
+    if (fd < 0)
+        return -1;
+    gate_frame_reader reader = {0};
+    gate_message request = {.version = GATE_WIRE_VERSION,
+                            .type = GATE_REPORT,
+                            .request_id = 1,
+                            .length = (uint16_t)length};
+    memcpy(request.payload, payload, (size_t)length);
+    gate_message reply;
+    int result = one_rpc(fd, &reader, &request, &reply, deadline);
+    close(fd);
+    return result == 0 && reply.type == GATE_REPORT_REPLY && reply.length == 8 &&
+                   memcmp(reply.payload, "RECORDED", 8) == 0
+               ? 0
+               : -1;
+}

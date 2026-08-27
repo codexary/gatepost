@@ -51,6 +51,8 @@ services:
   gate1:
     <<: *app
     stdin_open: true
+    environment: [GATEPOST_OFFLINE_FILE=/var/lib/gatepost/offline.log]
+    volumes: ["./runtime/gate1:/var/lib/gatepost"]
     command:
       - sh
       - -c
@@ -64,6 +66,8 @@ services:
   gate2:
     <<: *app
     stdin_open: true
+    environment: [GATEPOST_OFFLINE_FILE=/var/lib/gatepost/offline.log]
+    volumes: ["./runtime/gate2:/var/lib/gatepost"]
     command:
       - sh
       - -c

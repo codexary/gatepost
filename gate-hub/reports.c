@@ -1,0 +1,148 @@
+#define _POSIX_C_SOURCE 200809L
+#include "reports.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static int valid_id(const char *id) {
+    if (strlen(id) != 32)
+        return 0;
+    for (size_t i = 0; i < 32; ++i)
+        if (!((id[i] >= '0' && id[i] <= '9') || (id[i] >= 'a' && id[i] <= 'f')))
+            return 0;
+    return 1;
+}
+static int valid_text(const char *text, size_t max) {
+    return text && *text && strlen(text) <= max && !strpbrk(text, " \t\r\n");
+}
+static int add_entry(report_store *reports, const char *id, const char *gate_id,
+                     const char *barcode) {
+    if (reports->count == reports->capacity) {
+        size_t capacity = reports->capacity ? reports->capacity * 2 : 32;
+        report_entry *next = realloc(reports->entries, capacity * sizeof *next);
+        if (!next)
+            return -1;
+        reports->entries = next;
+        reports->capacity = capacity;
+    }
+    int duplicate = 0;
+    for (size_t i = 0; i < reports->count; ++i)
+        if (strcmp(reports->entries[i].barcode, barcode) == 0 &&
+            strcmp(reports->entries[i].gate_id, gate_id) != 0) {
+            duplicate = 1;
+            break;
+        }
+    reports->duplicates += (unsigned)duplicate;
+    report_entry *entry = &reports->entries[reports->count++];
+    snprintf(entry->id, sizeof entry->id, "%s", id);
+    snprintf(entry->gate_id, sizeof entry->gate_id, "%s", gate_id);
+    snprintf(entry->barcode, sizeof entry->barcode, "%s", barcode);
+    gate_ticket *ticket = gate_store_find(reports->tickets, barcode);
+    if (ticket)
+        (void)admission_scan(&reports->admissions[ticket - reports->tickets->items]);
+    return 0;
+}
+static int write_all(int fd, const char *line, size_t length) {
+    while (length) {
+        ssize_t n = write(fd, line, length);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            return -1;
+        line += n;
+        length -= (size_t)n;
+    }
+    return 0;
+}
+int reports_init(report_store *reports, const char *path, gate_store *tickets,
+                 admission *admissions) {
+    if (!reports || !path || strlen(path) >= sizeof reports->path)
+        return -1;
+    *reports = (report_store){0};
+    if (pthread_mutex_init(&reports->lock, NULL) != 0)
+        return -1;
+    reports->initialized = 1;
+    strcpy(reports->path, path);
+    reports->tickets = tickets;
+    reports->admissions = admissions;
+    FILE *file = fopen(path, "r");
+    if (!file)
+        return errno == ENOENT ? 0 : -1;
+    char line[192], id[33], gate_id[64], barcode[GATE_BARCODE_MAX + 1], extra;
+    int result = 0;
+    while (fgets(line, sizeof line, file)) {
+        if (!strchr(line, '\n') ||
+            sscanf(line, "%32s %63s %63s %c", id, gate_id, barcode, &extra) != 3 || !valid_id(id) ||
+            !valid_text(gate_id, 63) || !valid_text(barcode, GATE_BARCODE_MAX) ||
+            add_entry(reports, id, gate_id, barcode) != 0) {
+            result = -1;
+            break;
+        }
+    }
+    if (ferror(file))
+        result = -1;
+    if (fclose(file) != 0)
+        result = -1;
+    return result;
+}
+int reports_record(report_store *reports, const char *id, const char *gate_id,
+                   const char *barcode) {
+    if (!valid_id(id) || !valid_text(gate_id, 63) || !valid_text(barcode, GATE_BARCODE_MAX))
+        return -1;
+    if (pthread_mutex_lock(&reports->lock) != 0)
+        return -1;
+    for (size_t i = 0; i < reports->count; ++i)
+        if (strcmp(reports->entries[i].id, id) == 0) {
+            int same = strcmp(reports->entries[i].gate_id, gate_id) == 0 &&
+                       strcmp(reports->entries[i].barcode, barcode) == 0;
+            pthread_mutex_unlock(&reports->lock);
+            return same ? 0 : -2;
+        }
+    if (reports->count == reports->capacity) {
+        size_t capacity = reports->capacity ? reports->capacity * 2 : 32;
+        report_entry *next = realloc(reports->entries, capacity * sizeof *next);
+        if (!next) {
+            pthread_mutex_unlock(&reports->lock);
+            return -1;
+        }
+        reports->entries = next;
+        reports->capacity = capacity;
+    }
+    char line[192];
+    int length = snprintf(line, sizeof line, "%s %s %s\n", id, gate_id, barcode);
+    if (length <= 0 || (size_t)length >= sizeof line) {
+        pthread_mutex_unlock(&reports->lock);
+        return -1;
+    }
+    int fd = open(reports->path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        pthread_mutex_unlock(&reports->lock);
+        return -1;
+    }
+    int failed = write_all(fd, line, (size_t)length) != 0 || fsync(fd) != 0;
+    if (close(fd) != 0)
+        failed = 1;
+    if (failed) {
+        pthread_mutex_unlock(&reports->lock);
+        return -1;
+    }
+    int result = add_entry(reports, id, gate_id, barcode);
+    pthread_mutex_unlock(&reports->lock);
+    return result == 0 ? 1 : -1;
+}
+unsigned reports_duplicate_count(report_store *reports) {
+    if (pthread_mutex_lock(&reports->lock) != 0)
+        return 0;
+    unsigned count = reports->duplicates;
+    (void)pthread_mutex_unlock(&reports->lock);
+    return count;
+}
+void reports_free(report_store *reports) {
+    free(reports->entries);
+    if (reports->initialized)
+        (void)pthread_mutex_destroy(&reports->lock);
+    *reports = (report_store){0};
+}
