@@ -1,5 +1,5 @@
-#!/bin/sh
-set -eu
+#!/usr/bin/env bash
+set -euo pipefail
 cd "$(dirname "$0")/.."
 compose='docker compose -f lab/compose.yaml'
 mkdir -p lab/captures/offline-reports
@@ -14,7 +14,7 @@ mkdir -p lab/captures/offline-reports
   $compose start hub
   found=0
   for attempt in 1 2 3 4 5 6 7 8 9 10; do
-    body=$($compose exec -T hub curl -fsS --max-time 2 http://127.0.0.1:8081/status || true)
+    body=$($compose exec -T hub curl -fsS -H "Host: hub.venue.lan" --max-time 2 http://10.77.20.10:8081/status || true)
     case "$body" in *'"offline_duplicates":1'*) found=1; break;; esac
     sleep 1
   done
