@@ -13,7 +13,7 @@ flowchart LR
   router --> dc[datacentre 10.77.30.10:8080]
 ```
 
-Compose sets `net.ipv4.ip_forward=1` on the router; its command prints `/proc/sys/net/ipv4/ip_forward` to check the applied value. Each gate routes the venue prefix through `.10.2`; the hub routes the gate and data-centre prefixes through `.20.2`.
+The hub also has `10.77.10.10` on the gate segment for the UDP measurement; gates reach its TCP service at `10.77.20.10` through the router. Compose sets `net.ipv4.ip_forward=1` on the router; its command prints `/proc/sys/net/ipv4/ip_forward` to check the applied value. Each gate routes the venue prefix through `.10.2`; the hub reaches the gate segment directly and routes the data-centre prefix through `.20.2`.
 
 ## DNS
 

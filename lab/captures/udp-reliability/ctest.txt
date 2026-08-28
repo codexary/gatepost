@@ -1,0 +1,148 @@
+Linux 7.0.14-linuxkit aarch64
+Preset CMake variables:
+
+  CMAKE_BUILD_TYPE="Debug"
+
+-- The C compiler identification is GNU 12.2.0
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/cc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Found CURL: /usr/lib/aarch64-linux-gnu/libcurl.so (found version "7.88.1")
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Success
+-- Found Threads: TRUE
+-- Found OpenSSL: /usr/lib/aarch64-linux-gnu/libcrypto.so (found version "3.0.18")
+-- Found Python3: /usr/bin/python3.11 (found version "3.11.2") found components: Interpreter
+-- Configuring done (0.3s)
+-- Generating done (0.0s)
+-- Build files have been written to: /src/build/debug
+[1/71] Building C object CMakeFiles/scan_latency.dir/tools/scan_latency.c.o
+[2/71] Building C object CMakeFiles/udp_scan.dir/tools/udp_scan.c.o
+[3/71] Building C object CMakeFiles/gate.dir/libgate/protocol.c.o
+[4/71] Linking C executable udp_scan
+[5/71] Linking C executable scan_latency
+[6/71] Building C object CMakeFiles/lookup_bench.dir/tools/lookup_bench.c.o
+[7/71] Building C object CMakeFiles/memory_churn.dir/tools/memory_churn.c.o
+[8/71] Building C object CMakeFiles/gated.dir/gated/offline.c.o
+[9/71] Building C object CMakeFiles/gate.dir/libgate/protocol_io.c.o
+[10/71] Building C object CMakeFiles/gated-test.dir/gated/offline.c.o
+[11/71] Building C object CMakeFiles/page_faults.dir/tools/page_faults.c.o
+[12/71] Building C object CMakeFiles/gate.dir/libgate/tickets.c.o
+[13/71] Building C object CMakeFiles/gate-hub.dir/gate-hub/metrics.c.o
+[14/71] Building C object CMakeFiles/gate_device.dir/gated/device.c.o
+[15/71] Building C object CMakeFiles/gate-hub.dir/gate-hub/admission.c.o
+[16/71] Building C object CMakeFiles/gate.dir/libgate/mapped.c.o
+[17/71] Building C object CMakeFiles/gated.dir/gated/ticket_sync.c.o
+[18/71] Linking C static library libgate.a
+[19/71] Building C object CMakeFiles/gate-hub.dir/gate-hub/dc_probe.c.o
+[20/71] Building C object CMakeFiles/gate-hub.dir/gate-hub/prometheus.c.o
+[21/71] Building C object CMakeFiles/gated-test.dir/gated/ticket_sync.c.o
+[22/71] Linking C executable memory_churn
+[23/71] Building C object CMakeFiles/gate-hub-test.dir/gate-hub/metrics.c.o
+[24/71] Linking C static library libgate_device.a
+[25/71] Building C object CMakeFiles/gate_hub_client.dir/gated/hub.c.o
+[26/71] Building C object CMakeFiles/gated-test.dir/gated/main.c.o
+[27/71] Building C object CMakeFiles/gate-hub-test.dir/gate-hub/admission.c.o
+[28/71] Building C object CMakeFiles/gate-hub-test.dir/gate-hub/prometheus.c.o
+[29/71] Building C object CMakeFiles/gate-hub.dir/gate-hub/reports.c.o
+[30/71] Building C object CMakeFiles/gated.dir/gated/main.c.o
+[31/71] Building C object CMakeFiles/gate-hub.dir/gate-hub/main.c.o
+[32/71] Linking C executable lookup_bench
+[33/71] Building C object CMakeFiles/gate-hub.dir/gate-hub/alert.c.o
+[34/71] Building C object CMakeFiles/gate-hub.dir/gate-hub/sync.c.o
+[35/71] Linking C executable page_faults
+[36/71] Building C object CMakeFiles/gate-hub-test.dir/gate-hub/main.c.o
+[37/71] Building C object CMakeFiles/hub-sync.dir/gate-hub/sync_cli.c.o
+[38/71] Linking C static library libgate_hub_client.a
+[39/71] Building C object CMakeFiles/gate-hub.dir/gate-hub/status.c.o
+[40/71] Building C object CMakeFiles/gate-hub-test.dir/gate-hub/dc_probe.c.o
+[41/71] Building C object CMakeFiles/test_lock_order.dir/tests/test_lock_order.c.o
+[42/71] Building C object CMakeFiles/test_lock_order.dir/gate-hub/metrics.c.o
+[43/71] Linking C executable test_lock_order
+[44/71] Building C object CMakeFiles/unity.dir/third_party/unity/unity.c.o
+[45/71] Building C object CMakeFiles/admission_bench.dir/gate-hub/admission.c.o
+[46/71] Linking C executable gated-test
+[47/71] Building C object CMakeFiles/admission_bench.dir/tools/admission_bench.c.o
+[48/71] Building C object CMakeFiles/test_admission.dir/tests/test_admission.c.o
+[49/71] Building C object CMakeFiles/test_admission.dir/gate-hub/admission.c.o
+[50/71] Building C object CMakeFiles/gate-hub-test.dir/gate-hub/reports.c.o
+[51/71] Linking C static library libunity.a
+[52/71] Building C object CMakeFiles/hub-sync.dir/gate-hub/prometheus.c.o
+[53/71] Building C object CMakeFiles/gate-hub-test.dir/gate-hub/alert.c.o
+[54/71] Building C object CMakeFiles/test_protocol.dir/tests/test_protocol.c.o
+[55/71] Linking C executable admission_bench
+[56/71] Linking C executable gate-hub
+[57/71] Linking C executable test_admission
+[58/71] Linking C executable gated
+[59/71] Building C object CMakeFiles/test_ticket_budget.dir/tests/test_ticket_budget.c.o
+[60/71] Building C object CMakeFiles/test_dc_dns.dir/tests/test_dc_dns.c.o
+[61/71] Building C object CMakeFiles/test_tickets.dir/tests/test_tickets.c.o
+[62/71] Building C object CMakeFiles/test_ticket_budget.dir/libgate/tickets.c.o
+[63/71] Building C object CMakeFiles/gate-hub-test.dir/gate-hub/status.c.o
+[64/71] Building C object CMakeFiles/gate-hub-test.dir/gate-hub/sync.c.o
+[65/71] Linking C executable test_protocol
+[66/71] Building C object CMakeFiles/hub-sync.dir/gate-hub/sync.c.o
+[67/71] Linking C executable test_ticket_budget
+[68/71] Linking C executable test_dc_dns
+[69/71] Linking C executable test_tickets
+[70/71] Linking C executable gate-hub-test
+[71/71] Linking C executable hub-sync
+Test project /src/build/debug
+      Start  1: admission
+ 1/26 Test  #1: admission ........................   Passed    1.24 sec
+      Start  2: lock_order
+ 2/26 Test  #2: lock_order .......................   Passed    0.00 sec
+      Start  3: protocol
+ 3/26 Test  #3: protocol .........................   Passed    0.00 sec
+      Start  4: tickets
+ 4/26 Test  #4: tickets ..........................   Passed    0.00 sec
+      Start  5: ticket_budget
+ 5/26 Test  #5: ticket_budget ....................   Passed    0.00 sec
+      Start  6: dc_dns_state
+ 6/26 Test  #6: dc_dns_state .....................   Passed    0.00 sec
+      Start  7: device
+ 7/26 Test  #7: device ...........................   Passed    2.61 sec
+      Start  8: logging
+ 8/26 Test  #8: logging ..........................   Passed    0.03 sec
+      Start  9: supervisor
+ 9/26 Test  #9: supervisor .......................   Passed    0.64 sec
+      Start 10: hub_integration
+10/26 Test #10: hub_integration ..................   Passed    2.28 sec
+      Start 11: operator_logs
+11/26 Test #11: operator_logs ....................   Passed    0.04 sec
+      Start 12: hub_link_logs
+12/26 Test #12: hub_link_logs ....................   Passed    4.29 sec
+      Start 13: metrics_failure
+13/26 Test #13: metrics_failure ..................   Passed    0.03 sec
+      Start 14: hub_shutdown
+14/26 Test #14: hub_shutdown .....................   Passed    0.02 sec
+      Start 15: sync_pending
+15/26 Test #15: sync_pending .....................   Passed    0.13 sec
+      Start 16: sync_reap
+16/26 Test #16: sync_reap ........................   Passed    0.06 sec
+      Start 17: sync_empty
+17/26 Test #17: sync_empty .......................   Passed    0.02 sec
+      Start 18: mapped_reload
+18/26 Test #18: mapped_reload ....................   Passed    0.82 sec
+      Start 19: dc_dns_failure
+19/26 Test #19: dc_dns_failure ...................   Passed    0.03 sec
+      Start 20: mail_alert
+20/26 Test #20: mail_alert .......................   Passed    4.49 sec
+      Start 21: http_distribution
+21/26 Test #21: http_distribution ................   Passed    0.66 sec
+      Start 22: http_sync_integrity
+22/26 Test #22: http_sync_integrity ..............   Passed    0.97 sec
+      Start 23: protocol_compat
+23/26 Test #23: protocol_compat ..................   Passed    0.03 sec
+      Start 24: protocol_probe_timeout
+24/26 Test #24: protocol_probe_timeout ...........   Passed    0.14 sec
+      Start 25: udp_scan
+25/26 Test #25: udp_scan .........................   Passed    1.10 sec
+      Start 26: offline_reports
+26/26 Test #26: offline_reports ..................   Passed    1.12 sec
+
+100% tests passed, 0 tests failed out of 26
+
+Total Test time (real) =  20.77 sec

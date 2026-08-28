@@ -13,7 +13,7 @@ flowchart LR
   router --> dc[datacentre 10.77.30.10:8080]
 ```
 
-Compose 在路由器上设置 `net.ipv4.ip_forward=1`；路由器命令读取并打印 `/proc/sys/net/ipv4/ip_forward`，核对生效值。闸机经 `.10.2` 路由到场馆网段，hub 经 `.20.2` 路由到闸机和数据中心网段。
+hub 还在闸机网段使用 `10.77.10.10`，供 UDP 测量使用；闸机通过路由器连接 `10.77.20.10` 的 TCP 服务。Compose 在路由器上设置 `net.ipv4.ip_forward=1`；路由器命令读取并打印 `/proc/sys/net/ipv4/ip_forward`，核对生效值。闸机经 `.10.2` 路由到场馆网段，hub 直接到达闸机网段，经 `.20.2` 路由到数据中心网段。
 
 ## DNS
 

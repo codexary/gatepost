@@ -1,0 +1,5 @@
+Linux 6.8.0-151-generic aarch64
+ACCEPT
+ACCEPT
+{"status":"ok","legacy_connections":0,"offline_duplicates":1}
+2 /var/lib/gatepost/reports.log
