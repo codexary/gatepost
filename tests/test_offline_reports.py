@@ -95,6 +95,21 @@ with tempfile.TemporaryDirectory() as directory:
             body = peer.recv(length)
             assert head[5] == 10 and body == b'RECORDED'
         assert len(report_path.read_text().splitlines()) == 2
+        # Model an append that reached disk before the in-memory index update.
+        fresh = 'f' * 32 + ' gate3 ' + ticket
+        with report_path.open('a') as durable:
+            durable.write(fresh + '\n')
+            durable.flush()
+            os.fsync(durable.fileno())
+        with socket.create_connection(('127.0.0.1', port), timeout=2) as peer:
+            payload = fresh.encode()
+            peer.sendall(b'GTP1' + struct.pack('!BBHII', 2, 9, 0, len(payload), 8) + payload)
+            head = peer.recv(16)
+            while len(head) < 16: head += peer.recv(16 - len(head))
+            length = struct.unpack('!I', head[8:12])[0]
+            body = peer.recv(length)
+            assert head[5] == 10 and body == b'RECORDED'
+        assert report_path.read_text().splitlines().count(fresh) == 1
     finally:
         for gate in gates:
             if gate.poll() is None:

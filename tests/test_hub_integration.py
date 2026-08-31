@@ -13,7 +13,7 @@ from pathlib import Path
 gated, hub_binary = sys.argv[1:]
 with tempfile.TemporaryDirectory() as directory:
     tickets = Path(directory) / 'tickets.txt'
-    tickets.write_text(''.join(f'GP-{index:012d}\n' for index in range(4)))
+    tickets.write_text(''.join(f'GP-{index:012d}\n' for index in range(5)))
     with socket.socket() as reserved:
         reserved.bind(('127.0.0.1', 0))
         port = reserved.getsockname()[1]
@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory() as directory:
         process.stdin.write((barcode + '\n').encode())
         ready, _, _ = select.select([process.stdout], [], [], 3)
         assert ready, process.stderr.read()
-        assert process.stdout.readline() == expected.encode() + b'\n'
+        assert os.read(process.stdout.fileno(), len(expected) + 1) == expected.encode() + b'\n'
     try:
         first, second = start_gate(), start_gate()
         scan(first, 'GP-000000000000', 'ACCEPT')
@@ -81,7 +81,7 @@ with tempfile.TemporaryDirectory() as directory:
             except TimeoutError:
                 break
         ready, _, _ = select.select([slow.stdout], [], [], 1)
-        assert ready and slow.stdout.readline() == b'ACCEPT\n'
+        assert ready and os.read(slow.stdout.fileno(), 7) == b'ACCEPT\n'
         assert time.monotonic() - started < 1.8
         for connection in connections:
             connection.close()
@@ -98,7 +98,7 @@ with tempfile.TemporaryDirectory() as directory:
                 unresolved.stdin.write(barcode + b'\n')
                 ready, _, _ = select.select([unresolved.stdout], [], [], .3)
                 assert ready, 'unresolvable hub delayed a scan beyond 300 ms'
-                assert unresolved.stdout.readline() == b'ACCEPT\n'
+                assert os.read(unresolved.stdout.fileno(), 7) == b'ACCEPT\n'
                 assert time.monotonic() - start < .3
         finally:
             unresolved.terminate()
@@ -110,7 +110,7 @@ with tempfile.TemporaryDirectory() as directory:
         output_listener.settimeout(4)
         third = start_gate(options=['--outputs',
                            f'sim:127.0.0.1:{output_listener.getsockname()[1]}'])
-        third.stdin.write(b'GP-000000000002\n')
+        third.stdin.write(b'GP-000000000004\n')
         outputs, _ = output_listener.accept()
         outputs.settimeout(4)
         lines = b''

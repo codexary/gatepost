@@ -253,7 +253,7 @@ static int process_record(int fd, gate_store *store, gate_mapped *mapped, FILE *
     if (log && fprintf(log, "barcode=%s result=%s\n", barcode, accepted ? "ACCEPT" : "REJECT") < 0)
         return -1;
     if (offline_admission && offline_record(offline_path, gate_id, barcode) != 0) {
-        perror("offline admission record");
+        gate_log_errno("offline_record");
         return -1;
     }
     if (device_outputs_decide(outputs, accepted, hold_ms) != 0)
@@ -451,7 +451,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     if (hub_text && offline_restore(offline_path, &store, &mapped) != 0) {
-        perror("offline admission restore");
+        gate_log_errno("offline_restore");
         return 1;
     }
     char sync_path[] = "/tmp/gatepost-sync-XXXXXX";
@@ -607,7 +607,7 @@ int main(int argc, char **argv) {
                                  elapsed_us(start, rebuilt), elapsed_us(rebuilt, installed));
                 }
                 if (hub_text && offline_restore(offline_path, &store, &mapped) != 0)
-                    perror("offline admission restore");
+                    gate_log_errno("offline_restore");
             }
             if (stop_requested)
                 (void)kill(child, SIGTERM);

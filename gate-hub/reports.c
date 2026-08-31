@@ -88,6 +88,30 @@ int reports_init(report_store *reports, const char *path, gate_store *tickets,
         result = -1;
     return result;
 }
+static int disk_lookup(const char *path, const char *id, const char *gate_id, const char *barcode) {
+    FILE *file = fopen(path, "r");
+    if (!file)
+        return errno == ENOENT ? 0 : -1;
+    char line[192], stored_id[33], stored_gate[64], stored_barcode[GATE_BARCODE_MAX + 1], extra;
+    int result = 0;
+    while (fgets(line, sizeof line, file)) {
+        if (!strchr(line, '\n') || sscanf(line, "%32s %63s %63s %c", stored_id, stored_gate,
+                                          stored_barcode, &extra) != 3) {
+            result = -1;
+            break;
+        }
+        if (strcmp(stored_id, id) == 0) {
+            result =
+                strcmp(stored_gate, gate_id) == 0 && strcmp(stored_barcode, barcode) == 0 ? 1 : -2;
+            break;
+        }
+    }
+    if (ferror(file))
+        result = -1;
+    if (fclose(file) != 0)
+        result = -1;
+    return result;
+}
 int reports_record(report_store *reports, const char *id, const char *gate_id,
                    const char *barcode) {
     if (!valid_id(id) || !valid_text(gate_id, 63) || !valid_text(barcode, GATE_BARCODE_MAX))
@@ -101,6 +125,12 @@ int reports_record(report_store *reports, const char *id, const char *gate_id,
             pthread_mutex_unlock(&reports->lock);
             return same ? 0 : -2;
         }
+    /* A previous append may have survived an in-memory index failure. */
+    int on_disk = disk_lookup(reports->path, id, gate_id, barcode);
+    if (on_disk != 0) {
+        pthread_mutex_unlock(&reports->lock);
+        return on_disk == 1 ? 0 : on_disk;
+    }
     if (reports->count == reports->capacity) {
         size_t capacity = reports->capacity ? reports->capacity * 2 : 32;
         report_entry *next = realloc(reports->entries, capacity * sizeof *next);

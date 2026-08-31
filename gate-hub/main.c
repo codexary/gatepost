@@ -525,7 +525,7 @@ int main(int argc, char **argv) {
                                  configured_reports ? "" : ".reports");
     if (report_length < 0 || (size_t)report_length >= sizeof report_path ||
         reports_init(&owner.reports, report_path, &owner.store, owner.entries) != 0) {
-        perror("reports_init");
+        gate_log_errno("reports_init");
         goto finish;
     }
     status_set_duplicates(reports_duplicate_count(&owner.reports));

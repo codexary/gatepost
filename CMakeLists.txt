@@ -144,3 +144,7 @@ add_test(NAME udp_scan COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_udp_scan.py $<TARGET_FILE:udp_scan>)
 add_test(NAME offline_reports COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_offline_reports.py $<TARGET_FILE:gated> $<TARGET_FILE:gate-hub>)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_test(NAME offline_fsync COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_SOURCE_DIR}/tests/test_offline_fsync.py $<TARGET_FILE:gated>)
+endif()

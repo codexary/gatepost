@@ -53,12 +53,32 @@ int offline_record(const char *path, const char *gate_id, const char *barcode) {
     int length = snprintf(line, sizeof line, "%s %s %s\n", id, gate_id, barcode);
     if (length <= 0 || (size_t)length >= sizeof line)
         return -1;
-    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    int created = 0;
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_APPEND | O_CLOEXEC, 0600);
+    if (fd >= 0)
+        created = 1;
+    else if (errno == EEXIST)
+        fd = open(path, O_WRONLY | O_APPEND | O_CLOEXEC);
     if (fd < 0)
         return -1;
     int failed = write_all(fd, line, (size_t)length) != 0 || fsync(fd) != 0;
     if (close(fd) != 0)
         failed = 1;
+    if (created && !failed) {
+        const char *slash = strrchr(path, '/');
+        size_t length = slash ? (size_t)(slash - path) : 0;
+        char *parent = length ? strndup(path, length) : strdup(".");
+        if (!parent)
+            return -1;
+        int directory = open(parent, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        free(parent);
+        if (directory < 0)
+            return -1;
+        if (fsync(directory) != 0)
+            failed = 1;
+        if (close(directory) != 0)
+            failed = 1;
+    }
     return failed ? -1 : 0;
 }
 static int parse_line(const char *line, char id[33], char gate_id[64],
