@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "alert.h"
+#include "../libgate/durable.h"
 #include "../libgate/log.h"
 #include <curl/curl.h>
 #include <errno.h>
@@ -149,6 +150,8 @@ static int save_state(gate_watch *watch) {
         failed = 1;
     if (failed)
         (void)unlink(temp);
+    else if (gate_sync_parent(watch->state_file) != 0)
+        failed = 1;
     return failed ? -1 : 0;
 }
 static int load_state(gate_watch *watch) {

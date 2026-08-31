@@ -16,6 +16,7 @@ typedef struct {
     size_t count, capacity;
     unsigned duplicates;
     char path[512];
+    int directory_synced;
     gate_store *tickets;
     admission *admissions;
     int initialized;

@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "reports.h"
+#include "durable.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -155,6 +156,14 @@ int reports_record(report_store *reports, const char *id, const char *gate_id,
     int failed = write_all(fd, line, (size_t)length) != 0 || fsync(fd) != 0;
     if (close(fd) != 0)
         failed = 1;
+    /* The file may be new, from this call or from a run that stopped before syncing the
+       directory, so the directory is synced until one sync succeeds. */
+    if (!failed && !reports->directory_synced) {
+        if (gate_sync_parent(reports->path) != 0)
+            failed = 1;
+        else
+            reports->directory_synced = 1;
+    }
     if (failed) {
         pthread_mutex_unlock(&reports->lock);
         return -1;

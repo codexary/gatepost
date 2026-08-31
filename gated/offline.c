@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "offline.h"
+#include "durable.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
@@ -36,6 +37,8 @@ static int write_all(int fd, const char *data, size_t size) {
     }
     return 0;
 }
+/* Set once a directory sync succeeds; gated records offline admissions from its one scan loop. */
+static int directory_synced;
 int offline_record(const char *path, const char *gate_id, const char *barcode) {
     if (!path || !gate_id || strlen(gate_id) > 63 || strpbrk(gate_id, " \t\r\n") || !barcode ||
         strlen(barcode) > GATE_BARCODE_MAX)
@@ -53,31 +56,19 @@ int offline_record(const char *path, const char *gate_id, const char *barcode) {
     int length = snprintf(line, sizeof line, "%s %s %s\n", id, gate_id, barcode);
     if (length <= 0 || (size_t)length >= sizeof line)
         return -1;
-    int created = 0;
-    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_APPEND | O_CLOEXEC, 0600);
-    if (fd >= 0)
-        created = 1;
-    else if (errno == EEXIST)
-        fd = open(path, O_WRONLY | O_APPEND | O_CLOEXEC);
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
     if (fd < 0)
         return -1;
     int failed = write_all(fd, line, (size_t)length) != 0 || fsync(fd) != 0;
     if (close(fd) != 0)
         failed = 1;
-    if (created && !failed) {
-        const char *slash = strrchr(path, '/');
-        size_t length = slash ? (size_t)(slash - path) : 0;
-        char *parent = length ? strndup(path, length) : strdup(".");
-        if (!parent)
-            return -1;
-        int directory = open(parent, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-        free(parent);
-        if (directory < 0)
-            return -1;
-        if (fsync(directory) != 0)
+    /* The log may be new, from this call or from a run that stopped before syncing the
+       directory, so the directory is synced until one sync succeeds. */
+    if (!failed && !directory_synced) {
+        if (gate_sync_parent(path) != 0)
             failed = 1;
-        if (close(directory) != 0)
-            failed = 1;
+        else
+            directory_synced = 1;
     }
     return failed ? -1 : 0;
 }

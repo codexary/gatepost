@@ -1,5 +1,6 @@
 build/
 core*
 *.dSYM/
+__pycache__/
 lab/runtime/
 lab/data/*.gpb

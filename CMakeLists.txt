@@ -5,7 +5,7 @@ set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 add_compile_options(-Wall -Wextra -Wpedantic -Werror)
-add_library(gate STATIC libgate/tickets.c libgate/mapped.c libgate/protocol.c libgate/protocol_io.c)
+add_library(gate STATIC libgate/tickets.c libgate/mapped.c libgate/protocol.c libgate/protocol_io.c libgate/durable.c)
 target_include_directories(gate PUBLIC libgate)
 find_package(PkgConfig QUIET)
 if(PkgConfig_FOUND)
@@ -68,7 +68,7 @@ foreach(target gate-hub gate-hub-test)
 endforeach()
 add_executable(hub-sync gate-hub/sync_cli.c gate-hub/sync.c gate-hub/prometheus.c)
 target_include_directories(hub-sync PRIVATE gate-hub libgate)
-target_link_libraries(hub-sync PRIVATE CURL::libcurl ${OPENSSL_CRYPTO_LIBRARY} Threads::Threads)
+target_link_libraries(hub-sync PRIVATE gate CURL::libcurl ${OPENSSL_CRYPTO_LIBRARY} Threads::Threads)
 add_executable(test_admission tests/test_admission.c gate-hub/admission.c)
 target_include_directories(test_admission PRIVATE gate-hub libgate)
 target_link_libraries(test_admission PRIVATE Threads::Threads)
@@ -147,4 +147,12 @@ add_test(NAME offline_reports COMMAND ${Python3_EXECUTABLE}
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_test(NAME offline_fsync COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_SOURCE_DIR}/tests/test_offline_fsync.py $<TARGET_FILE:gated>)
+  add_test(NAME report_fsync COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_SOURCE_DIR}/tests/test_report_fsync.py $<TARGET_FILE:gate-hub>)
+  add_test(NAME alert_state_fsync COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_SOURCE_DIR}/tests/test_alert_state_fsync.py $<TARGET_FILE:gate-hub>)
+  add_test(NAME ticket_install_fsync COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_SOURCE_DIR}/tests/test_ticket_install_fsync.py $<TARGET_FILE:gated>)
+  add_test(NAME hub_sync_fsync COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_SOURCE_DIR}/tests/test_hub_sync_fsync.py $<TARGET_FILE:hub-sync>)
 endif()

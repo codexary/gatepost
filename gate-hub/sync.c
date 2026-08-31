@@ -1,9 +1,11 @@
 #define _POSIX_C_SOURCE 200809L
 #include "sync.h"
+#include "durable.h"
 #include "log.h"
 #include "prometheus.h"
 #include <curl/curl.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <openssl/evp.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -23,12 +25,38 @@ typedef struct {
     int range_ok;
     char etag[100];
 } transfer;
+/* Replace the ETag file whole: after a power loss it holds the old ETag or the new one. */
 static int save_etag(const char *path, const char *etag) {
-    FILE *file = fopen(path, "w");
-    if (!file)
+    char temporary[600];
+    if (snprintf(temporary, sizeof temporary, "%s.tmpXXXXXX", path) >= (int)sizeof temporary)
         return -1;
-    int failed = fprintf(file, "%s\n", etag) < 0 || fflush(file) != 0 || fsync(fileno(file)) != 0;
+    int fd = mkstemp(temporary);
+    if (fd < 0)
+        return -1;
+    FILE *file = fdopen(fd, "w");
+    if (!file) {
+        (void)close(fd);
+        (void)unlink(temporary);
+        return -1;
+    }
+    int failed = fprintf(file, "%s\n", etag) < 0 || fflush(file) != 0 || fsync(fd) != 0;
     if (fclose(file) != 0)
+        failed = 1;
+    if (!failed && rename(temporary, path) != 0)
+        failed = 1;
+    if (failed) {
+        (void)unlink(temporary);
+        return -1;
+    }
+    return gate_sync_parent(path);
+}
+/* Flush a downloaded file to disk before it is renamed into place. */
+static int sync_file(const char *path) {
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    int failed = fsync(fd) != 0;
+    if (close(fd) != 0)
         failed = 1;
     return failed ? -1 : 0;
 }
@@ -194,7 +222,7 @@ int hub_sync_once(const char *url, const char *output) {
         }
         if (rc == CURLE_OK && (status == 200 || (status == 206 && state.range_ok)) &&
             digest_matches(part, etag)) {
-            if (rename(part, output) != 0)
+            if (sync_file(part) != 0 || rename(part, output) != 0 || gate_sync_parent(output) != 0)
                 break;
             result = 0;
             break;

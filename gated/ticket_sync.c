@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "ticket_sync.h"
+#include "../libgate/durable.h"
 #include "../libgate/log.h"
 #include <curl/curl.h>
 #include <errno.h>
@@ -223,6 +224,10 @@ static int fetch_tickets(const char *url, const char *path) {
     }
     if (had_old)
         unlink(backup);
+    /* If a power loss undoes either rename, the ETag check at the next start drops the ETag
+       and the list is fetched again, so a failed sync is logged, not returned. */
+    if (gate_sync_parent(path) != 0)
+        gate_log_errno("ticket_directory_sync");
     curl_slist_free_all(headers);
     curl_easy_cleanup(curl);
     return bad ? -1 : 1;
