@@ -1,7 +1,7 @@
 Linux 6.8.0-151-generic aarch64
-loss=0% window=1 delivered=100 retransmissions=0 elapsed_ms=2273 reports_per_sec=43.99
-loss=0% window=8 delivered=100 retransmissions=0 elapsed_ms=312 reports_per_sec=320.51
-loss=5% window=1 delivered=100 retransmissions=4 elapsed_ms=3137 reports_per_sec=31.88
-loss=5% window=8 delivered=100 retransmissions=24 elapsed_ms=909 reports_per_sec=110.01
-loss=20% window=1 delivered=100 retransmissions=24 elapsed_ms=7198 reports_per_sec=13.89
-loss=20% window=8 delivered=100 retransmissions=91 elapsed_ms=2816 reports_per_sec=35.51
+loss=0% window=1 delivered=100 retransmissions=0 elapsed_ms=2236 reports_per_sec=44.72
+loss=0% window=8 delivered=100 retransmissions=0 elapsed_ms=302 reports_per_sec=331.13
+loss=5% window=1 delivered=100 retransmissions=8 elapsed_ms=3934 reports_per_sec=25.42
+loss=5% window=8 delivered=100 retransmissions=32 elapsed_ms=1156 reports_per_sec=86.51
+loss=20% window=1 delivered=100 retransmissions=16 elapsed_ms=5580 reports_per_sec=17.92
+loss=20% window=8 delivered=100 retransmissions=126 elapsed_ms=3844 reports_per_sec=26.01
