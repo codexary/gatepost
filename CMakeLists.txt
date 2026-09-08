@@ -156,3 +156,5 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_test(NAME hub_sync_fsync COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_SOURCE_DIR}/tests/test_hub_sync_fsync.py $<TARGET_FILE:hub-sync>)
 endif()
+add_test(NAME status_deadline COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/tests/test_status_deadline.py $<TARGET_FILE:gate-hub>)
