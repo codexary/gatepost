@@ -15,10 +15,41 @@
 #include <strings.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
+enum { STATUS_STEP_MS = 2000, STATUS_CONNECTION_MS = 10000 };
 static const char *ticket_path;
+/* The status thread serves one connection at a time; this is that connection's deadline. */
+static _Thread_local long long connection_deadline_ms;
+static _Thread_local bool connection_timed_out;
+static long long now_ms(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+/* Before every recv and send: wait at most one step, and never past the connection deadline. */
+static int arm_deadline(int fd) {
+    long long remaining = connection_deadline_ms - now_ms();
+    if (remaining <= 0) {
+        connection_timed_out = true;
+        return -1;
+    }
+    if (remaining > STATUS_STEP_MS)
+        remaining = STATUS_STEP_MS;
+    struct timeval timeout = {.tv_sec = (time_t)(remaining / 1000),
+                              .tv_usec = (suseconds_t)(remaining % 1000 * 1000)};
+    return setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout) == 0 &&
+                   setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout) == 0
+               ? 0
+               : -1;
+}
+static bool timed_out(void) {
+    if (errno == EAGAIN || errno == EWOULDBLOCK)
+        connection_timed_out = true;
+    return connection_timed_out;
+}
 static atomic_uint legacy_connections;
 static atomic_uint offline_duplicates;
 void status_set_duplicates(unsigned count) { atomic_store(&offline_duplicates, count); }
@@ -49,9 +80,13 @@ static bool host_allowed(const char *value) {
 static int write_full(int fd, const void *data, size_t length) {
     const char *cursor = data;
     while (length) {
+        if (arm_deadline(fd) != 0)
+            return -1;
         ssize_t count = send(fd, cursor, length, MSG_NOSIGNAL);
         if (count < 0 && errno == EINTR)
             continue;
+        if (count < 0)
+            (void)timed_out();
         if (count <= 0)
             return -1;
         cursor += count;
@@ -227,9 +262,13 @@ static void serve_status(int fd) {
     char request[2048] = {0};
     size_t used = 0;
     while (used + 1 < sizeof request) {
+        if (arm_deadline(fd) != 0)
+            return;
         ssize_t n = recv(fd, request + used, sizeof request - used - 1, 0);
         if (n < 0 && errno == EINTR)
             continue;
+        if (n < 0)
+            (void)timed_out();
         if (n <= 0)
             return;
         used += (size_t)n;
@@ -323,7 +362,19 @@ static void *status_loop(void *unused) {
                 continue;
             break;
         }
+        long long started = now_ms();
+        connection_deadline_ms = started + STATUS_CONNECTION_MS;
+        connection_timed_out = false;
         serve_status(fd);
+        if (connection_timed_out) {
+            struct sockaddr_in peer = {0};
+            socklen_t length = sizeof peer;
+            char address[INET_ADDRSTRLEN] = "unknown";
+            if (getpeername(fd, (struct sockaddr *)&peer, &length) == 0)
+                (void)inet_ntop(AF_INET, &peer.sin_addr, address, sizeof address);
+            gate_log("WARN", "status_client", "state=timeout peer=%s held_ms=%lld", address,
+                     now_ms() - started);
+        }
         if (close(fd) != 0)
             perror("status close");
     }
