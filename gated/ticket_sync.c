@@ -217,7 +217,7 @@ static int fetch_tickets(const char *url, const char *path) {
     if (rename_fault || rename(meta_temp, meta_path) != 0) {
         int restored = had_old ? rename(backup, path) : unlink(path);
         if (restored != 0)
-            perror("restore ticket list");
+            gate_log_errno("ticket_restore");
         unlink(backup);
         unlink(meta_temp);
         goto fail;

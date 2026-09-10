@@ -376,10 +376,10 @@ static void *status_loop(void *unused) {
                      now_ms() - started);
         }
         if (close(fd) != 0)
-            perror("status close");
+            gate_log_errno("status_close");
     }
     if (close(listener) != 0)
-        perror("status listener close");
+        gate_log_errno("status_listener_close");
     return NULL;
 }
 int status_start(const char *path) {

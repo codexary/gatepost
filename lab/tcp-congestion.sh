@@ -15,11 +15,15 @@ output=lab/captures/tcp-network/congestion.txt
   $compose exec -T router tc qdisc show dev "$iface"
   for algorithm in reno cubic; do
     printf 'algorithm=%s started_utc=%s\n' "$algorithm" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    printf '%s\n' '$ python3 /src/lab/tcp-download-server.py ALGORITHM 8082'
+    printf '$ docker compose -f lab/compose.yaml exec -T dc python3 /src/lab/tcp-download-server.py %s 8082\n' \
+      "$algorithm"
     $compose exec -T dc python3 /src/lab/tcp-download-server.py "$algorithm" 8082 &
     server=$!
     sleep 1
-    printf '%s\n' '$ curl -f --max-time 90 -o /dev/null http://10.77.30.10:8082/'
+    printf '%s\n' \
+      '$ docker compose -f lab/compose.yaml exec -T hub curl -f --max-time 90 -s -o /dev/null \' \
+      '  -w "HTTP %{http_code} bytes=%{size_download} seconds=%{time_total}\n" \' \
+      '  http://10.77.30.10:8082/' 
     $compose exec -T hub curl -f --max-time 90 -s -o /dev/null \
       -w 'HTTP %{http_code} bytes=%{size_download} seconds=%{time_total}\n' \
       http://10.77.30.10:8082/ &
