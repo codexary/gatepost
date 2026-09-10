@@ -15,7 +15,10 @@ $compose exec -T router tc qdisc add dev "$iface" root tbf rate 20mbit burst 32k
     $compose exec -T dc uname -srm
     $compose exec -T dc cat /proc/sys/net/ipv4/tcp_available_congestion_control
     $compose exec -T router tc qdisc show dev "$iface"
-    $compose exec -T hub sh -c 'curl -f --max-time 90 -s -o /dev/null -w "HTTP %{http_code} bytes=%{size_download} seconds=%{time_total}\n" http://10.77.30.10:8080/tickets.gpb' &
+    $compose exec -T hub sh -c \
+        'curl -f --max-time 90 -s -o /dev/null \
+         -w "HTTP %{http_code} bytes=%{size_download} seconds=%{time_total}\n" \
+         http://10.77.30.10:8080/tickets.gpb' &
     download=$!
     for sample in 1 2 3 4 5 6; do
         sleep 1

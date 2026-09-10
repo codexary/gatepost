@@ -535,11 +535,11 @@ int main(int argc, char **argv) {
         goto finish;
     }
     if (getenv("GATEPOST_STATUS") && status_start(argv[1]) != 0) {
-        perror("status_start");
+        gate_log_errno("status_start");
         goto finish;
     }
     if (getenv("GATEPOST_SYNC") && hub_sync_start() != 0) {
-        perror("hub_sync_start");
+        gate_log_errno("hub_sync_start");
         goto finish;
     }
     if (getenv("GATEPOST_DC_PROBE") && dc_probe_start() != 0) {
