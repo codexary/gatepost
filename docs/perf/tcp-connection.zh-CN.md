@@ -12,6 +12,14 @@
 
 Hub 在绑定监听 socket 前设置 `SO_REUSEADDR`。重启实验建立连接、发送非法请求、关闭连接，并立即在同一端口重启 hub。接着在实验自己的普通监听 socket 上重复两次重启：这一端先关闭连接，所以停在 `TIME_WAIT`。前后两个监听 socket 都不设 `SO_REUSEADDR` 时，新的绑不上这个端口（`EADDRINUSE`）；都设了就可以。旧的那个也得设，因为留在 `TIME_WAIT` 的连接沿用接收它的监听 socket 的设置。结果见 `restart.txt`。
 
+## 空闲连接上消失的对端
+
+`lab/tcp-keepalive.py` 用的是实验自己在 hub 上开的监听端口（7900），不是 hub 的监听端口：hub 的连接靠期限来限制。它先打印内核的保活默认值，再在接受的 socket 上设 `TCP_KEEPIDLE=2`、`TCP_KEEPINTVL=1`、`TCP_KEEPCNT=3`，用 `iptables` 切断 gate1 这一侧的空闲连接，每半秒在 hub 上取一次 `ss -tio`。`keepalive.txt` 记录保活计时器、探测次数和连接关闭所需时间。预期在切断后约五秒发现：空闲两秒，再每秒一次、共三次探测。按内核默认值，第一次探测要等两个小时。
+
+## 不再读取的接收方
+
+`lab/tcp-zero-window.sh` 在 hub 的回环上连起实验自己的两个 socket（7901 端口）：接收方缓冲只有 4096 字节且从不读取，发送方一直写。`zero-window.pcap` 和 `zero-window.txt` 保存抓包及 `tshark` 解码，可核对通告窗口降为零和发送方的窗口探测包。`tshark` 将这些回退一个序号的包标作 “TCP Keep-Alive”；结合发送端的 persist 计时器，可以判断它们是窗口探测。只要接收方还回应，探测就一直继续，所以一个连着却不读的对端会一直拖住发送方，直到应用自己放弃。零窗口表示接收方施加背压，单凭它不能判定丢包。
+
 ## 拥塞链路
 
-场馆路由器的 `tc` 令牌桶将数据中心链路限制在 20 Mbit/s。`cwnd.txt` 记录票务文件下载时发送端的 `ss -ti` 样本。这次实验里启用的拥塞算法只有 `reno` 和 `cubic`（`tcp_available_congestion_control`）。这些样本展示该限速条件下的单次 CUBIC 行为，不构成性能对比。
+场馆路由器的 `tc` 令牌桶将数据中心链路限制在 20 Mbit/s。`congestion.txt` 在同一条限速 20 Mbit/s 的链路上分别完成 Reno 和 CUBIC 下载，记录每秒的发送方 `ss -ti` 拥塞窗口、完整传输的字节数和耗时，并附内核、机器与 UTC 时间戳。这次实验里启用的拥塞算法只有 `reno` 和 `cubic`（`tcp_available_congestion_control`），实验就比较这两种。
