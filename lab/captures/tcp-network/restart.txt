@@ -1,7 +1,7 @@
 Linux 6.8.0-151-generic aarch64
-listening=0.0.0.0:60581 mode=pool workers=8 queue=64
+listening=0.0.0.0:47281 mode=pool workers=8 queue=64
 TIME_WAIT for listener: True
-listening=0.0.0.0:60581 mode=pool workers=8 queue=64
+listening=0.0.0.0:47281 mode=pool workers=8 queue=64
 immediate restart: success
 plain listener restart reuse=0: EADDRINUSE
 plain listener restart reuse=1: success

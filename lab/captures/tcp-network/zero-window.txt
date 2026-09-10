@@ -1,0 +1,31 @@
+Linux 6.8.0-151-generic aarch64
+$ docker compose -f lab/compose.yaml exec -T hub tcpdump -U -i lo -w /tmp/zero-window.pcap tcp port 7901
+sample=1 sender_socket
+Recv-Q Send-Q  Local Address:Port Peer Address:Port Process
+0      1787904     127.0.0.1:7901    127.0.0.1:48666 timer:(persist,493ms,1)
+	 ts sack cubic wscale:0,7 rto:206 backoff:2 rtt:5.516/11.017 mss:2048 pmtu:65535 rcvmss:536 advmss:65483 cwnd:10 bytes_sent:4096 bytes_acked:4096 segs_out:4 segs_in:5 data_segs_out:2 send 29.7Mbps lastsnd:1004 lastrcv:1004 lastack:747 pacing_rate 59.4Mbps delivery_rate 1.26Gbps delivered:3 app_limited busy:1004ms rwnd_limited:1004ms(100.0%) rcv_space:65483 rcv_ssthresh:65483 notsent:1787904 minrtt:0.009
+sample=2 sender_socket
+Recv-Q Send-Q  Local Address:Port Peer Address:Port Process
+0      1787904     127.0.0.1:7901    127.0.0.1:48666 timer:(persist,1.175ms,0)
+	 ts sack cubic wscale:0,7 rto:206 backoff:3 rtt:5.516/11.017 mss:2048 pmtu:65535 rcvmss:536 advmss:65483 cwnd:10 bytes_sent:4096 bytes_acked:4096 segs_out:5 segs_in:6 data_segs_out:2 send 29.7Mbps lastsnd:2009 lastrcv:2009 lastack:473 pacing_rate 59.4Mbps delivery_rate 1.26Gbps delivered:3 app_limited busy:2009ms rwnd_limited:2009ms(100.0%) rcv_space:65483 rcv_ssthresh:65483 notsent:1787904 minrtt:0.009
+sample=3 sender_socket
+Recv-Q Send-Q  Local Address:Port Peer Address:Port Process
+0      1787904     127.0.0.1:7901    127.0.0.1:48666 timer:(persist,160ms,0)
+	 ts sack cubic wscale:0,7 rto:206 backoff:3 rtt:5.516/11.017 mss:2048 pmtu:65535 rcvmss:536 advmss:65483 cwnd:10 bytes_sent:4096 bytes_acked:4096 segs_out:5 segs_in:6 data_segs_out:2 send 29.7Mbps lastsnd:3024 lastrcv:3024 lastack:1488 pacing_rate 59.4Mbps delivery_rate 1.26Gbps delivered:3 app_limited busy:3024ms rwnd_limited:3024ms(100.0%) rcv_space:65483 rcv_ssthresh:65483 notsent:1787904 minrtt:0.009
+sample=4 sender_socket
+Recv-Q Send-Q  Local Address:Port Peer Address:Port Process
+0      1787904     127.0.0.1:7901    127.0.0.1:48666 timer:(persist,2.471ms,0)
+	 ts sack cubic wscale:0,7 rto:206 backoff:4 rtt:5.516/11.017 mss:2048 pmtu:65535 rcvmss:536 advmss:65483 cwnd:10 bytes_sent:4096 bytes_acked:4096 segs_out:6 segs_in:7 data_segs_out:2 send 29.7Mbps lastsnd:4030 lastrcv:4030 lastack:825 pacing_rate 59.4Mbps delivery_rate 1.26Gbps delivered:3 app_limited busy:4030ms rwnd_limited:4030ms(100.0%) rcv_space:65483 rcv_ssthresh:65483 notsent:1787904 minrtt:0.009
+sample=5 sender_socket
+Recv-Q Send-Q  Local Address:Port Peer Address:Port Process
+0      1787904     127.0.0.1:7901    127.0.0.1:48666 timer:(persist,1.469ms,0)
+	 ts sack cubic wscale:0,7 rto:206 backoff:4 rtt:5.516/11.017 mss:2048 pmtu:65535 rcvmss:536 advmss:65483 cwnd:10 bytes_sent:4096 bytes_acked:4096 segs_out:6 segs_in:7 data_segs_out:2 send 29.7Mbps lastsnd:5032 lastrcv:5032 lastack:1827 pacing_rate 59.4Mbps delivery_rate 1.26Gbps delivered:3 app_limited busy:5032ms rwnd_limited:5032ms(100.0%) rcv_space:65483 rcv_ssthresh:65483 notsent:1787904 minrtt:0.009
+$ tshark -r zero-window.pcap -Y tcp.analysis.zero_window or tcp.analysis.keep_alive
+Sep 10, 2026 06:00:09.726208000 UTC	127.0.0.1	48666	127.0.0.1	7901	0	[TCP ZeroWindow] 48666 → 7901 [ACK] Seq=1 Ack=4097 Win=0 Len=0 TSval=1442046564 TSecr=1673774376
+Sep 10, 2026 06:00:09.939244000 UTC	127.0.0.1	7901	127.0.0.1	48666	512	[TCP Keep-Alive] 7901 → 48666 [ACK] Seq=4096 Ack=1 Win=65536 Len=0 TSval=1673774633 TSecr=1442046564
+Sep 10, 2026 06:00:09.939251000 UTC	127.0.0.1	48666	127.0.0.1	7901	0	[TCP ZeroWindow] 48666 → 7901 [ACK] Seq=1 Ack=4097 Win=0 Len=0 TSval=1442046777 TSecr=1673774376
+Sep 10, 2026 06:00:10.355240000 UTC	127.0.0.1	7901	127.0.0.1	48666	512	[TCP Keep-Alive] 7901 → 48666 [ACK] Seq=4096 Ack=1 Win=65536 Len=0 TSval=1673775049 TSecr=1442046777
+Sep 10, 2026 06:00:11.218195000 UTC	127.0.0.1	7901	127.0.0.1	48666	512	[TCP Keep-Alive] 7901 → 48666 [ACK] Seq=4096 Ack=1 Win=65536 Len=0 TSval=1673775912 TSecr=1442046777
+Sep 10, 2026 06:00:11.218198000 UTC	127.0.0.1	48666	127.0.0.1	7901	0	[TCP ZeroWindow] 48666 → 7901 [ACK] Seq=1 Ack=4097 Win=0 Len=0 TSval=1442048056 TSecr=1673774376
+Sep 10, 2026 06:00:12.887343000 UTC	127.0.0.1	7901	127.0.0.1	48666	512	[TCP Keep-Alive] 7901 → 48666 [ACK] Seq=4096 Ack=1 Win=65536 Len=0 TSval=1673777581 TSecr=1442048056
+Sep 10, 2026 06:00:12.887354000 UTC	127.0.0.1	48666	127.0.0.1	7901	0	[TCP ZeroWindow] 48666 → 7901 [ACK] Seq=1 Ack=4097 Win=0 Len=0 TSval=1442049725 TSecr=1673774376

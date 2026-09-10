@@ -1,0 +1,56 @@
+$ docker compose -f lab/compose.yaml exec -T hub uname -m
+machine=aarch64
+$ docker compose -f lab/compose.yaml exec -T hub uname -r
+kernel=6.8.0-151-generic
+$ docker compose -f lab/compose.yaml exec -T hub sh -c 'cd /proc/sys/net/ipv4 && echo time=$(cat tcp_keepalive_time) intvl=$(cat tcp_keepalive_intvl) probes=$(cat tcp_keepalive_probes)'
+kernel defaults time=7200 intvl=75 probes=9
+this drill sets TCP_KEEPIDLE=2 TCP_KEEPINTVL=1 TCP_KEEPCNT=3 on its own socket
+$ docker compose -f lab/compose.yaml exec -T hub python3 -u -c 'import socket; l=socket.socket(); l.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); l.bind(('"'"'0.0.0.0'"'"',7900)); l.listen(); print('"'"'listening'"'"',flush=True); s,_=l.accept(); s.setsockopt(socket.SOL_SOCKET,socket.SO_KEEPALIVE,1); s.setsockopt(socket.IPPROTO_TCP,socket.TCP_KEEPIDLE,2); s.setsockopt(socket.IPPROTO_TCP,socket.TCP_KEEPINTVL,1); s.setsockopt(socket.IPPROTO_TCP,socket.TCP_KEEPCNT,3); print('"'"'accepted'"'"',flush=True)
+try: s.recv(1)
+except OSError as e: print('"'"'server recv:'"'"', e.strerror, flush=True)'
+$ docker compose -f lab/compose.yaml exec -T gate1 python3 -u -c 'import socket,time; s=socket.create_connection(('"'"'10.77.20.10'"'"',7900)); print(s.getsockname()[1],flush=True); time.sleep(30)'
+gate_ephemeral_port=47804 connected_at=2026-09-10T06:00:08.855+00:00
+$ docker compose -f lab/compose.yaml exec -T gate1 iptables -I OUTPUT -p tcp -d 10.77.20.10 --sport 47804 -j DROP
+network_cut_at=2026-09-10T06:00:08.892+00:00
+$ docker compose -f lab/compose.yaml exec -T hub ss -tio state established '( sport = :7900 )'
+sample=0 time=2026-09-10T06:00:08.936+00:00 elapsed_s=0.044
+0      0        10.77.20.10:7900  10.77.10.11:47804 timer:(keepalive,1.921ms,0)
+	 ts sack cubic wscale:7,7 rto:200 rtt:0.017/0.008 mss:1448 pmtu:1500 rcvmss:536 advmss:1448 cwnd:10 segs_in:2 send 6.81Gbps lastsnd:79 lastrcv:79 lastack:79 pacing_rate 13.6Gbps delivered:1 app_limited rcv_space:14480 rcv_ssthresh:64088 minrtt:0.017 snd_wnd:64256
+$ docker compose -f lab/compose.yaml exec -T hub ss -tio state established '( sport = :7900 )'
+sample=1 time=2026-09-10T06:00:09.486+00:00 elapsed_s=0.594
+0      0        10.77.20.10:7900  10.77.10.11:47804 timer:(keepalive,1.371ms,0)
+	 ts sack cubic wscale:7,7 rto:200 rtt:0.017/0.008 mss:1448 pmtu:1500 rcvmss:536 advmss:1448 cwnd:10 segs_in:2 send 6.81Gbps lastsnd:629 lastrcv:629 lastack:629 pacing_rate 13.6Gbps delivered:1 app_limited rcv_space:14480 rcv_ssthresh:64088 minrtt:0.017 snd_wnd:64256
+$ docker compose -f lab/compose.yaml exec -T hub ss -tio state established '( sport = :7900 )'
+sample=2 time=2026-09-10T06:00:10.035+00:00 elapsed_s=1.143
+0      0        10.77.20.10:7900  10.77.10.11:47804 timer:(keepalive,822ms,0)
+	 ts sack cubic wscale:7,7 rto:200 rtt:0.017/0.008 mss:1448 pmtu:1500 rcvmss:536 advmss:1448 cwnd:10 segs_in:2 send 6.81Gbps lastsnd:1178 lastrcv:1178 lastack:1178 pacing_rate 13.6Gbps delivered:1 app_limited rcv_space:14480 rcv_ssthresh:64088 minrtt:0.017 snd_wnd:64256
+$ docker compose -f lab/compose.yaml exec -T hub ss -tio state established '( sport = :7900 )'
+sample=3 time=2026-09-10T06:00:10.611+00:00 elapsed_s=1.719
+0      0        10.77.20.10:7900  10.77.10.11:47804 timer:(keepalive,247ms,0)
+	 ts sack cubic wscale:7,7 rto:200 rtt:0.017/0.008 mss:1448 pmtu:1500 rcvmss:536 advmss:1448 cwnd:10 segs_in:2 send 6.81Gbps lastsnd:1753 lastrcv:1753 lastack:1753 pacing_rate 13.6Gbps delivered:1 app_limited rcv_space:14480 rcv_ssthresh:64088 minrtt:0.017 snd_wnd:64256
+$ docker compose -f lab/compose.yaml exec -T hub ss -tio state established '( sport = :7900 )'
+sample=4 time=2026-09-10T06:00:11.171+00:00 elapsed_s=2.279
+0      0        10.77.20.10:7900  10.77.10.11:47804 timer:(keepalive,741ms,1)
+	 ts sack cubic wscale:7,7 rto:200 rtt:0.017/0.008 mss:1448 pmtu:1500 rcvmss:536 advmss:1448 cwnd:10 segs_out:1 segs_in:2 send 6.81Gbps lastsnd:2313 lastrcv:2313 lastack:2313 pacing_rate 13.6Gbps delivered:1 app_limited rcv_space:14480 rcv_ssthresh:64088 minrtt:0.017 snd_wnd:64256
+$ docker compose -f lab/compose.yaml exec -T hub ss -tio state established '( sport = :7900 )'
+sample=5 time=2026-09-10T06:00:11.746+00:00 elapsed_s=2.854
+0      0        10.77.20.10:7900  10.77.10.11:47804 timer:(keepalive,165ms,1)
+	 ts sack cubic wscale:7,7 rto:200 rtt:0.017/0.008 mss:1448 pmtu:1500 rcvmss:536 advmss:1448 cwnd:10 segs_out:1 segs_in:2 send 6.81Gbps lastsnd:2889 lastrcv:2889 lastack:2889 pacing_rate 13.6Gbps delivered:1 app_limited rcv_space:14480 rcv_ssthresh:64088 minrtt:0.017 snd_wnd:64256
+$ docker compose -f lab/compose.yaml exec -T hub ss -tio state established '( sport = :7900 )'
+sample=6 time=2026-09-10T06:00:12.314+00:00 elapsed_s=3.422
+0      0        10.77.20.10:7900  10.77.10.11:47804 timer:(keepalive,620ms,2)
+	 ts sack cubic wscale:7,7 rto:200 rtt:0.017/0.008 mss:1448 pmtu:1500 rcvmss:536 advmss:1448 cwnd:10 segs_out:2 segs_in:2 send 6.81Gbps lastsnd:3457 lastrcv:3457 lastack:3457 pacing_rate 13.6Gbps delivered:1 app_limited rcv_space:14480 rcv_ssthresh:64088 minrtt:0.017 snd_wnd:64256
+$ docker compose -f lab/compose.yaml exec -T hub ss -tio state established '( sport = :7900 )'
+sample=7 time=2026-09-10T06:00:12.861+00:00 elapsed_s=3.969
+0      0        10.77.20.10:7900  10.77.10.11:47804 timer:(keepalive,073ms,2)
+	 ts sack cubic wscale:7,7 rto:200 rtt:0.017/0.008 mss:1448 pmtu:1500 rcvmss:536 advmss:1448 cwnd:10 segs_out:2 segs_in:2 send 6.81Gbps lastsnd:4004 lastrcv:4004 lastack:4004 pacing_rate 13.6Gbps delivered:1 app_limited rcv_space:14480 rcv_ssthresh:64088 minrtt:0.017 snd_wnd:64256
+$ docker compose -f lab/compose.yaml exec -T hub ss -tio state established '( sport = :7900 )'
+sample=8 time=2026-09-10T06:00:13.433+00:00 elapsed_s=4.541
+0      0        10.77.20.10:7900  10.77.10.11:47804 timer:(keepalive,533ms,3)
+	 ts sack cubic wscale:7,7 rto:200 rtt:0.017/0.008 mss:1448 pmtu:1500 rcvmss:536 advmss:1448 cwnd:10 segs_out:3 segs_in:2 send 6.81Gbps lastsnd:4575 lastrcv:4575 lastack:4575 pacing_rate 13.6Gbps delivered:1 app_limited rcv_space:14480 rcv_ssthresh:64088 minrtt:0.017 snd_wnd:64256
+$ docker compose -f lab/compose.yaml exec -T hub ss -tio state established '( sport = :7900 )'
+sample=9 time=2026-09-10T06:00:13.989+00:00 elapsed_s=5.097
+connection=closed
+closed_after_s=5.097 expected_about_s=5
+server recv: Connection timed out
+$ docker compose -f lab/compose.yaml exec -T gate1 iptables -D OUTPUT -p tcp -d 10.77.20.10 --sport 47804 -j DROP
