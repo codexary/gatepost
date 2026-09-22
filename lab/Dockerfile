@@ -1,6 +1,7 @@
 FROM gatepost-build:current
 RUN apt-get update && apt-get install -y --no-install-recommends \
     iptables \
+    iputils-arping \
     dnsmasq \
     libcurl4-openssl-dev \
     libssl-dev \

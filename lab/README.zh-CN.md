@@ -15,6 +15,8 @@ flowchart LR
 
 hub 还在闸机网段使用 `10.77.10.10`，供 UDP 测量使用；闸机通过路由器连接 `10.77.20.10` 的 TCP 服务。Compose 在路由器上设置 `net.ipv4.ip_forward=1`；路由器命令读取并打印 `/proc/sys/net/ipv4/ip_forward`，核对生效值。闸机经 `.10.2` 路由到场馆网段，hub 直接到达闸机网段，经 `.20.2` 路由到数据中心网段。
 
+实验环境启动后，运行 `sh lab/address-conflict.sh`，让笔记本接入闸机网段并占用 gate1 的地址，检查 gate1 的状态及其与 hub 之间的通信路径。
+
 ## DNS
 
 `dnsmasq` 位于 `10.77.20.53`，以五秒的本地 TTL 提供场馆名字和 `api.elsworne.example` 的解析，其他名字转发到 Docker 内置 resolver。运行 `sh lab/dns-queries.sh` 记录本地及转发应答。运行 `sh lab/dns-address-change.sh`，把 API A 记录从 `.30.10` 改为 `.30.11`，重新加载 dnsmasq，并停止旧 stub；脚本随后最多等 15 秒，要求 hub 记录 `event=dc_link state=connected address=10.77.30.11 previous=10.77.30.10`，否则以失败退出。hub 在五秒后及连接失败时重新解析。`getaddrinfo` 不返回 TTL，所以代码中的五秒缓存设置与实验 resolver 一致。hub 依次尝试解析返回的每个 IPv4 地址。解析失败时，最多再用上次可用的地址 30 秒，然后以 `ERROR` 级别记录 `event=dc_dns state=failed reason=stale_expired`，停止使用这些地址，直到解析恢复。运行 `sh lab/dns-failure.sh` 测试这个路径。

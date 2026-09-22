@@ -15,6 +15,8 @@ flowchart LR
 
 The hub also has `10.77.10.10` on the gate segment for the UDP measurement; gates reach its TCP service at `10.77.20.10` through the router. Compose sets `net.ipv4.ip_forward=1` on the router; its command prints `/proc/sys/net/ipv4/ip_forward` to check the applied value. Each gate routes the venue prefix through `.10.2`; the hub reaches the gate segment directly and routes the data-centre prefix through `.20.2`.
 
+With the lab running, `sh lab/address-conflict.sh` has a laptop on the gates segment take gate1's address and checks gate1 and its path to the hub.
+
 ## DNS
 
 `dnsmasq` at `10.77.20.53` serves venue names and `api.elsworne.example` with a five-second local TTL. Other names are forwarded to Docker's embedded resolver. Run `sh lab/dns-queries.sh` to record local and forwarded answers. Run `sh lab/dns-address-change.sh` to move the API A record from `.30.10` to `.30.11`, reload dnsmasq, and stop the old stub; the script then waits up to 15 seconds for the hub to log `event=dc_link state=connected address=10.77.30.11 previous=10.77.30.10` and fails if it does not. The hub re-resolves after five seconds and on connection failure. Since `getaddrinfo` does not return TTL, the five-second cache setting matches the lab resolver. The hub tries every returned IPv4 address. When a lookup fails it keeps the last good addresses for at most 30 seconds, then logs `event=dc_dns state=failed reason=stale_expired` at `ERROR` and stops using them until a lookup succeeds. Run `sh lab/dns-failure.sh` to exercise this path.

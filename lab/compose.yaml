@@ -78,6 +78,12 @@ services:
     cap_add: [NET_ADMIN]
     networks:
       gates: {ipv4_address: 10.77.10.12}
+  staff-laptop:
+    image: gatepost-venue:local
+    cap_add: [NET_ADMIN]
+    command: ["sh", "-c", "ip route add 10.77.10.0/24 via 10.77.20.2; sleep infinity"]
+    networks:
+      venue: {ipv4_address: 10.77.20.30}
   dns:
     image: gatepost-venue:local
     command:
