@@ -13,6 +13,7 @@ services:
       - >-
         cat /proc/sys/net/ipv4/ip_forward;
         iptables -P FORWARD ACCEPT;
+        iptables -A FORWARD -s 10.77.40.0/27 -d 10.77.0.0/16 -j DROP;
         sleep infinity
     cap_add: [NET_ADMIN]
     sysctls: {net.ipv4.ip_forward: "1"}
@@ -20,6 +21,7 @@ services:
       gates: {ipv4_address: 10.77.10.2}
       venue: {ipv4_address: 10.77.20.2}
       datacentre: {ipv4_address: 10.77.30.2}
+      guest: {ipv4_address: 10.77.40.2}
   hub:
     <<: *app
     environment:
@@ -43,6 +45,7 @@ services:
         printf 'nameserver 10.77.20.53\noptions timeout:1 attempts:1\n' > /etc/resolv.conf;
         ip route add 10.77.10.0/24 via 10.77.20.2;
         ip route add 10.77.30.0/24 via 10.77.20.2;
+        ip route add 10.77.40.0/27 via 10.77.20.2;
         /src/build/debug/udp_scan server &
         exec /src/build/debug/gate-hub /src/lab/tickets.txt 7000 pool
     cap_add: [NET_ADMIN]
@@ -50,6 +53,7 @@ services:
       venue: {ipv4_address: 10.77.20.10}
   gate1:
     <<: *app
+    depends_on: [dhcp]
     stdin_open: true
     environment: [GATEPOST_OFFLINE_FILE=/var/lib/gatepost/offline.log]
     volumes: ["./runtime/gate1:/var/lib/gatepost"]
@@ -57,14 +61,18 @@ services:
       - sh
       - -c
       - >-
-        ip route add 10.77.20.0/24 via 10.77.10.2;
+        set -e;
+        ip addr flush dev eth0;
+        dhclient -4 -v -1 -pf /run/dhclient.pid -lf /run/dhclient.leases eth0;
+        ip route replace 10.77.20.0/24 via 10.77.10.2;
         exec /src/build/debug/gated --gate-id gate1 --arp-interface eth0
         --hub 10.77.20.10:7000 /src/lab/tickets.txt
     cap_add: [NET_ADMIN]
     networks:
-      gates: {ipv4_address: 10.77.10.11}
+      gates: {mac_address: '02:5e:7a:31:c4:01'}
   gate2:
     <<: *app
+    depends_on: [dhcp]
     stdin_open: true
     environment: [GATEPOST_OFFLINE_FILE=/var/lib/gatepost/offline.log]
     volumes: ["./runtime/gate2:/var/lib/gatepost"]
@@ -72,12 +80,32 @@ services:
       - sh
       - -c
       - >-
-        ip route add 10.77.20.0/24 via 10.77.10.2;
+        set -e;
+        ip addr flush dev eth0;
+        dhclient -4 -v -1 -pf /run/dhclient.pid -lf /run/dhclient.leases eth0;
+        ip route replace 10.77.20.0/24 via 10.77.10.2;
         exec /src/build/debug/gated --gate-id gate2 --arp-interface eth0
         --hub 10.77.20.10:7000 /src/lab/tickets.txt
     cap_add: [NET_ADMIN]
     networks:
-      gates: {ipv4_address: 10.77.10.12}
+      gates: {mac_address: '02:5e:7a:31:c4:02'}
+  dhcp:
+    image: gatepost-venue:local
+    command: ["dnsmasq", "--no-daemon", "--conf-file=/src/lab/dhcp.conf"]
+    cap_add: [NET_ADMIN]
+    networks:
+      gates: {ipv4_address: 10.77.10.53}
+  guest-phone:
+    image: gatepost-venue:local
+    cap_add: [NET_ADMIN]
+    command:
+      - sh
+      - -c
+      - >-
+        ip route replace default via 10.77.40.2;
+        sleep infinity
+    networks:
+      guest: {ipv4_address: 10.77.40.10}
   staff-laptop:
     image: gatepost-venue:local
     cap_add: [NET_ADMIN]
@@ -131,8 +159,10 @@ services:
       datacentre: {ipv4_address: 10.77.30.10}
 networks:
   gates:
-    ipam: {config: [{subnet: 10.77.10.0/24}]}
+    ipam: {config: [{subnet: 10.77.10.0/24, ip_range: 10.77.10.128/25}]}
   venue:
     ipam: {config: [{subnet: 10.77.20.0/24}]}
   datacentre:
     ipam: {config: [{subnet: 10.77.30.0/24}]}
+  guest:
+    ipam: {config: [{subnet: 10.77.40.0/27}]}

@@ -3,6 +3,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     iptables \
     iputils-arping \
     dnsmasq \
+    isc-dhcp-client \
     libcurl4-openssl-dev \
     libssl-dev \
     curl \
