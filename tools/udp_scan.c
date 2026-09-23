@@ -10,14 +10,7 @@
 #include <time.h>
 #include <unistd.h>
 
-enum {
-    PORT = 7001,
-    DISCOVERY = 7002,
-    LIMIT = 32,
-    SESSIONS = 64,
-    GATE_ID_SIZE = 16,
-    PACKET_SIZE = 24
-};
+enum { PORT = 7001, LIMIT = 32, SESSIONS = 64, GATE_ID_SIZE = 16, PACKET_SIZE = 24 };
 typedef struct {
     struct sockaddr_in peer;
     unsigned char gate_id[GATE_ID_SIZE];
@@ -82,31 +75,19 @@ static int bind_udp(int port) {
     return fd;
 }
 static void server(void) {
-    int fd = bind_udp(PORT), discover = bind_udp(DISCOVERY);
+    int fd = bind_udp(PORT);
     session entries[SESSIONS] = {0};
-    printf("udp server port=%d discovery=%d\n", PORT, DISCOVERY);
+    printf("udp server port=%d\n", PORT);
     fflush(stdout);
     for (;;) {
-        struct pollfd p[2] = {{.fd = fd, .events = POLLIN}, {.fd = discover, .events = POLLIN}};
-        if (poll(p, 2, -1) < 0) {
+        struct pollfd p = {.fd = fd, .events = POLLIN};
+        if (poll(&p, 1, -1) < 0) {
             if (errno == EINTR)
                 continue;
             perror("poll");
             exit(1);
         }
-        if (p[1].revents & POLLIN) {
-            unsigned char request[256];
-            struct sockaddr_in source;
-            int truncated = 0;
-            ssize_t n = receive_datagram(discover, request, sizeof request, &source, &truncated);
-            if (!truncated && n == 8 && memcmp(request, "DISCOVER", 8) == 0) {
-                const char *reply = "10.77.10.10";
-                if (sendto(discover, reply, strlen(reply), 0, (struct sockaddr *)&source,
-                           sizeof source) < 0)
-                    perror("discovery reply");
-            }
-        }
-        if (p[0].revents & POLLIN) {
+        if (p.revents & POLLIN) {
             unsigned char packet[256];
             struct sockaddr_in source;
             int truncated = 0;

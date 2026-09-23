@@ -39,6 +39,7 @@ services:
       - sh
       - -c
       - >-
+        set -e;
         printf 'nameserver 10.77.20.53\noptions timeout:1 attempts:1\n' > /etc/resolv.conf;
         ip route add 10.77.10.0/24 via 10.77.20.2;
         ip route add 10.77.30.0/24 via 10.77.20.2;
@@ -46,7 +47,6 @@ services:
         exec /src/build/debug/gate-hub /src/lab/tickets.txt 7000 pool
     cap_add: [NET_ADMIN]
     networks:
-      gates: {ipv4_address: 10.77.10.10}
       venue: {ipv4_address: 10.77.20.10}
   gate1:
     <<: *app

@@ -13,7 +13,7 @@ flowchart LR
   router --> dc[datacentre 10.77.30.10:8080]
 ```
 
-hub 还在闸机网段使用 `10.77.10.10`，供 UDP 测量使用；闸机通过路由器连接 `10.77.20.10` 的 TCP 服务。Compose 在路由器上设置 `net.ipv4.ip_forward=1`；路由器命令读取并打印 `/proc/sys/net/ipv4/ip_forward`，核对生效值。闸机经 `.10.2` 路由到场馆网段，hub 直接到达闸机网段，经 `.20.2` 路由到数据中心网段。
+hub 仅接入工作人员网段，地址为 `10.77.20.10`；闸机与 hub 之间的双向流量都经过路由器。Compose 在路由器上设置 `net.ipv4.ip_forward=1`；路由器命令读取并打印 `/proc/sys/net/ipv4/ip_forward`，核对生效值。闸机经 `.10.2` 路由到场馆网段，hub 经 `.20.2` 路由到闸机网段和数据中心网段。若任一路由添加失败，hub 的启动流程立即停止。
 
 实验环境启动后，运行 `sh lab/address-conflict.sh`，让笔记本接入闸机网段并占用 gate1 的地址，检查 gate1 的状态及其与 hub 之间的通信路径。
 

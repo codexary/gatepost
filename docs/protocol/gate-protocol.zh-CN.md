@@ -13,7 +13,7 @@
 | 8 | 4 | payload length，0–4096 |
 | 12 | 4 | request ID，响应原样返回 |
 
-类型：`1 LOOKUP` → `2 LOOKUP_REPLY`、`3 SCAN` → `4 SCAN_REPLY`、`5 CONFIG` → `6 CONFIG_REPLY`、`7 HELLO` → `8 HELLO_REPLY`、`9 REPORT` → `10 REPORT_REPLY`、`127 ERROR`。LOOKUP 和 SCAN 的 payload 是无 NUL 的 barcode 字节；响应是 `FOUND`、`MISSING`、`ACCEPT` 或 `REJECT`。CONFIG 的请求为空，响应是 `scans=N tickets=N`。HELLO 携带闸机 ID，并刷新 hub 的连接监视状态。REPORT 携带 `<scan-id> <gate-id> <barcode>`；scan ID 是持久化的 128-bit 随机值，以 32 个小写十六进制字符表示。hub 在回复 `RECORDED` 前对报告日志执行 fsync。同一 scan ID 的相同数据再次发送时得到相同回复，不产生第二条记录；该 ID 携带不同内容时收到 ERROR。hub 比较不同闸机 ID 对同一条码的离线放行，并在 `/status` 显示重复数量。扫描决定和报告使用 TCP；UDP 仅用于发现服务和场馆网络的可靠性交付测量。未知类型收到相同 request ID 的 ERROR。magic、保留位或长度非法时关闭连接。
+类型：`1 LOOKUP` → `2 LOOKUP_REPLY`、`3 SCAN` → `4 SCAN_REPLY`、`5 CONFIG` → `6 CONFIG_REPLY`、`7 HELLO` → `8 HELLO_REPLY`、`9 REPORT` → `10 REPORT_REPLY`、`127 ERROR`。LOOKUP 和 SCAN 的 payload 是无 NUL 的 barcode 字节；响应是 `FOUND`、`MISSING`、`ACCEPT` 或 `REJECT`。CONFIG 的请求为空，响应是 `scans=N tickets=N`。HELLO 携带闸机 ID，并刷新 hub 的连接监视状态。REPORT 携带 `<scan-id> <gate-id> <barcode>`；scan ID 是持久化的 128-bit 随机值，以 32 个小写十六进制字符表示。hub 在回复 `RECORDED` 前对报告日志执行 fsync。同一 scan ID 的相同数据再次发送时得到相同回复，不产生第二条记录；该 ID 携带不同内容时收到 ERROR。hub 比较不同闸机 ID 对同一条码的离线放行，并在 `/status` 显示重复数量。扫描决定和报告使用 TCP；UDP 仅用于场馆网络的可靠性交付测量。未知类型收到相同 request ID 的 ERROR。magic、保留位或长度非法时关闭连接。
 
 连接状态：connect → 读取 header → 校验长度和版本 → 读取 payload → 执行 → 发送匹配响应 → 重复；EOF 后关闭。闸机对每次扫描 RPC 使用总计 300 ms 的截止时间。hub 为每条连接缓存最近八个请求及响应。同一 ID 与相同类型、payload 的重试得到缓存响应；相同 ID 携带不同内容时收到 ERROR。重连会清空缓存。离线报告使用独立且持久的 scan ID。
 

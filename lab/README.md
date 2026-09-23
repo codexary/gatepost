@@ -13,7 +13,7 @@ flowchart LR
   router --> dc[datacentre 10.77.30.10:8080]
 ```
 
-The hub also has `10.77.10.10` on the gate segment for the UDP measurement; gates reach its TCP service at `10.77.20.10` through the router. Compose sets `net.ipv4.ip_forward=1` on the router; its command prints `/proc/sys/net/ipv4/ip_forward` to check the applied value. Each gate routes the venue prefix through `.10.2`; the hub reaches the gate segment directly and routes the data-centre prefix through `.20.2`.
+The hub is only on the staff segment at `10.77.20.10`; traffic between gates and the hub passes through the router in both directions. Compose sets `net.ipv4.ip_forward=1` on the router; its command prints `/proc/sys/net/ipv4/ip_forward` to check the applied value. Each gate routes the venue prefix through `.10.2`; the hub routes both the gate and data-centre prefixes through `.20.2`. Hub startup stops if a route cannot be added.
 
 With the lab running, `sh lab/address-conflict.sh` has a laptop on the gates segment take gate1's address and checks gate1 and its path to the hub.
 
