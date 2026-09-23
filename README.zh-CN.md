@@ -51,6 +51,8 @@ time=1775170804235739 level=INFO event=hub_link gate=south state=online
 
 `gated` 会监管读取扫描器的子进程。父进程保留票单及已使用标记，读取进程重启后不会丢失。收到 SIGCHLD、SIGHUP 或 SIGTERM 时，自唤醒管道会唤醒父进程。`READY=1` 只表明读取进程已启动且 `exec` 成功，不能证明硬件已连接。`lab/systemd/gated.service` 提供重启限制、看门狗和系统日志接入。默认情况下，`gated` 从标准输入逐行读取条码，每次扫描向标准输出写一行 `ACCEPT` 或 `REJECT`。实体扫描器可用 `--scanner tty:/dev/ttyACM0`，设备输出可用 `--outputs gpio:/dev/gpiochip0`。GPIO 引脚编号由 `GATEPOST_GPIO_GREEN`、`GATEPOST_GPIO_RED`、`GATEPOST_GPIO_RELAY`、`GATEPOST_GPIO_NET` 指定，默认为 0–3。GPIO 实现只在 CI 中编译和做类型检查；设备行为用模拟器验证，没有在实体闸机上验证过。`--scanner sim:HOST:PORT` 和 `--outputs sim:HOST:PORT` 可连接模拟器。用 `--gate-id ID` 标识闸机；`GATEPOST_SCANNER`、`GATEPOST_OUTPUTS`、`GATEPOST_GATE_ID` 是对应的环境变量。
 
+`gated --arp-interface IF` 监听指定接口上的 ARP；收到其他设备以闸机当前 IPv4 地址为发送方地址的广播 ARP 时，记录 `event=address_conflict`，因此只有收到这类广播才能发现冲突，并非持续检测，闸机也不会发送 ARP 应答或主动宣告地址来保住该地址。监听需要 `CAP_NET_RAW`（Docker 默认授予，systemd 单元仅授予这一项能力）；不传此选项就不监听，打开监听失败时记录 `event=address_watch state=unavailable`，闸机仍继续验票放行。
+
 `gate-hub TICKETS PORT per-connection|pool` 在本机监听，接受帧格式的 LOOKUP、SCAN、HELLO 和 CONFIG RPC；旧的 `LOOKUP barcode` 与 `SCAN gate-id barcode` 文本行仍暂时兼容。协议探测在 100 毫秒后截止，并关闭未发送完整前四个字节的连接。详见[闸机协议](docs/protocol/gate-protocol.zh-CN.md)。前一种运行模式为每个连接启动一个 `pthread`；`pool` 模式使用八个工作线程和最多容纳 64 个连接的队列。`gated --hub HOST:PORT` 向 `hub` 查询已知门票；不同闸机同时扫描时，以 `hub` 首次放行为准。独立进程定期解析 `hub` 地址，不占用扫描路径。查询和地址解析均在 300 毫秒后截止。无法取得回答时，闸机改用本机的已使用记录；断网期间，两台闸机可能各放行同一张票一次，后续的离线记录上报会让工作人员发现重复入场。
 
 `hub` 用 `mutex` 保护每张票的入场状态；入场性能测试另有基于原子操作 CAS 的模式。票单锁必须先于统计锁获取。统计失败会留下错误日志，但不会撤销已放行的记录，也不会改变扫描结果。`scripts/two-gates-race.py`、`scripts/admission-tsan.sh` 和 `scripts/lock-order-helgrind.sh` 可重现并检查这些并发问题。

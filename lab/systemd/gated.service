@@ -7,7 +7,7 @@ StartLimitBurst=3
 [Service]
 Type=notify
 ExecStart=/usr/local/bin/gated --scanner tty:/dev/ttyACM0 \
-  --outputs gpio:/dev/gpiochip0 --gate-id gate-1 \
+  --outputs gpio:/dev/gpiochip0 --gate-id gate-1 --arp-interface eth0 \
   /var/lib/gatepost/tickets.txt /var/log/gatepost/scans.log
 Restart=on-failure
 RestartSec=2
@@ -16,6 +16,8 @@ KillSignal=SIGTERM
 TimeoutStopSec=15
 User=gatepost
 Group=gatepost
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
 NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=/var/lib/gatepost /var/log/gatepost

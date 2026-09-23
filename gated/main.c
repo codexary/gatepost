@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
+#include "arp_watch.h"
 #include "device.h"
 #include "hub.h"
 #include "log.h"
@@ -318,7 +319,7 @@ static void backoff(unsigned int failures) {
 
 static void usage(void) {
     (void)fprintf(stderr, "usage: gated [--scanner SPEC] [--outputs SPEC] [--gate-id ID] "
-                          "[--hold-ms MS] [--hub HOST:PORT] TICKETS [LOG]\n");
+                          "[--hold-ms MS] [--hub HOST:PORT] [--arp-interface IF] TICKETS [LOG]\n");
 }
 
 int main(int argc, char **argv) {
@@ -329,6 +330,7 @@ int main(int argc, char **argv) {
     const char *gate_id = getenv("GATEPOST_GATE_ID");
     const char *hold_text = getenv("GATEPOST_HOLD_MS");
     const char *hub_text = getenv("GATEPOST_HUB");
+    const char *arp_interface = NULL;
     if (!scanner_text)
         scanner_text = "stdin";
     if (!outputs_text)
@@ -347,6 +349,8 @@ int main(int argc, char **argv) {
             hold_text = argv[++i];
         else if (!strcmp(argv[i], "--hub") && i + 1 < argc)
             hub_text = argv[++i];
+        else if (!strcmp(argv[i], "--arp-interface") && i + 1 < argc)
+            arp_interface = argv[++i];
         else if (argv[i][0] != '-' && !tickets)
             tickets = argv[i];
         else if (argv[i][0] != '-' && !log_path)
@@ -508,6 +512,14 @@ int main(int argc, char **argv) {
     }
     int ready_sent = 0;
 #endif
+    arp_watch watch = {.fd = -1};
+    if (arp_interface) {
+        if (arp_watch_open(&watch, arp_interface) != 0)
+            gate_log("WARN", "address_watch", "interface=%s state=unavailable errno=%d",
+                     arp_interface, errno);
+        else
+            gate_log("INFO", "address_watch", "interface=%s state=watching", arp_interface);
+    }
     unsigned failures = 0;
     int done = 0, error = 0;
     time_t last_link_check = 0;
@@ -532,9 +544,10 @@ int main(int argc, char **argv) {
 #endif
         int eof = 0, child_reaped = 0, child_status = 0;
         while (!eof) {
-            struct pollfd fds[2] = {{.fd = stream, .events = POLLIN | POLLHUP},
-                                    {.fd = wake[0], .events = POLLIN}};
-            int ready = poll(fds, 2, watchdog_ms);
+            struct pollfd fds[3] = {{.fd = stream, .events = POLLIN | POLLHUP},
+                                    {.fd = wake[0], .events = POLLIN},
+                                    {.fd = watch.fd, .events = POLLIN}};
+            int ready = poll(fds, watch.fd >= 0 ? 3 : 2, watchdog_ms);
 #ifdef HAVE_SYSTEMD
             struct timespec current;
             if (clock_gettime(CLOCK_MONOTONIC, &current) != 0) {
@@ -561,6 +574,10 @@ int main(int argc, char **argv) {
                 char bytes[64];
                 (void)read(wake[0], bytes, sizeof bytes);
             }
+            if (fds[2].revents & POLLIN)
+                arp_watch_read(&watch);
+            if (fds[2].revents & (POLLERR | POLLHUP | POLLNVAL))
+                arp_watch_close(&watch);
             if (reload_requested) {
                 reload_requested = 0;
                 if (binary) {
@@ -705,6 +722,7 @@ int main(int argc, char **argv) {
     (void)sd_notify(0, "STOPPING=1");
 #endif
     wake_fd = -1;
+    arp_watch_close(&watch);
     close(wake[0]);
     close(wake[1]);
     if (hub_text)

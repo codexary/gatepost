@@ -58,7 +58,7 @@ services:
       - -c
       - >-
         ip route add 10.77.20.0/24 via 10.77.10.2;
-        exec /src/build/debug/gated --gate-id gate1
+        exec /src/build/debug/gated --gate-id gate1 --arp-interface eth0
         --hub 10.77.20.10:7000 /src/lab/tickets.txt
     cap_add: [NET_ADMIN]
     networks:
@@ -73,7 +73,7 @@ services:
       - -c
       - >-
         ip route add 10.77.20.0/24 via 10.77.10.2;
-        exec /src/build/debug/gated --gate-id gate2
+        exec /src/build/debug/gated --gate-id gate2 --arp-interface eth0
         --hub 10.77.20.10:7000 /src/lab/tickets.txt
     cap_add: [NET_ADMIN]
     networks:
