@@ -17,6 +17,8 @@ The hub is only on the staff segment at `10.77.20.10`; traffic between gates and
 
 Four segments: the gates segment `10.77.10.0/24`; the staff segment `10.77.20.0/24`, for staff devices and the hub; the data-centre segment `10.77.30.0/24`; and the guest segment `10.77.40.0/27`, for vendors' and visitors' devices. The router drops everything from the guest segment to the venue's own `10.77.0.0/16` networks. Gates get `.11` and `.12` from the DHCP server at `10.77.10.53`, reserved by MAC; the dynamic pool is `.100`–`.120`, and Docker's own addresses are in `10.77.10.128/25`. A reservation does not stop a device from typing an address by hand, so other devices must stay off the gates segment; the venue's switch configuration enforces this separation and is not modelled by the lab.
 
+See the [network plan](NETWORK-PLAN.md) for segment assignments and run [`sh lab/venue-network.sh`](venue-network.sh) to record and check the network evidence.
+
 With the lab running, `sh lab/address-conflict.sh` has a laptop on the gates segment take gate1's address and checks gate1 and its path to the hub.
 
 ## DNS

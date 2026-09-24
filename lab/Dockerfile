@@ -8,6 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libssl-dev \
     curl \
     tshark \
+    traceroute \
     && rm -rf /var/lib/apt/lists/*
 COPY . /src
 RUN cmake --preset debug \

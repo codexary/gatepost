@@ -1,0 +1,38 @@
+English | [简体中文](NETWORK-PLAN.zh-CN.md)
+
+# Venue network plan
+
+| Segment / Docker network | Prefix | Router address | Devices | Who belongs there |
+| --- | --- | --- | --- | --- |
+| Gates / `gates` | `10.77.10.0/24` | `10.77.10.2` | DHCP `10.77.10.53`; gate1 `10.77.10.11`; gate2 `10.77.10.12` | Only gates, with their router and DHCP service |
+| Staff / `venue` | `10.77.20.0/24` | `10.77.20.2` | hub `10.77.20.10`; staff-laptop `10.77.20.30`; DNS `10.77.20.53`; mail `10.77.20.25` | Staff devices and the hub, with venue services |
+| Data centre / `datacentre` | `10.77.30.0/24` | `10.77.30.2` | dc `10.77.30.10`; dc2 `10.77.30.11` | Data-centre services |
+| Guest / `guest` | `10.77.40.0/27` | `10.77.40.2` | guest-phone `10.77.40.10` | Vendors' and visitors' devices |
+
+```mermaid
+flowchart LR
+  gates["Gates / gates"] <--> router[Router]
+  staff["Staff / venue"] <--> router
+  router <--> dc["Data centre / datacentre"]
+  router <--> guest["Guest / guest"]
+```
+
+The router forwards between the four segments and drops everything from the guest segment to the venue's own `10.77.0.0/16` networks; the guest phone's only gateway is the router, and the hub reaches the guest prefix through the router too, so a reply could only come back through the router and a missing reply means that rule dropped the packet. The hub is connected only to the staff segment, so traffic between gates and the hub passes through the router in both directions. Gates talk to their gateway and, through it, to the hub; they do not talk to each other. The diagram only shows which segments connect to the router; the rule above still drops guest traffic to every venue network.
+
+Gates receive reserved DHCP leases by MAC: gate1 (`02:5e:7a:31:c4:01`) gets `10.77.10.11`, and gate2 (`02:5e:7a:31:c4:02`) gets `10.77.10.12`. The dynamic pool `10.77.10.100`–`10.77.10.120` and Docker's own `10.77.10.128/25` allocation range stay apart from these reservations and from each other. A reservation cannot stop a device from entering an address by hand. The venue's switch configuration therefore keeps other devices off the gates segment; this switch configuration is not modelled in the lab. The gate daemon also logs `event=address_conflict` when it detects another MAC using its address.
+
+## Reproduce the evidence
+
+Build the base image with `./scripts/dev.sh build-image` if needed, then start the lab with `docker compose -f lab/compose.yaml up -d --build`. Run `sh lab/venue-network.sh` with the lab already running. It waits up to 30 seconds for both reserved addresses and both gate daemons, then writes and checks the following files under `lab/captures/venue-network/`. Each successful file prints `<file>: ok`; the first failed check stops the script with a one-line message and a non-zero exit status. Packet times are relative to the first packet in each capture; temporary files inside the containers are removed.
+
+- `kernel.txt`: the hub's kernel name, release and machine architecture from `uname -srm`.
+- `firewall.txt`: the router's FORWARD rules, including the drop from the guest segment to `10.77.0.0/16`.
+- `dhcp.txt`: DHCP client log lines prefixed by gate name, checking `.11` and `.12` were leased by `10.77.10.53`.
+- `arp-gateway.txt`: gate1's broadcast ARP request for its gateway, the router's MAC reply, the neighbour entry and a ping reply with TTL 64.
+- `traceroute.txt`: gate1 reaches `10.77.10.2` at hop 1 and the hub at `10.77.20.10` at hop 2.
+- `ttl.txt`: gate1's echo request to the hub with TTL 1 and the router's ICMP time-exceeded reply.
+- `port-unreachable.txt`: a connected UDP socket sends one datagram to the hub's unused port 7999 and receives `ConnectionRefusedError`.
+- `icmp.txt`: the hub's ICMP reply saying UDP port 7999 is unreachable.
+- `guest.txt`: the guest phone gets a reply from its gateway `10.77.40.2` with TTL 64, and no reply to two pings each to the hub and gate1; the router's guest rule counts exactly those four packets.
+
+Run `sh lab/address-conflict.sh` separately with the lab running: it connects a laptop to the gates segment, has it take gate1's address, and checks gate1's state and conflict log, the router's neighbour entry, and recovery after the laptop leaves.
