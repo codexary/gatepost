@@ -35,4 +35,4 @@ Build the base image with `./scripts/dev.sh build-image` if needed, then start t
 - `icmp.txt`: the hub's ICMP reply saying UDP port 7999 is unreachable.
 - `guest.txt`: the guest phone gets a reply from its gateway `10.77.40.2` with TTL 64, and no reply to two pings each to the hub and gate1; the router's guest rule counts exactly those four packets.
 
-Run `sh lab/address-conflict.sh` separately with the lab running: it connects a laptop to the gates segment, has it take gate1's address, and checks gate1's state and conflict log, the router's neighbour entry, and recovery after the laptop leaves.
+Run `sh lab/address-conflict.sh` separately with the lab running: it connects a laptop to the gates segment, has it take gate1's address, and checks gate1's state and conflict log, the router's neighbour entry, and recovery after the laptop leaves. Its output on this lab is kept in `incident.txt`.

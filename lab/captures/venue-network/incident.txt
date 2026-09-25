@@ -1,0 +1,13 @@
+route from hub to gate1: 10.77.10.11 via 10.77.20.2 dev eth0 src 10.77.20.10 (neighbour entry on router eth1)
+before: gate1 online; router eth1 entry for 10.77.10.11 is 02:5e:7a:31:c4:01
+1: router eth1 entry for 10.77.10.11 is ce:8e:0d:73:97:75 after 0.3 s: ok
+2: gate1 offline after 1.7 s: ok
+3: gate1 logged address_conflict with laptop MAC after 0.3 s: ok
+laptop stays on the gates segment for 30 s
+while the laptop stayed: router eth1 entry went back to gate1 1 times and back to the laptop 1 times (sampled about every 1.3 s)
+at unplug: router eth1 entry for 10.77.10.11 is ce:8e:0d:73:97:75 (the laptop)
+laptop unplugged; no cache is flushed
+4: router eth1 entry for 10.77.10.11 back to gate1's MAC after 14.6 s: ok
+5: gate1 online on its next scan after 14.7 s: ok
+after: router eth1 entry for 10.77.10.11: 10.77.10.11 lladdr 02:5e:7a:31:c4:01 DELAY 
+result: all checks passed

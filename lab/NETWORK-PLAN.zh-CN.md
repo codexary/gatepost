@@ -35,4 +35,4 @@ flowchart LR
 - `icmp.txt`：记录 hub 返回的 ICMP 消息，说明 UDP 7999 端口不可达。
 - `guest.txt`：检查访客手机能收到网关 `10.77.40.2` 的应答（TTL 为 64），而向 hub 和 gate1 各发两次 ping 均无应答，路由器那条访客规则的计数正好增加这 4 个包。
 
-另行运行 `sh lab/address-conflict.sh`，让笔记本接入闸机网段并占用 gate1 的地址；脚本检查 gate1 的状态和地址冲突日志、路由器的邻居表条目，以及笔记本离开后的恢复情况。
+另行运行 `sh lab/address-conflict.sh`，让笔记本接入闸机网段并占用 gate1 的地址；脚本检查 gate1 的状态和地址冲突日志、路由器的邻居表条目，以及笔记本离开后的恢复情况。这个演练在本实验环境中的一次输出保存在 `incident.txt`。
