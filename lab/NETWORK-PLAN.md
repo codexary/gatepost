@@ -5,8 +5,8 @@ English | [简体中文](NETWORK-PLAN.zh-CN.md)
 | Segment / Docker network | Prefix | Router address | Devices | Who belongs there |
 | --- | --- | --- | --- | --- |
 | Gates / `gates` | `10.77.10.0/24` | `10.77.10.2` | DHCP `10.77.10.53`; gate1 `10.77.10.11`; gate2 `10.77.10.12` | Only gates, with their router and DHCP service |
-| Staff / `venue` | `10.77.20.0/24` | `10.77.20.2` | hub `10.77.20.10`; staff-laptop `10.77.20.30`; DNS `10.77.20.53`; mail `10.77.20.25` | Staff devices and the hub, with venue services |
-| Data centre / `datacentre` | `10.77.30.0/24` | `10.77.30.2` | dc `10.77.30.10`; dc2 `10.77.30.11` | Data-centre services |
+| Staff / `venue` | `10.77.20.0/24` | router `10.77.20.2`; backup-router `10.77.20.3` | hub `10.77.20.10`; staff-laptop `10.77.20.30`; DNS `10.77.20.53`; mail `10.77.20.25` | Staff devices and the hub, with venue services |
+| Data centre / `datacentre` | `10.77.30.0/24` | router `10.77.30.2`; backup-router `10.77.30.3` | dc `10.77.30.10`; dc2 `10.77.30.11` | Data-centre services |
 | Guest / `guest` | `10.77.40.0/27` | `10.77.40.2` | guest-phone `10.77.40.10` | Vendors' and visitors' devices |
 
 ```mermaid
@@ -15,11 +15,29 @@ flowchart LR
   staff["Staff / venue"] <--> router
   router <--> dc["Data centre / datacentre"]
   router <--> guest["Guest / guest"]
+  staff <--> backup["backup-router / 4G"] <--> dc
 ```
 
 The router forwards between the four segments and drops everything from the guest segment to the venue's own `10.77.0.0/16` networks; the guest phone's only gateway is the router, and the hub reaches the guest prefix through the router too, so a reply could only come back through the router and a missing reply means that rule dropped the packet. The hub is connected only to the staff segment, so traffic between gates and the hub passes through the router in both directions. Gates talk to their gateway and, through it, to the hub; they do not talk to each other. The diagram only shows which segments connect to the router; the rule above still drops guest traffic to every venue network.
 
 Gates receive reserved DHCP leases by MAC: gate1 (`02:5e:7a:31:c4:01`) gets `10.77.10.11`, and gate2 (`02:5e:7a:31:c4:02`) gets `10.77.10.12`. The dynamic pool `10.77.10.100`–`10.77.10.120` and Docker's own `10.77.10.128/25` allocation range stay apart from these reservations and from each other. A reservation cannot stop a device from entering an address by hand. The venue's switch configuration therefore keeps other devices off the gates segment; this switch configuration is not modelled in the lab. The gate daemon also logs `event=address_conflict` when it detects another MAC using its address.
+
+## Data-centre exits
+
+The fibre exit is `router`; `backup-router` provides the 4G exit. In the lab both routers attach directly to the data-centre network; a real 4G link reaches the data centre across the internet.
+
+The hub has two routes to `10.77.30.0/24`: `via 10.77.20.2 metric 100` and `via 10.77.20.3 metric 400`. `lab/uplink-watch.sh` runs `ping -c 1 -W 1 10.77.20.2` on a one-second cycle, checking only the primary router's venue-side next hop. A single failed ping removes the metric-100 route; a single successful ping restores it. It does not check the path beyond that next hop to the data centre. The metric-400 route stays installed.
+
+If the watcher exits on a startup or runtime error, it logs one ERROR line and exits non-zero. The hub keeps running on whichever data-centre route was installed; the watcher does not restore a route on exit, and no further automatic switching occurs.
+
+Both routers enable IPv4 forwarding, set `iptables -P FORWARD ACCEPT`, and install these rules:
+
+```sh
+iptables -t nat -A POSTROUTING -s 10.77.20.10/32 -d 10.77.30.0/24 -j MASQUERADE
+iptables -A FORWARD -s 10.77.30.0/24 -d 10.77.20.10/32 -m conntrack --ctstate NEW -j DROP
+```
+
+Source NAT makes the data centre see the selected exit's `10.77.30.2` or `10.77.30.3` address and sends replies back through that exit. The NEW rule prevents the data centre from opening connections to the hub while allowing replies to hub-initiated connections. The primary router also keeps its guest drop rule. Each router's healthcheck checks for the exact MASQUERADE rule every second; the hub waits for both routers to be healthy so it cannot reach the data centre before NAT hides its private address.
 
 ## Reproduce the evidence
 

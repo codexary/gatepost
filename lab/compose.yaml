@@ -11,10 +11,21 @@ services:
       - sh
       - -c
       - >-
+        set -e;
         cat /proc/sys/net/ipv4/ip_forward;
         iptables -P FORWARD ACCEPT;
         iptables -A FORWARD -s 10.77.40.0/27 -d 10.77.0.0/16 -j DROP;
+        iptables -t nat -A POSTROUTING -s 10.77.20.10/32
+        -d 10.77.30.0/24 -j MASQUERADE;
+        iptables -A FORWARD -s 10.77.30.0/24 -d 10.77.20.10/32
+        -m conntrack --ctstate NEW -j DROP;
         sleep infinity
+    healthcheck:
+      test: ["CMD", "iptables", "-t", "nat", "-C", "POSTROUTING", "-s", "10.77.20.10/32",
+             "-d", "10.77.30.0/24", "-j", "MASQUERADE"]
+      interval: 1s
+      timeout: 1s
+      retries: 30
     cap_add: [NET_ADMIN]
     sysctls: {net.ipv4.ip_forward: "1"}
     networks:
@@ -22,8 +33,38 @@ services:
       venue: {ipv4_address: 10.77.20.2}
       datacentre: {ipv4_address: 10.77.30.2}
       guest: {ipv4_address: 10.77.40.2}
+  # Both routers attach directly to the data centre here; real 4G reaches it over the internet.
+  backup-router:
+    image: gatepost-venue:local
+    command:
+      - sh
+      - -c
+      - >-
+        set -e;
+        cat /proc/sys/net/ipv4/ip_forward;
+        iptables -P FORWARD ACCEPT;
+        iptables -t nat -A POSTROUTING -s 10.77.20.10/32
+        -d 10.77.30.0/24 -j MASQUERADE;
+        iptables -A FORWARD -s 10.77.30.0/24 -d 10.77.20.10/32
+        -m conntrack --ctstate NEW -j DROP;
+        sleep infinity
+    healthcheck:
+      test: ["CMD", "iptables", "-t", "nat", "-C", "POSTROUTING", "-s", "10.77.20.10/32",
+             "-d", "10.77.30.0/24", "-j", "MASQUERADE"]
+      interval: 1s
+      timeout: 1s
+      retries: 30
+    cap_add: [NET_ADMIN]
+    sysctls: {net.ipv4.ip_forward: "1"}
+    networks:
+      venue: {ipv4_address: 10.77.20.3}
+      datacentre: {ipv4_address: 10.77.30.3}
   hub:
     <<: *app
+    # Wait for NAT before reaching the data centre, or it sees the hub's private address.
+    depends_on:
+      router: {condition: service_healthy}
+      backup-router: {condition: service_healthy}
     environment:
       - GATEPOST_LISTEN_ALL=1
       - GATEPOST_DC_PROBE=1
@@ -44,8 +85,10 @@ services:
         set -e;
         printf 'nameserver 10.77.20.53\noptions timeout:1 attempts:1\n' > /etc/resolv.conf;
         ip route add 10.77.10.0/24 via 10.77.20.2;
-        ip route add 10.77.30.0/24 via 10.77.20.2;
+        ip route add 10.77.30.0/24 via 10.77.20.2 metric 100;
+        ip route add 10.77.30.0/24 via 10.77.20.3 metric 400;
         ip route add 10.77.40.0/27 via 10.77.20.2;
+        sh /src/lab/uplink-watch.sh &
         /src/build/debug/udp_scan server &
         exec /src/build/debug/gate-hub /src/lab/tickets.txt 7000 pool
     cap_add: [NET_ADMIN]
