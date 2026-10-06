@@ -26,6 +26,8 @@ hub 在后台启动 `lab/uplink-watch.sh`，按一秒周期运行 `ping -c 1 -W 
 
 实验环境启动后，运行 `sh lab/address-conflict.sh`，让笔记本接入闸机网段并占用 gate1 的地址，检查 gate1 的状态及其与 hub 之间的通信路径。
 
+实验环境启动后，运行 `sh lab/uplink-failover.sh`。脚本根据 `10.77.30.2/24` 找到主路由器的数据中心接口，在该接口上丢弃 INPUT、OUTPUT 及双向 FORWARD 流量。它检查接口仍为 UP、直连路由仍在，以及 hub 仍能 ping 通 `10.77.20.2`。`staff-laptop` 经光纤访问 `10.77.30.10:8080` 的请求必须超时；使用笔记本可保证这项检查始终经过断点，不受 hub 是否已经切换影响。检查 1 要求数据中心存在请求日志，且来源只能是 `10.77.30.2` 或 `10.77.30.3`；检查 5 要求备用路由与切换日志同时出现；检查 6 要求最新的 `dc_link`、`dc_sync` 状态分别为 `connected`、`available`，并且断线期间新增来自 `10.77.30.3` 的请求。移除断点后，检查 7 要求恢复光纤路由及上述正常状态；若曾记录切到备用出口，还须有切回光纤的日志。未能切换或服务不可用都记为失败，故障状态日志则仅作为观察记录。
+
 ## DNS
 
 `dnsmasq` 位于 `10.77.20.53`，以五秒的本地 TTL 提供场馆名字和 `api.elsworne.example` 的解析，其他名字转发到 Docker 内置 resolver。运行 `sh lab/dns-queries.sh` 记录本地及转发应答。运行 `sh lab/dns-address-change.sh`，把 API A 记录从 `.30.10` 改为 `.30.11`，重新加载 dnsmasq，并停止旧 stub；脚本随后最多等 15 秒，要求 hub 记录 `event=dc_link state=connected address=10.77.30.11 previous=10.77.30.10`，否则以失败退出。hub 在五秒后及连接失败时重新解析。`getaddrinfo` 不返回 TTL，所以代码中的五秒缓存设置与实验 resolver 一致。hub 依次尝试解析返回的每个 IPv4 地址。解析失败时，最多再用上次可用的地址 30 秒，然后以 `ERROR` 级别记录 `event=dc_dns state=failed reason=stale_expired`，停止使用这些地址，直到解析恢复。运行 `sh lab/dns-failure.sh` 测试这个路径。
