@@ -16,9 +16,45 @@ cleanup() {
 trap cleanup 0
 trap 'exit 1' HUP INT TERM
 
-for command in ip ping date awk sleep; do
+for command in ip date awk sleep; do
   command -v "$command" >/dev/null
 done
+
+validate_integer() {
+  number=$1
+  case "$number" in ''|*[!0-9]*) exit 1 ;; esac
+  # Strip leading zeroes so shell arithmetic always reads decimal.
+  while :; do
+    case "$number" in 0?*) number=${number#0} ;; *) break ;; esac
+  done
+  [ "$number" -ge "$2" ] 2>/dev/null || exit 1
+}
+
+# The override names an executable; it receives the same arguments as ping.
+stage=invalid_probe
+probe=${GATEPOST_UPLINK_PROBE-ping}
+[ -n "$probe" ]
+command -v "$probe" >/dev/null
+stage=invalid_interval_ms
+validate_integer "${GATEPOST_UPLINK_INTERVAL_MS-1000}" 0
+interval_ms=$number
+max_probes=
+if [ "${GATEPOST_UPLINK_MAX_PROBES+x}" = x ]; then
+  stage=invalid_max_probes
+  validate_integer "$GATEPOST_UPLINK_MAX_PROBES" 1
+  max_probes=$number
+fi
+probes=0
+
+uplink_decide() {
+  action=none
+  case "$1" in
+    0) if [ "$state" = 4g ]; then action=fibre; fi ;;
+    1) if [ "$state" = fibre ]; then action=4g; fi ;;
+    *) stage="probe_failed status=$1"; exit "$1" ;;
+  esac
+}
+
 stage=policy_route_failed
 ip route replace 10.77.30.0/24 via 10.77.20.2 table 130
 stage=policy_rule_failed
@@ -30,36 +66,41 @@ if ! printf '%s\n' "$rules" | awk '
   ip rule add fwmark 0x30 table 130 priority 130
 fi
 while :; do
-  stage=clock_failed
-  started_ms=$(date +%s%3N)
+  if [ "$interval_ms" -gt 0 ]; then
+    stage=clock_failed
+    started_ms=$(date +%s%3N)
+  fi
   # ping takes the mark in decimal: 48 is the 0x30 that the policy rule matches.
-  if ping -m 48 -c 1 -W 1 10.77.30.10 >/dev/null 2>&1; then
-    if [ "$state" = 4g ]; then
+  probe_status=0
+  "$probe" -m 48 -c 1 -W 1 10.77.30.10 >/dev/null 2>&1 || probe_status=$?
+  uplink_decide "$probe_status"
+  case "$action" in
+    fibre)
       stage=restore_route_failed
       ip route add 10.77.30.0/24 via 10.77.20.2 metric 100
       state=fibre
       printf 'time=%s level=INFO event=uplink state=fibre\n' "$(date +%s%6N)" >&2
-    fi
-  else
-    probe_status=$?
-    if [ "$probe_status" -ne 1 ]; then
-      stage="probe_failed status=$probe_status"
-      exit "$probe_status"
-    fi
-    if [ "$state" = fibre ]; then
+      ;;
+    4g)
       stage=remove_route_failed
       ip route del 10.77.30.0/24 via 10.77.20.2 metric 100
       state=4g
       printf 'time=%s level=WARN event=uplink state=4g reason=dc_unreachable_via_fibre\n' \
         "$(date +%s%6N)" >&2
-    fi
+      ;;
+  esac
+  if [ -n "$max_probes" ]; then
+    probes=$((probes + 1))
+    if [ "$probes" -ge "$max_probes" ]; then exit 0; fi
   fi
-  stage=clock_failed
-  finished_ms=$(date +%s%3N)
-  remaining_ms=$((1000 - finished_ms + started_ms))
-  if [ "$remaining_ms" -gt 0 ]; then
-    stage=wait_failed
-    delay=$(awk -v ms="$remaining_ms" 'BEGIN { printf "%.3f", ms / 1000 }')
-    sleep "$delay"
+  if [ "$interval_ms" -gt 0 ]; then
+    stage=clock_failed
+    finished_ms=$(date +%s%3N)
+    remaining_ms=$((interval_ms - (finished_ms - started_ms)))
+    if [ "$remaining_ms" -gt 0 ]; then
+      stage=wait_failed
+      delay=$(awk -v ms="$remaining_ms" 'BEGIN { printf "%.3f", ms / 1000 }')
+      sleep "$delay"
+    fi
   fi
 done
