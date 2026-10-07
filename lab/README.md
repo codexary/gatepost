@@ -18,7 +18,7 @@ The hub is only on the staff segment at `10.77.20.10`; traffic between gates and
 
 Services: `router` (fibre), `backup-router` (4G), `hub`, `gate1`, `gate2`, `dhcp`, `guest-phone`, `staff-laptop`, `dns`, `mail`, `dc` and `dc2`.
 
-The hub starts `lab/uplink-watch.sh` in the background to run `ping -c 1 -W 1 10.77.20.2` on a one-second cycle, checking only the primary router's venue-side next hop. One failed ping switches to 4G, and one successful ping switches back to fibre.
+The hub starts `lab/uplink-watch.sh` in the background to run `ping -m 48 -c 1 -W 1 10.77.30.10` on a one-second cycle, checking ICMP replies from the data-centre address, not the API. Mark 48 is `0x30`; policy routing through table 130 keeps these checks on the fibre via `10.77.20.2`, even while ordinary traffic uses 4G. One unanswered ping switches to 4G, and one successful ping switches back to fibre.
 
 Four segments: the gates segment `10.77.10.0/24`; the staff segment `10.77.20.0/24`, for staff devices and the hub; the data-centre segment `10.77.30.0/24`; and the guest segment `10.77.40.0/27`, for vendors' and visitors' devices. The router drops everything from the guest segment to the venue's own `10.77.0.0/16` networks. Gates get `.11` and `.12` from the DHCP server at `10.77.10.53`, reserved by MAC; the dynamic pool is `.100`–`.120`, and Docker's own addresses are in `10.77.10.128/25`. A reservation does not stop a device from typing an address by hand, so other devices must stay off the gates segment; the venue's switch configuration enforces this separation and is not modelled by the lab.
 
