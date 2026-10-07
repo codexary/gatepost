@@ -39,6 +39,8 @@ iptables -A FORWARD -s 10.77.30.0/24 -d 10.77.20.10/32 -m conntrack --ctstate NE
 
 Source NAT makes the data centre see the selected exit's `10.77.30.2` or `10.77.30.3` address and sends replies back through that exit. The NEW rule prevents the data centre from opening connections to the hub while allowing replies to hub-initiated connections. The primary router also keeps its guest drop rule. Each router's healthcheck checks for the exact MASQUERADE rule every second; the hub waits for both routers to be healthy so it cannot reach the data centre before NAT hides its private address.
 
+The data centre team owns the API allowlist: `dc` and `dc2` accept TCP port 8080 only from `10.77.30.2` and `10.77.30.3`, reject other sources with a TCP reset, and must pass their firewall healthchecks before the hub starts. These rules restrict TCP port 8080 only; they do not restrict ICMP.
+
 ## Reproduce the evidence
 
 Build the base image with `./scripts/dev.sh build-image` if needed, then start the lab with `docker compose -f lab/compose.yaml up -d --build`. Run `sh lab/venue-network.sh` with the lab already running. It waits up to 30 seconds for both reserved addresses and both gate daemons, then writes and checks the following files under `lab/captures/venue-network/`. Each successful file prints `<file>: ok`; the first failed check stops the script with a one-line message and a non-zero exit status. Packet times are relative to the first packet in each capture; temporary files inside the containers are removed.

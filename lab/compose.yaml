@@ -65,6 +65,8 @@ services:
     depends_on:
       router: {condition: service_healthy}
       backup-router: {condition: service_healthy}
+      dc: {condition: service_healthy}
+      dc2: {condition: service_healthy}
     environment:
       - GATEPOST_LISTEN_ALL=1
       - GATEPOST_DC_PROBE=1
@@ -187,7 +189,26 @@ services:
   dc2:
     image: gatepost-venue:local
     cap_add: [NET_ADMIN]
-    command: ["sh", "-c", "ip route add 10.77.20.0/24 via 10.77.30.2; exec python3 /stub/stub.py"]
+    command:
+      - sh
+      - -c
+      - >-
+        set -e;
+        ip route add 10.77.20.0/24 via 10.77.30.2;
+        iptables -A INPUT -p tcp --dport 8080 -s 10.77.30.2 -j ACCEPT;
+        iptables -A INPUT -p tcp --dport 8080 -s 10.77.30.3 -j ACCEPT;
+        iptables -A INPUT -p tcp --dport 8080 -j REJECT --reject-with tcp-reset;
+        exec python3 /stub/stub.py
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          iptables -C INPUT -p tcp --dport 8080 -s 10.77.30.2 -j ACCEPT &&
+          iptables -C INPUT -p tcp --dport 8080 -s 10.77.30.3 -j ACCEPT &&
+          iptables -C INPUT -p tcp --dport 8080 -j REJECT --reject-with tcp-reset
+      interval: 1s
+      timeout: 1s
+      retries: 30
     working_dir: /data
     volumes: ["./stub.py:/stub/stub.py:ro"]
     networks:
@@ -195,7 +216,26 @@ services:
   dc:
     image: gatepost-venue:local
     cap_add: [NET_ADMIN]
-    command: ["sh", "-c", "ip route add 10.77.20.0/24 via 10.77.30.2; exec python3 /stub/stub.py"]
+    command:
+      - sh
+      - -c
+      - >-
+        set -e;
+        ip route add 10.77.20.0/24 via 10.77.30.2;
+        iptables -A INPUT -p tcp --dport 8080 -s 10.77.30.2 -j ACCEPT;
+        iptables -A INPUT -p tcp --dport 8080 -s 10.77.30.3 -j ACCEPT;
+        iptables -A INPUT -p tcp --dport 8080 -j REJECT --reject-with tcp-reset;
+        exec python3 /stub/stub.py
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          iptables -C INPUT -p tcp --dport 8080 -s 10.77.30.2 -j ACCEPT &&
+          iptables -C INPUT -p tcp --dport 8080 -s 10.77.30.3 -j ACCEPT &&
+          iptables -C INPUT -p tcp --dport 8080 -j REJECT --reject-with tcp-reset
+      interval: 1s
+      timeout: 1s
+      retries: 30
     working_dir: /data
     volumes: ["./stub.py:/stub/stub.py:ro"]
     networks:

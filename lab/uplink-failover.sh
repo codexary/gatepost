@@ -197,6 +197,13 @@ exits_ok=0
 if printf '%s\n' "$addresses" | awk '
   NF { seen++; if ($1 != "10.77.30.2" && $1 != "10.77.30.3") bad = 1 }
   END { exit !seen || bad }'; then exits_ok=1; fi
+staff_http
+if [ "$staff_status" -eq 7 ]; then
+  printf 'staff-laptop HTTP refused (curl status 7): ok\n'
+else
+  printf 'staff-laptop HTTP refused: FAIL (curl status %s, expected 7)\n' "$staff_status"
+  exits_ok=0
+fi
 report "$stage" "$exits_ok"
 
 stage='cut beyond the primary router'
