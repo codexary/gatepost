@@ -39,9 +39,15 @@ case "$result" in 0|1|2) exit "$result" ;; *) exit 2 ;; esac
 SH
 chmod +x "$test_dir/ip" "$test_dir/uplink-test-ping"
 
-status=0
-sh "$root/lab/uplink-watch.sh" >>"$test_dir/trace" 2>&1 || status=$?
-awk '
+run_watcher() {
+  printf '0\n' >"$test_dir/index"
+  : >"$test_dir/trace"
+  status=0
+  env "$@" sh "$root/lab/uplink-watch.sh" >>"$test_dir/trace" 2>&1 || status=$?
+}
+
+read_events() {
+  awk '
   $1 == "probe" { check = $2 }
   $1 == "ip" && $2 == "route" && $3 == "del" { print check, "route", "4g" }
   $1 == "ip" && $2 == "route" && $3 == "add" { print check, "route", "fibre" }
@@ -49,7 +55,11 @@ awk '
     if ($4 == "state=4g") print check, "log", "4g"
     if ($4 == "state=fibre") print check, "log", "fibre"
   }
-' "$test_dir/trace" >"$test_dir/events"
+  ' "$test_dir/trace" >"$test_dir/events"
+}
+
+run_watcher
+read_events
 
 failed=0
 assert_equal() {
@@ -87,5 +97,64 @@ assert_equal 'exactly two route switches' 2 "$(awk '$2 == "route" { n++ } END { 
   "$test_dir/events")"
 assert_equal 'exactly two logged switches' 2 "$(awk '$2 == "log" { n++ } END { print n+0 }' \
   "$test_dir/events")"
+assert_equal 'startup logs the actual defaults and zero interval' 1 "$(awk '
+  /state=fibre failures_to_switch=3 successes_to_return=5 interval_ms=0$/ { n++ }
+  END { print n+0 }' "$test_dir/trace")"
+assert_equal 'switch logs carry the triggering streaks' '1 1' "$(awk '
+  /state=4g .* failures=3$/ { down++ }
+  /state=fibre successes=5$/ { up++ }
+  END { print down+0, up+0 }' "$test_dir/trace")"
+
+invalid_failures=0
+for setting in \
+  'GATEPOST_UPLINK_PROBE=' 'GATEPOST_UPLINK_PROBE=/missing/uplink-test-ping' \
+  'GATEPOST_UPLINK_INTERVAL_MS=' 'GATEPOST_UPLINK_INTERVAL_MS=-1' \
+  'GATEPOST_UPLINK_INTERVAL_MS=1.5' 'GATEPOST_UPLINK_INTERVAL_MS=abc' \
+  'GATEPOST_UPLINK_MAX_PROBES=' 'GATEPOST_UPLINK_MAX_PROBES=0' \
+  'GATEPOST_UPLINK_MAX_PROBES=-1' 'GATEPOST_UPLINK_MAX_PROBES=1.5' \
+  'GATEPOST_UPLINK_MAX_PROBES=abc' 'GATEPOST_UPLINK_FAILURES=' \
+  'GATEPOST_UPLINK_FAILURES=0' 'GATEPOST_UPLINK_FAILURES=-1' \
+  'GATEPOST_UPLINK_FAILURES=1.5' 'GATEPOST_UPLINK_FAILURES=abc' \
+  'GATEPOST_UPLINK_SUCCESSES=' 'GATEPOST_UPLINK_SUCCESSES=0' \
+  'GATEPOST_UPLINK_SUCCESSES=-1' 'GATEPOST_UPLINK_SUCCESSES=1.5' \
+  'GATEPOST_UPLINK_SUCCESSES=abc'; do
+  run_watcher "$setting"
+  if [ "$status" -eq 0 ]; then
+    printf 'FAIL: accepted %s\n' "$setting"
+    invalid_failures=$((invalid_failures + 1))
+  fi
+  if ! awk '
+    /level=ERROR event=uplink state=error/ { errors++ }
+    $1 == "ip" || $1 == "probe" { calls++ }
+    END { exit errors != 1 || calls != 0 }' "$test_dir/trace"; then
+    printf 'FAIL: %s must log one ERROR before any command runs\n' "$setting"
+    invalid_failures=$((invalid_failures + 1))
+  fi
+done
+assert_equal 'invalid settings fail once before changing routes' 0 "$invalid_failures"
+
+printf '%s\n' 1 1 0 1 0 0 0 >"$test_dir/results"
+run_watcher GATEPOST_UPLINK_FAILURES=02 GATEPOST_UPLINK_SUCCESSES=03 \
+  GATEPOST_UPLINK_INTERVAL_MS=00 GATEPOST_UPLINK_MAX_PROBES=07
+read_events
+assert_equal 'custom thresholds exit successfully' 0 "$status"
+assert_equal 'custom thresholds are logged as decimal values' 1 "$(awk '
+  /state=fibre failures_to_switch=2 successes_to_return=3 interval_ms=0$/ { n++ }
+  END { print n+0 }' "$test_dir/trace")"
+assert_equal 'custom failure threshold switches at check 2' \
+  '2:route:4g 2:log:4g ' "$(events_at 1 4)"
+assert_equal 'a failure resets the success streak before check 7' \
+  '7:route:fibre 7:log:fibre ' "$(events_at 5 7)"
+
+printf '%s\n' 1 1 1 2 >"$test_dir/results"
+run_watcher GATEPOST_UPLINK_MAX_PROBES=4
+read_events
+assert_equal 'a command error exits with its status' 2 "$status"
+assert_equal 'a command error logs one ERROR with status 2' '1 1' "$(awk '
+  /level=ERROR event=uplink state=error/ { errors++ }
+  /reason=probe_failed status=2$/ { statuses++ }
+  END { print errors+0, statuses+0 }' "$test_dir/trace")"
+assert_equal 'an error after the 4G switch leaves that route in place' \
+  '3:route:4g 3:log:4g ' "$(events_at 1 4)"
 printf 'result: %s assertions failed\n' "$failed"
 if [ "$failed" -ne 0 ]; then exit 1; fi

@@ -1,5 +1,6 @@
 #!/bin/sh
 # Check the data centre through the fibre with marked pings, even while traffic uses 4G.
+# Switch after three consecutive failures; return after five consecutive successes by default.
 set -eu
 stage=startup
 state=fibre
@@ -45,12 +46,36 @@ if [ "${GATEPOST_UPLINK_MAX_PROBES+x}" = x ]; then
   max_probes=$number
 fi
 probes=0
+stage=invalid_failures
+validate_integer "${GATEPOST_UPLINK_FAILURES-3}" 1
+failures_to_switch=$number
+stage=invalid_successes
+validate_integer "${GATEPOST_UPLINK_SUCCESSES-5}" 1
+successes_to_return=$number
+failures=0
+successes=0
 
 uplink_decide() {
   action=none
   case "$1" in
-    0) if [ "$state" = 4g ]; then action=fibre; fi ;;
-    1) if [ "$state" = fibre ]; then action=4g; fi ;;
+    0)
+      failures=0
+      if [ "$state" = 4g ]; then
+        successes=$((successes + 1))
+        if [ "$successes" -ge "$successes_to_return" ]; then action=fibre; fi
+      else
+        successes=0
+      fi
+      ;;
+    1)
+      successes=0
+      if [ "$state" = fibre ]; then
+        failures=$((failures + 1))
+        if [ "$failures" -ge "$failures_to_switch" ]; then action=4g; fi
+      else
+        failures=0
+      fi
+      ;;
     *) stage="probe_failed status=$1"; exit "$1" ;;
   esac
 }
@@ -65,6 +90,9 @@ if ! printf '%s\n' "$rules" | awk '
   END { exit !found }'; then
   ip rule add fwmark 0x30 table 130 priority 130
 fi
+thresholds="failures_to_switch=$failures_to_switch successes_to_return=$successes_to_return"
+printf 'time=%s level=INFO event=uplink state=fibre %s interval_ms=%s\n' \
+  "$(date +%s%6N)" "$thresholds" "$interval_ms" >&2
 while :; do
   if [ "$interval_ms" -gt 0 ]; then
     stage=clock_failed
@@ -79,14 +107,15 @@ while :; do
       stage=restore_route_failed
       ip route add 10.77.30.0/24 via 10.77.20.2 metric 100
       state=fibre
-      printf 'time=%s level=INFO event=uplink state=fibre\n' "$(date +%s%6N)" >&2
+      printf 'time=%s level=INFO event=uplink state=fibre successes=%s\n' \
+        "$(date +%s%6N)" "$successes" >&2
       ;;
     4g)
       stage=remove_route_failed
       ip route del 10.77.30.0/24 via 10.77.20.2 metric 100
       state=4g
-      printf 'time=%s level=WARN event=uplink state=4g reason=dc_unreachable_via_fibre\n' \
-        "$(date +%s%6N)" >&2
+      printf 'time=%s level=WARN event=uplink state=4g %s failures=%s\n' \
+        "$(date +%s%6N)" 'reason=dc_unreachable_via_fibre' "$failures" >&2
       ;;
   esac
   if [ -n "$max_probes" ]; then

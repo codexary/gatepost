@@ -18,7 +18,7 @@ The hub is only on the staff segment at `10.77.20.10`; traffic between gates and
 
 Services: `router` (fibre), `backup-router` (4G), `hub`, `gate1`, `gate2`, `dhcp`, `guest-phone`, `staff-laptop`, `dns`, `mail`, `dc` and `dc2`.
 
-The hub starts `lab/uplink-watch.sh` in the background to run `ping -m 48 -c 1 -W 1 10.77.30.10` on a one-second cycle by default, checking ICMP replies from the data-centre address, not the API. Mark 48 is `0x30`; policy routing through table 130 keeps these checks on the fibre via `10.77.20.2`, even while ordinary traffic uses 4G. One unanswered ping switches to 4G, and one successful ping switches back to fibre.
+The hub starts `lab/uplink-watch.sh` in the background to run `ping -m 48 -c 1 -W 1 10.77.30.10` on a one-second cycle by default, checking ICMP replies from the data-centre address, not the API. Mark 48 is `0x30`; policy routing through table 130 keeps these checks on the fibre via `10.77.20.2`, even while ordinary traffic uses 4G. By default, three consecutive unanswered pings switch to 4G and five consecutive replies switch back to fibre. An opposite result resets the streak. `GATEPOST_UPLINK_FAILURES` and `GATEPOST_UPLINK_SUCCESSES` set these positive integer thresholds; startup logs show the values in use, and switch logs show the streak that triggered the change.
 
 Four segments: the gates segment `10.77.10.0/24`; the staff segment `10.77.20.0/24`, for staff devices and the hub; the data-centre segment `10.77.30.0/24`; and the guest segment `10.77.40.0/27`, for vendors' and visitors' devices. The router drops everything from the guest segment to the venue's own `10.77.0.0/16` networks. Gates get `.11` and `.12` from the DHCP server at `10.77.10.53`, reserved by MAC; the dynamic pool is `.100`–`.120`, and Docker's own addresses are in `10.77.10.128/25`. A reservation does not stop a device from typing an address by hand, so other devices must stay off the gates segment; the venue's switch configuration enforces this separation and is not modelled by the lab.
 
@@ -30,9 +30,9 @@ With the lab running, `sh lab/uplink-failover.sh` finds the primary router's int
 
 Before the cut, check 1 also requires curl status 7 for an API request from `staff-laptop` (`10.77.20.30`), confirming refusal of an unlisted source. The routers' source NAT rules match only the hub, so the laptop keeps its own source address. The data centre team owns the API allowlist.
 
-Run `sh tests/test_uplink_watch.sh` without Docker (also registered with CTest) to require three consecutive unanswered checks before 4G and five consecutive replies before fibre; the current single-check watcher fails it. `GATEPOST_UPLINK_PROBE` names a replacement ping executable receiving the same marked-ping arguments, `GATEPOST_UPLINK_INTERVAL_MS` sets the interval in non-negative integer milliseconds (default 1000, zero disables waiting), and `GATEPOST_UPLINK_MAX_PROBES` optionally limits the number of checks to a positive integer.
+Run `sh tests/test_uplink_watch.sh` without Docker (also registered with CTest) to check the three-failure and five-success thresholds. `GATEPOST_UPLINK_PROBE` names a replacement ping executable receiving the same marked-ping arguments, `GATEPOST_UPLINK_INTERVAL_MS` sets the interval in non-negative integer milliseconds (default 1000, zero disables waiting), and `GATEPOST_UPLINK_MAX_PROBES` optionally limits the number of checks to a positive integer. Invalid settings log one ERROR line and exit non-zero.
 
-With the lab running, `sh lab/uplink-flap.sh` drops one in four ICMP echo requests from `10.77.20.10` to `10.77.30.10` in the primary router's FORWARD chain, keeps the rule for at least 60 seconds and requires zero uplink changes and a final fibre route; the current single-check watcher fails it.
+With the lab running, `sh lab/uplink-flap.sh` drops one in four ICMP echo requests from `10.77.20.10` to `10.77.30.10` in the primary router's FORWARD chain, keeps the rule for at least 60 seconds and requires zero uplink changes and a final fibre route; isolated losses do not reach the consecutive-failure threshold.
 
 ## DNS
 
