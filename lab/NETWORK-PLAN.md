@@ -41,6 +41,8 @@ Source NAT makes the data centre see the selected exit's `10.77.30.2` or `10.77.
 
 The data centre team owns the API allowlist: `dc` and `dc2` accept TCP port 8080 only from `10.77.30.2` and `10.77.30.3`, reject other sources with a TCP reset, and must pass their firewall healthchecks before the hub starts. These rules restrict TCP port 8080 only; they do not restrict ICMP.
 
+A TCP connection opened through one exit does not migrate to the other. Each router keeps its own NAT mappings; after a switch, the next packet on the old connection is translated to a different source address by the new exit, so the data centre has no matching connection and returns a TCP RST. `sh lab/uplink-reset.sh` checks this in both directions, from fibre to 4G and back, and verifies that new connections complete conditional HTTP requests through the new exit.
+
 ## Reproduce the evidence
 
 Build the base image with `./scripts/dev.sh build-image` if needed, then start the lab with `docker compose -f lab/compose.yaml up -d --build`. Run `sh lab/venue-network.sh` with the lab already running. It waits up to 30 seconds for both reserved addresses and both gate daemons, then writes and checks the following files under `lab/captures/venue-network/`. Each successful file prints `<file>: ok`; the first failed check stops the script with a one-line message and a non-zero exit status. Packet times are relative to the first packet in each capture; temporary files inside the containers are removed.

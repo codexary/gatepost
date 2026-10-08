@@ -41,6 +41,8 @@ iptables -A FORWARD -s 10.77.30.0/24 -d 10.77.20.10/32 -m conntrack --ctstate NE
 
 API 白名单由数据中心团队维护：`dc` 和 `dc2` 的 TCP 8080 端口只接受来自 `10.77.30.2` 和 `10.77.30.3` 的连接，对其他来源返回 TCP reset；hub 等两者的防火墙健康检查通过后才启动。这些规则仅限制 TCP 8080，不限制 ICMP。
 
+通过一个出口建立的 TCP 连接不会迁移到另一个出口。每台路由器分别保存自己的 NAT 映射；切换后，旧连接再次发送的包经新出口转换成不同的源地址，数据中心找不到对应连接，便返回 TCP RST。`sh lab/uplink-reset.sh` 在光纤切到 4G、以及切回光纤两个方向上检查这一行为，并验证新连接可通过新的出口完成条件 HTTP 请求。
+
 ## 复现记录
 
 如需构建基础镜像，先运行 `./scripts/dev.sh build-image`，然后运行 `docker compose -f lab/compose.yaml up -d --build` 启动实验环境。环境启动后，运行 `sh lab/venue-network.sh`。脚本最多等待 30 秒，确认两台闸机都拿到保留地址且闸机程序已运行，再将以下文件写入 `lab/captures/venue-network/` 并逐一检查。每个文件检查通过后输出 `<file>: ok`；首个检查失败时，脚本输出一行错误信息并以非零状态退出。抓包时间均以各次抓包的首个包为零点，容器内的临时文件会清理。

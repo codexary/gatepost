@@ -34,6 +34,8 @@ hub 在后台启动 `lab/uplink-watch.sh`，默认按一秒周期运行 `ping -m
 
 实验环境启动后，运行 `sh lab/uplink-flap.sh`，在主路由器的 FORWARD 链上，对 `10.77.20.10` 发往 `10.77.30.10` 的 ICMP echo-request 每四个丢弃一个，规则至少保留 60 秒，要求出口切换次数为零且最终仍走光纤；零星丢包不会达到连续失败的切换阈值。
 
+实验环境启动后，运行 `sh lab/uplink-reset.sh`，先建立连接并取得 304，待出口切换后，再用同一 socket 发送请求；检查旧连接被重置，并抓包确认 RST 来自数据中心。脚本分别检查光纤切到 4G 及切回光纤两个方向，同时要求新连接收到 304，且数据中心日志新增来自新出口的请求。
+
 ## DNS
 
 `dnsmasq` 位于 `10.77.20.53`，以五秒的本地 TTL 提供场馆名字和 `api.elsworne.example` 的解析，其他名字转发到 Docker 内置 resolver。运行 `sh lab/dns-queries.sh` 记录本地及转发应答。运行 `sh lab/dns-address-change.sh`，把 API A 记录从 `.30.10` 改为 `.30.11`，重新加载 dnsmasq，并停止旧 stub；脚本随后最多等 15 秒，要求 hub 记录 `event=dc_link state=connected address=10.77.30.11 previous=10.77.30.10`，否则以失败退出。hub 在五秒后及连接失败时重新解析。`getaddrinfo` 不返回 TTL，所以代码中的五秒缓存设置与实验 resolver 一致。hub 依次尝试解析返回的每个 IPv4 地址。解析失败时，最多再用上次可用的地址 30 秒，然后以 `ERROR` 级别记录 `event=dc_dns state=failed reason=stale_expired`，停止使用这些地址，直到解析恢复。运行 `sh lab/dns-failure.sh` 测试这个路径。
