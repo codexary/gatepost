@@ -1,10 +1,10 @@
  00:00:00.000000 02:5e:7a:31:c4:01 > ff:ff:ff:ff:ff:ff, ethertype ARP (0x0806), length 42: Request who-has 10.77.10.2 tell 10.77.10.11, length 28
- 00:00:00.000012 02:5e:7a:31:c4:01 > ff:ff:ff:ff:ff:ff, ethertype ARP (0x0806), length 42: Request who-has 10.77.10.2 tell 10.77.10.11, length 28
- 00:00:00.000033 8a:8f:8f:bd:16:a3 > 02:5e:7a:31:c4:01, ethertype ARP (0x0806), length 42: Reply 10.77.10.2 is-at 8a:8f:8f:bd:16:a3, length 28
-10.77.10.2 lladdr 8a:8f:8f:bd:16:a3 REACHABLE 
+ 00:00:00.000008 02:5e:7a:31:c4:01 > ff:ff:ff:ff:ff:ff, ethertype ARP (0x0806), length 42: Request who-has 10.77.10.2 tell 10.77.10.11, length 28
+ 00:00:00.000033 66:58:71:ce:7e:cb > 02:5e:7a:31:c4:01, ethertype ARP (0x0806), length 42: Reply 10.77.10.2 is-at 66:58:71:ce:7e:cb, length 28
+10.77.10.2 lladdr 66:58:71:ce:7e:cb REACHABLE 
 PING 10.77.10.2 (10.77.10.2) 56(84) bytes of data.
-64 bytes from 10.77.10.2: icmp_seq=1 ttl=64 time=0.059 ms
+64 bytes from 10.77.10.2: icmp_seq=1 ttl=64 time=0.037 ms
 
 --- 10.77.10.2 ping statistics ---
 1 packets transmitted, 1 received, 0% packet loss, time 0ms
-rtt min/avg/max/mdev = 0.059/0.059/0.059/0.000 ms
+rtt min/avg/max/mdev = 0.037/0.037/0.037/0.000 ms

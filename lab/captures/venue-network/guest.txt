@@ -8,11 +8,11 @@ rtt min/avg/max/mdev = 0.055/0.055/0.055/0.000 ms
 PING 10.77.20.10 (10.77.20.10) 56(84) bytes of data.
 
 --- 10.77.20.10 ping statistics ---
-2 packets transmitted, 0 received, 100% packet loss, time 1017ms
+2 packets transmitted, 0 received, 100% packet loss, time 1029ms
 
 PING 10.77.10.11 (10.77.10.11) 56(84) bytes of data.
 
 --- 10.77.10.11 ping statistics ---
-2 packets transmitted, 0 received, 100% packet loss, time 1037ms
+2 packets transmitted, 0 received, 100% packet loss, time 1010ms
 
 router guest rule: 4 packets dropped during these pings

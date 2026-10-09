@@ -1,10 +1,10 @@
-gate1: DHCPDISCOVER on eth0 to 255.255.255.255 port 67 interval 5
+gate1: DHCPDISCOVER on eth0 to 255.255.255.255 port 67 interval 7
 gate1: DHCPOFFER of 10.77.10.11 from 10.77.10.53
 gate1: DHCPREQUEST for 10.77.10.11 on eth0 to 255.255.255.255 port 67
 gate1: DHCPACK of 10.77.10.11 from 10.77.10.53
-gate1: bound to 10.77.10.11 -- renewal in 1559 seconds.
-gate2: DHCPDISCOVER on eth0 to 255.255.255.255 port 67 interval 8
+gate1: bound to 10.77.10.11 -- renewal in 1644 seconds.
+gate2: DHCPDISCOVER on eth0 to 255.255.255.255 port 67 interval 7
 gate2: DHCPOFFER of 10.77.10.12 from 10.77.10.53
 gate2: DHCPREQUEST for 10.77.10.12 on eth0 to 255.255.255.255 port 67
 gate2: DHCPACK of 10.77.10.12 from 10.77.10.53
-gate2: bound to 10.77.10.12 -- renewal in 1746 seconds.
+gate2: bound to 10.77.10.12 -- renewal in 1547 seconds.
