@@ -32,7 +32,7 @@ ok() {
 }
 
 capture() {
-  run gate1 sh -s -- "$tmp" "$1" <<'SH'
+  if ! run gate1 sh -s -- "$tmp" "$1" <<'SH'
 set -eu
 tmp=$1
 kind=$2
@@ -44,11 +44,18 @@ cleanup() {
 trap cleanup 0
 trap 'exit 1' HUP INT TERM
 filter=icmp
+case "$kind" in
+  arp) expected='Reply 10.77.10.2 is-at ' ;;
+  ttl) expected='IP 10.77.10.2 > 10.77.10.11: ICMP time exceeded in-transit' ;;
+  udp) expected='IP 10.77.20.10 > 10.77.10.11: ICMP 10.77.20.10 udp port 7999 unreachable' ;;
+esac
 if [ "$kind" = arp ]; then
   ip neigh flush to 10.77.10.2 dev eth0
-  filter=arp
+  # Only the gate and its gateway, so other ARP on the segment stays out of the capture.
+  filter='arp and host 10.77.10.2 and host 10.77.10.11'
 fi
-tcpdump -i eth0 -s 0 -w "$tmp/packets.pcap" "$filter" 2> "$tmp/tcpdump.log" &
+timeout -s INT 10 tcpdump -i eth0 -s 0 -U -w "$tmp/packets.pcap" \
+  "$filter" 2> "$tmp/tcpdump.log" &
 pid=$!
 printf '%s\n' "$pid" > "$tmp/pid"
 # Wait for the socket to be listening before generating the packet under test.
@@ -83,12 +90,21 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
 PY
     ;;
 esac
-# Let tcpdump drain the packet socket before stopping it and closing the pcap.
-sleep 1
-kill -INT "$pid"
-wait "$pid"
+# The gate sees its own ARP broadcast twice, so a packet count cannot identify the reply.
+# Packets that passed the filter may not have reached tcpdump yet when it is stopped.
+attempt=0
+until tcpdump -nn -r "$tmp/packets.pcap" 2>/dev/null | grep -Fq "$expected"; do
+  [ "$attempt" -lt 50 ]
+  kill -0 "$pid"
+  sleep 0.2
+  attempt=$((attempt + 1))
+done
+result=0
+kill -INT "$pid" 2>/dev/null || result=$?
+wait "$pid" || result=$?
 pid=
 rm -f "$tmp/pid"
+[ "$result" -eq 0 ]
 if [ "$kind" = arp ]; then
   tcpdump -nn -e -ttttt -r "$tmp/packets.pcap"
   ip neigh show 10.77.10.2 dev eth0
@@ -97,6 +113,10 @@ else
   tcpdump -nn -ttttt -r "$tmp/packets.pcap"
 fi
 SH
+  then
+    run gate1 cat "$tmp/tcpdump.log" >&2
+    return 1
+  fi
 }
 
 ready_start=$(date +%s)
