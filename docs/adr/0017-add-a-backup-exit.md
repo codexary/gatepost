@@ -37,3 +37,13 @@ Three known limits remain:
 1. The ICMP watcher and the hub's `dc_probe` are not connected. `dc_probe` opens and closes a TCP connection each round; it does not check an HTTP response. ICMP can answer while the API is down, and then nothing switches.
 2. If the watcher exits on an error, it writes one `level=ERROR event=uplink state=error` line. The hub stays on its current route; the watcher is not restarted and no further automatic switches occur.
 3. Connections opened through one exit are reset after a switch in either direction. The other router has a different source translation, so the data centre does not recognize the old connection's next packet. `lab/uplink-reset.sh` checks the reset and a successful new connection for both fibre-to-4G and 4G-to-fibre changes. Clients must reconnect.
+
+## Addendum (2026-10-09): both exits share the fibre operator's backbone
+
+Yuki checked the operators' looking glasses for the data-centre prefix `203.0.113.0/24`. The fibre operator, AS 64496, shows AS_PATH `64500`, its data-centre customer. The 4G operator, AS 64497, selects `64496 64500`. Its alternative `64498 64500` is valid but not selected: the peer route has local preference 100, above the provider route's 50. Both exits therefore reach the data centre through the fibre operator's backbone, even though 64496 does not appear in its own looking glass's AS_PATH.
+
+Grace's Monday requirement is not met. The access links are independent, but the backbone is not. The backup can bypass the failed fibre access segment; it does not remove dependence on AS 64496. This remains an open risk and is not resolved by this change.
+
+Grace Kim will ask the 4G operator whether it can reach the data centre without AS 64496, for example through its upstream AS 64498, or find another operator with such a path. Yuki supplies the looking-glass results. Review before the next season's contract renewal, by 2026-11-30. Wang Hao is consulted because the data centre also connects to AS 64496.
+
+The separate provider routing lab (`lab/bgp.yaml`, `lab/bgp-paths.sh`) uses documentation addresses from `192.0.2.0/24`, `198.51.100.0/24` and `203.0.113.0/24`, and documentation AS numbers in 64496–64511. Its hub and API are stand-ins, not the Gatepost processes; `lab/bgp/looking-glass.sh` represents the operators' read-only query pages. The venue edge uses static routes, not BGP. Its 4G SNAT address, `192.0.2.130`, lets replies return through the mobile operator instead of the failed fibre access link. That fixes the return path's access dependency, not the shared-backbone risk.
