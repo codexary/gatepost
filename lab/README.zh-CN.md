@@ -36,6 +36,58 @@ hub 在后台启动 `lab/uplink-watch.sh`，默认按一秒周期运行 `ping -m
 
 实验环境启动后，运行 `sh lab/uplink-reset.sh`，先建立连接并取得 304，待出口切换后，再用同一 socket 发送请求；检查旧连接被重置，并抓包确认 RST 来自数据中心。脚本分别检查光纤切到 4G 及切回光纤两个方向，同时要求新连接收到 304，且数据中心日志新增来自新出口的请求。
 
+## 运营商路由实验
+
+`lab/bgp.yaml` 是独立的 YAML Compose 项目，名为 `gatepost-bgp`，主实验的
+`lab/compose.yaml` 不加载它。先准备好 `gatepost-venue:local` 镜像；如需构建，运行
+`./scripts/dev.sh build-image`，再运行 `docker compose -f lab/compose.yaml build hub`。
+然后在仓库根目录执行：
+
+```sh
+docker compose -f lab/bgp.yaml up -d
+sh lab/bgp/looking-glass.sh fibre 203.0.113.0/24
+sh lab/bgp/looking-glass.sh mobile 203.0.113.0/24
+sh lab/bgp-paths.sh
+docker compose -f lab/bgp.yaml down -v
+```
+
+`198.51.100.3` 上的 `hub` 只负责发送 curl 请求；`203.0.113.10` 上的 `api` 运行
+`lab/stub.py`，读取场馆镜像中已有的 `/src/lab/data/tickets.gpb`。两者都是替身，
+不是 Gatepost 本身。这里不运行主实验的出口监视脚本，也不安装主实验的 API 白名单。
+`venue-edge` 不运行 BGP，演练脚本通过删除和恢复光纤默认路由选择出口。
+它的两条默认路由中，光纤的 metric 为
+100，4G 的 metric 为 400。4G 接口上的 SNAT 将场馆 `198.51.100.0/29` 内的源地址
+转换成 `192.0.2.130`。
+
+光纤运营商 AS 64496 通告 `198.51.100.0/24`，与它对等互联的 4G 运营商 AS 64497
+通告 `192.0.2.128/25`。AS 64498 为 64497 和数据中心 AS 64500 提供上游转接；
+数据中心向 64496、64498 两家上游通告 `203.0.113.0/24`。转接网络不通告自有前缀。
+客户、对等方和上游学来的路由，local preference 分别为 200、100、50。
+向对等方或上游只通告自有及客户路由，不在对等方与上游之间、或两家上游之间转送路由。
+链路地址与运营商前缀的归属见[地址规划](NETWORK-PLAN.zh-CN.md#运营商路由实验)。
+
+looking glass 脚本先校验运营商名称和 IPv4 前缀，再原样输出该运营商的
+`show ip bgp PREFIX` 查询结果，代表运营商公开的只读路由查询页。打印会话信息前，
+演练最多轮询等待 60 秒，直到两家 looking glass 都查到 `203.0.113.0/24` 的最佳路径。
+随后读取并打印每台路由器的原始 `show bgp summary`，其中包含收到的前缀数，
+再执行检查 1：此时每个会话都必须为 Established。接着打印原始路径并检查：
+光纤最佳 AS_PATH 须为 `64500`；4G 最佳路径须为 `64496 64500`，并存在可用但未被
+选中的 `64498 64500`。只有解析结果满足这些条件，才得出两条出口都经过 AS 64496
+的结论：接入段独立，正常路径却共用光纤运营商的骨干。实验不消除这一依赖，也不测量
+BGP 收敛时间。
+
+回程对照会在 AS 64496 上丢弃场馆光纤接入的双向流量，保持接口 UP，再让场馆使用
+4G 默认路由。`fibre-access` 在光纤路由器的网络命名空间中提供 iptables 工具，
+不是另一台路由器，也不修改固定版本的 FRR 镜像。去掉 SNAT 后，条件 HTTP 请求须以
+curl 状态 28 超时，光纤接入的丢包计数也须增加：回包仍按场馆固定光纤地址块返回。
+保持光纤接入中断，恢复 SNAT 后，同一请求须得到 304，API 须新增至少一条来源为
+`192.0.2.130` 的请求记录。演练只输出 API 日志中的地址和计数，不打印原始日志行。
+清理陷阱移除断点规则、恢复光纤默认路由和 SNAT，中途被打断也会清理；4G 默认路由
+始终保留。最后一行报告失败数。
+
+主实验中 `backup-router` 将 hub 的源地址转换为 `10.77.30.3`，对应的就是本路由实验
+用 `192.0.2.130` 展示的机制。
+
 ## DNS
 
 `dnsmasq` 位于 `10.77.20.53`，以五秒的本地 TTL 提供场馆名字和 `api.elsworne.example` 的解析，其他名字转发到 Docker 内置 resolver。运行 `sh lab/dns-queries.sh` 记录本地及转发应答。运行 `sh lab/dns-address-change.sh`，把 API A 记录从 `.30.10` 改为 `.30.11`，重新加载 dnsmasq，并停止旧 stub；脚本随后最多等 15 秒，要求 hub 记录 `event=dc_link state=connected address=10.77.30.11 previous=10.77.30.10`，否则以失败退出。hub 在五秒后及连接失败时重新解析。`getaddrinfo` 不返回 TTL，所以代码中的五秒缓存设置与实验 resolver 一致。hub 依次尝试解析返回的每个 IPv4 地址。解析失败时，最多再用上次可用的地址 30 秒，然后以 `ERROR` 级别记录 `event=dc_dns state=failed reason=stale_expired`，停止使用这些地址，直到解析恢复。运行 `sh lab/dns-failure.sh` 测试这个路径。

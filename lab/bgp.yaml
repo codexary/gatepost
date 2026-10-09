@@ -1,0 +1,132 @@
+# Address ownership (documentation ranges only):
+# 192.0.2.0/26: lab link addressing, not the 4G operator's advertised prefix.
+#   192.0.2.0/29 venue--fibre; 192.0.2.8/29 venue--mobile;
+#   192.0.2.16/29 fibre--mobile; 192.0.2.24/29 mobile--transit;
+#   192.0.2.32/29 transit--dc; 192.0.2.40/29 fibre--dc.
+#   192.0.2.48/29 and 192.0.2.56/29 are reserved, unused lab links.
+# 192.0.2.128/25: 4G operator AS 64497; venue exit 192.0.2.130/32.
+# 198.51.100.0/24: fibre operator AS 64496; venue block 198.51.100.0/29.
+# 203.0.113.0/24: data centre AS 64500. Transit AS 64498 originates nothing.
+name: gatepost-bgp
+x-frr: &frr
+  # Verified with docker buildx imagetools inspect: multi-architecture index
+  # (manifest list), including linux/amd64 and linux/arm64.
+  image: quay.io/frrouting/frr:10.3.2@sha256:ada2b4c4407f9dabcca0bbf35aa32344d21de2adc5606e6df022c45032d95203
+  cap_add: [NET_ADMIN, NET_RAW, SYS_ADMIN]
+  sysctls:
+    net.ipv4.ip_forward: "1"
+    net.ipv4.conf.all.rp_filter: "0"
+    net.ipv4.conf.default.rp_filter: "0"
+services:
+  fibre:
+    <<: *frr
+    volumes:
+      - ./bgp/fibre.conf:/etc/frr/frr.conf:ro
+      - ./bgp/daemons:/etc/frr/daemons:ro
+      - ./bgp/vtysh.conf:/etc/frr/vtysh.conf:ro
+    networks:
+      venue_fibre: {ipv4_address: 192.0.2.3}
+      fibre_mobile: {ipv4_address: 192.0.2.18}
+      fibre_dc: {ipv4_address: 192.0.2.42}
+  mobile:
+    <<: *frr
+    volumes:
+      - ./bgp/mobile.conf:/etc/frr/frr.conf:ro
+      - ./bgp/daemons:/etc/frr/daemons:ro
+      - ./bgp/vtysh.conf:/etc/frr/vtysh.conf:ro
+    networks:
+      venue_mobile: {ipv4_address: 192.0.2.11}
+      fibre_mobile: {ipv4_address: 192.0.2.19}
+      mobile_transit: {ipv4_address: 192.0.2.26}
+  transit:
+    <<: *frr
+    volumes:
+      - ./bgp/transit.conf:/etc/frr/frr.conf:ro
+      - ./bgp/daemons:/etc/frr/daemons:ro
+      - ./bgp/vtysh.conf:/etc/frr/vtysh.conf:ro
+    networks:
+      mobile_transit: {ipv4_address: 192.0.2.27}
+      transit_dc: {ipv4_address: 192.0.2.34}
+  dc:
+    <<: *frr
+    volumes:
+      - ./bgp/dc.conf:/etc/frr/frr.conf:ro
+      - ./bgp/daemons:/etc/frr/daemons:ro
+      - ./bgp/vtysh.conf:/etc/frr/vtysh.conf:ro
+    networks:
+      transit_dc: {ipv4_address: 192.0.2.35}
+      fibre_dc: {ipv4_address: 192.0.2.43}
+      dc_host: {ipv4_address: 203.0.113.2}
+  # Supplies iptables in fibre's network namespace without modifying the FRR image.
+  # The cut is on AS 64496 itself; this helper has no network or routes of its own.
+  fibre-access:
+    image: gatepost-venue:local
+    network_mode: service:fibre
+    depends_on: [fibre]
+    cap_add: [NET_ADMIN]
+    command: ["sleep", "infinity"]
+  venue-edge:
+    image: gatepost-venue:local
+    cap_add: [NET_ADMIN]
+    sysctls:
+      net.ipv4.ip_forward: "1"
+      net.ipv4.conf.all.rp_filter: "0"
+      net.ipv4.conf.default.rp_filter: "0"
+    command: ["sh", "/bgp/edge-start.sh"]
+    volumes: ["./bgp/edge-start.sh:/bgp/edge-start.sh:ro"]
+    healthcheck:
+      test: ["CMD", "test", "-f", "/run/bgp-edge-ready"]
+      interval: 1s
+      timeout: 1s
+      retries: 30
+    networks:
+      venue_fibre: {ipv4_address: 192.0.2.2}
+      venue_mobile: {ipv4_address: 192.0.2.10}
+      venue_host: {ipv4_address: 198.51.100.2}
+  # A curl-sending hub stand-in, not the Gatepost hub.
+  hub:
+    image: gatepost-venue:local
+    cap_add: [NET_ADMIN]
+    depends_on:
+      venue-edge: {condition: service_healthy}
+    command:
+      - sh
+      - -c
+      - >-
+        set -e;
+        ip route replace default via 198.51.100.2;
+        exec sleep infinity
+    networks:
+      venue_host: {ipv4_address: 198.51.100.3}
+  # The API is also a stand-in. tickets.gpb is already present in the venue image.
+  api:
+    image: gatepost-venue:local
+    cap_add: [NET_ADMIN]
+    command:
+      - sh
+      - -c
+      - >-
+        set -e;
+        ip route replace default via 203.0.113.2;
+        exec python3 /stub/stub.py
+    volumes: ["./stub.py:/stub/stub.py:ro"]
+    networks:
+      dc_host: {ipv4_address: 203.0.113.10}
+# Not internal: Docker drops forwarded traffic on internal networks, and every router here forwards.
+networks:
+  venue_fibre:
+    ipam: {config: [{subnet: 192.0.2.0/29}]}
+  venue_mobile:
+    ipam: {config: [{subnet: 192.0.2.8/29}]}
+  fibre_mobile:
+    ipam: {config: [{subnet: 192.0.2.16/29}]}
+  mobile_transit:
+    ipam: {config: [{subnet: 192.0.2.24/29}]}
+  transit_dc:
+    ipam: {config: [{subnet: 192.0.2.32/29}]}
+  fibre_dc:
+    ipam: {config: [{subnet: 192.0.2.40/29}]}
+  venue_host:
+    ipam: {config: [{subnet: 198.51.100.0/29}]}
+  dc_host:
+    ipam: {config: [{subnet: 203.0.113.0/24}]}

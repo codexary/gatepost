@@ -36,6 +36,66 @@ With the lab running, `sh lab/uplink-flap.sh` drops one in four ICMP echo reques
 
 With the lab running, `sh lab/uplink-reset.sh` opens a connection and receives 304, then sends another request on the same socket after the uplink switch. It requires the old connection to reset and a capture showing the RST came from the data centre. It checks both fibre-to-4G and 4G-to-fibre switches, requiring fresh connections to receive 304 and new data-centre request log entries from the selected exit.
 
+## Provider routing lab
+
+`lab/bgp.yaml` is a separate YAML Compose project, `gatepost-bgp`; the main
+`lab/compose.yaml` does not load it. With `gatepost-venue:local` already built (use
+`./scripts/dev.sh build-image`, then `docker compose -f lab/compose.yaml build hub`
+if needed), start it from the repository root:
+
+```sh
+docker compose -f lab/bgp.yaml up -d
+sh lab/bgp/looking-glass.sh fibre 203.0.113.0/24
+sh lab/bgp/looking-glass.sh mobile 203.0.113.0/24
+sh lab/bgp-paths.sh
+docker compose -f lab/bgp.yaml down -v
+```
+
+The `hub` at `198.51.100.3` sends curl requests, and `api` at `203.0.113.10`
+runs `lab/stub.py` using `/src/lab/data/tickets.gpb` from the venue image. Both are
+stand-ins, not Gatepost. This project runs neither the main lab's uplink watcher
+nor its API allowlist. `venue-edge` runs no BGP; the drill selects the exit by
+removing and restoring its fibre default. Its fibre default has metric 100
+and its 4G default metric 400. On the 4G interface it uses SNAT to translate the
+venue's `198.51.100.0/29` sources to `192.0.2.130`.
+
+The fibre operator, AS 64496, announces `198.51.100.0/24`; its peer, the 4G
+operator AS 64497, announces `192.0.2.128/25`. AS 64498 provides transit to
+64497 and the data centre, AS 64500. The data centre announces `203.0.113.0/24`
+to both 64496 and 64498. Transit originates no prefix. Customer, peer and provider
+routes receive local preference 200, 100 and 50 respectively. Only own and customer
+routes may be exported to a peer or provider, so no route crosses from a peer to a
+provider or between providers. See the [address plan](NETWORK-PLAN.md#provider-routing-lab)
+for ownership of the separate link ranges.
+
+The looking-glass script validates its operator and IPv4 prefix, then prints only
+that operator's raw `show ip bgp PREFIX` output. It stands for the operators'
+public read-only route query pages. Before printing session information, the drill
+polls both looking glasses for up to 60 seconds until each has a best path for
+`203.0.113.0/24`. It then reads and prints each router's raw `show bgp summary`,
+including received-prefix counts, and runs check 1: every session must be Established
+at that point. Next it prints the raw paths and checks that the fibre best AS_PATH
+is `64500`; the mobile best must be
+`64496 64500`, with `64498 64500` valid but not best. Only these parsed results
+permit the shared-AS-64496 conclusion: the access links are separate, but the
+normal paths share the fibre operator's backbone. This lab does not change that
+dependency or measure BGP convergence time.
+
+For the return-path contrast, the drill drops both directions of the venue fibre
+access on AS 64496 while leaving its interface up, then selects the 4G default.
+`fibre-access` supplies iptables in the fibre router's network namespace; it is
+not another router and does not alter the pinned FRR image. Without SNAT, the
+conditional HTTP request must time out with curl status 28, and the fibre access
+drop counter must increase: the reply still follows the venue's fixed fibre block.
+With SNAT restored and the access still cut, the same request must answer 304 and
+the API must record a new request from `192.0.2.130`. Only addresses and counts
+are printed from API logs. A cleanup trap removes the cut rules and restores the
+fibre default and SNAT, including after an interrupted check; the 4G default stays
+installed throughout. The final line counts failures.
+
+The main lab's `backup-router` translating the hub to `10.77.30.3` stands for
+what this routing lab shows with `192.0.2.130`.
+
 ## DNS
 
 `dnsmasq` at `10.77.20.53` serves venue names and `api.elsworne.example` with a five-second local TTL. Other names are forwarded to Docker's embedded resolver. Run `sh lab/dns-queries.sh` to record local and forwarded answers. Run `sh lab/dns-address-change.sh` to move the API A record from `.30.10` to `.30.11`, reload dnsmasq, and stop the old stub; the script then waits up to 15 seconds for the hub to log `event=dc_link state=connected address=10.77.30.11 previous=10.77.30.10` and fails if it does not. The hub re-resolves after five seconds and on connection failure. Since `getaddrinfo` does not return TTL, the five-second cache setting matches the lab resolver. The hub tries every returned IPv4 address. When a lookup fails it keeps the last good addresses for at most 30 seconds, then logs `event=dc_dns state=failed reason=stale_expired` at `ERROR` and stops using them until a lookup succeeds. Run `sh lab/dns-failure.sh` to exercise this path.

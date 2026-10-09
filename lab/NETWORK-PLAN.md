@@ -43,6 +43,38 @@ The data centre team owns the API allowlist: `dc` and `dc2` accept TCP port 8080
 
 A TCP connection opened through one exit does not migrate to the other. Each router keeps its own NAT mappings; after a switch, the next packet on the old connection is translated to a different source address by the new exit, so the data centre has no matching connection and returns a TCP RST. `sh lab/uplink-reset.sh` checks this in both directions, from fibre to 4G and back, and verifies that new connections complete conditional HTTP requests through the new exit.
 
+## Provider routing lab
+
+The separate `lab/bgp.yaml` project uses only documentation addresses and AS
+numbers. Its `hub` and API are stand-ins, not Gatepost; this project runs neither
+the main lab's uplink watcher nor its API allowlist. `venue-edge` uses static
+defaults and 4G SNAT, not BGP; the drill selects the default route.
+
+| Range | Owner / use |
+| --- | --- |
+| `192.0.2.0/26` | Lab link addressing only, not the 4G operator's advertised prefix |
+| `192.0.2.0/29` | Venue–fibre access: edge `.2`, AS 64496 `.3` |
+| `192.0.2.8/29` | Venue–4G access: edge `.10`, AS 64497 `.11` |
+| `192.0.2.16/29` | Fibre–4G peer link: AS 64496 `.18`, AS 64497 `.19` |
+| `192.0.2.24/29` | 4G–transit: customer AS 64497 `.26`, provider AS 64498 `.27` |
+| `192.0.2.32/29` | Transit–data centre: provider AS 64498 `.34`, customer AS 64500 `.35` |
+| `192.0.2.40/29` | Fibre–data centre: provider AS 64496 `.42`, customer AS 64500 `.43` |
+| `192.0.2.48/29`, `192.0.2.56/29` | Reserved, unused lab links |
+| `192.0.2.128/25` | 4G operator AS 64497; venue SNAT address `192.0.2.130/32` |
+| `198.51.100.0/24` | Fibre operator AS 64496; venue block `198.51.100.0/29`, edge `.2`, hub `.3` |
+| `203.0.113.0/24` | Data centre AS 64500; router `.2`, API `.10` |
+
+AS 64498 originates no prefix. The mobile operator routes `192.0.2.130/32`
+over its access link to `192.0.2.10`; the fibre operator routes the venue `/29`
+to `192.0.2.2`. The `/29` and `/32` stay within their operators: only the owning
+`/24` and `/25` are announced with BGP. Docker bridges reserve the first usable
+address of each subnet; all host defaults point to the lab routers instead.
+See the [routing lab instructions](README.md#provider-routing-lab) for the
+looking glasses and the path/SNAT drill.
+
+The main lab's `backup-router` translating the hub to `10.77.30.3` stands for
+what this routing lab shows with `192.0.2.130`.
+
 ## Reproduce the evidence
 
 Build the base image with `./scripts/dev.sh build-image` if needed, then start the lab with `docker compose -f lab/compose.yaml up -d --build`. Run `sh lab/venue-network.sh` with the lab already running. It waits up to 30 seconds for both reserved addresses and both gate daemons, then writes and checks the following files under `lab/captures/venue-network/`. Each successful file prints `<file>: ok`; the first failed check stops the script with a one-line message and a non-zero exit status. Packet times are relative to the first packet in each capture; temporary files inside the containers are removed.
