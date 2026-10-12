@@ -594,6 +594,8 @@ int main(int argc, char **argv) {
                 } else if (!sync_mode) {
                     if (gate_store_load(&store, tickets) != 0)
                         gate_log_errno("ticket_reload");
+                    else
+                        gate_log("INFO", "ticket_reload", "state=complete count=%zu", store.count);
                 } else if (background) {
                     if (sync_pid != -1)
                         sync_pending = 1;
