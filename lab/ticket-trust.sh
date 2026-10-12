@@ -1,0 +1,381 @@
+#!/bin/sh
+set -eu
+export LC_ALL=C
+cd "$(dirname "$0")/.."
+compose='docker compose -f lab/compose.yaml'
+stage=readiness
+failed=0
+completed=0
+cut=0
+changed=0
+journal_changed=0
+hub_backup=
+gate_backup=
+tag=ticket-trust-$$
+tickets=/src/lab/tickets.txt
+
+run() {
+  service=$1
+  shift
+  $compose exec -T "$service" env LC_ALL=C "$@"
+}
+
+# The router keeps running while the hub restarts; all log clocks use epoch time.
+now_ms() {
+  ns=$(run router date +%s%N) || return 1
+  printf '%s\n' "$((ns / 1000000))"
+}
+
+read_logs() {
+  logs=$($compose logs --no-color --no-log-prefix "$1")
+}
+
+line_count() {
+  printf '%s\n' "$logs" | awk 'END { print NR + 0 }'
+}
+
+# Print every relevant line, replacing only its absolute timestamp with elapsed time.
+# These events contain state, counts and barcodes, never credentials or key material.
+evidence() {
+  printf '%s\n' "$logs" | awk -v service="$1" -v first="$2" -v start="$started" '
+    NR > first && (/event=(ticket_[^ ]+|tickets|hub_link|scan|offline_[^ ]+|operation_failed)( |$)/ ||
+                   /^listening=/ || /^(ACCEPT|REJECT)$/) {
+      if ($1 ~ /^time=[0-9]+$/) {
+        split($1, stamp, "=")
+        sub(/^time=[0-9]+/, sprintf("after=%.3fs", (stamp[2] / 1000 - start) / 1000))
+      }
+      print service ": " $0
+    }'
+}
+
+online() {
+  printf '%s\n' "$logs" | awk '
+    /event=hub_link / {
+      for (i = 1; i <= NF; i++) if ($i ~ /^state=/) state = $i
+    }
+    END { exit state != "state=online" }'
+}
+
+installed() {
+  printf '%s\n' "$logs" | awk -v first="$1" -v count="count=$2" '
+    NR > first && $3 == "event=ticket_reload" { latest = $4 " " $5 }
+    END { exit latest != "state=complete " count }'
+}
+
+list_matches() {
+  run "$1" sh -s -- "$tickets" "$2" "$3" <<'SH'
+set -eu
+path=$1
+expected=$2
+[ "$(readlink /proc/1/exe)" = /src/build/debug/gated ]
+actual=$(sha256sum "$path")
+[ "${actual%% *}" = "$expected" ]
+if [ "$3" -eq 1 ]; then
+  [ -f "$path.etag" ]
+  [ "$(cat "$path.etag")" = "\"$expected\"" ]
+fi
+SH
+}
+
+wait_gate() {
+  waiting_gate=$1
+  expected_hash=$2
+  expected_count=$3
+  first_line=$4
+  deadline=$5
+  require_reload=${6:-1}
+  while :; do
+    read_logs "$waiting_gate" || return 1
+    gate_ready=0
+    if list_matches "$waiting_gate" "$expected_hash" "$require_reload" &&
+        { [ "$require_reload" -eq 0 ] || installed "$first_line" "$expected_count"; }; then
+      gate_ready=1
+    fi
+    observed=$(now_ms) || return 1
+    if [ "$gate_ready" -eq 1 ] && [ "$observed" -le "$deadline" ]; then
+      printf '%s local list SHA-256 matches hub; gated running: ok\n' "$waiting_gate"
+      if [ "$require_reload" -eq 1 ]; then evidence "$waiting_gate" "$first_line"; fi
+      return 0
+    fi
+    if [ "$observed" -ge "$deadline" ]; then
+      evidence "$waiting_gate" "$first_line"
+      return 1
+    fi
+  done
+}
+
+restart_hub() {
+  read_logs hub || return 1
+  hub_first=$(line_count) || return 1
+  hub_now=$(now_ms) || return 1
+  hub_deadline=$((hub_now + 60000))
+  $compose restart hub || return 1
+  while :; do
+    read_logs hub || return 1
+    hub_now=$(now_ms) || return 1
+    if printf '%s\n' "$logs" | awk -v first="$hub_first" '
+        NR > first && /^listening=0.0.0.0:7000 / { found = 1 }
+        END { exit !found }'; then
+      evidence hub "$hub_first"
+      [ "$hub_now" -le "$hub_deadline" ] || return 1
+      return 0
+    fi
+    if [ "$hub_now" -ge "$hub_deadline" ]; then
+      evidence hub "$hub_first"
+      return 1
+    fi
+  done
+}
+
+remove_cut() {
+  if [ "$cut" -eq 0 ]; then return 0; fi
+  run router sh -s -- "$tag" <<'SH'
+set -eu
+set -- FORWARD -s 10.77.10.11/32 -d 10.77.20.10/32 -p tcp --dport 7000 \
+  -m comment --comment "$1" -j DROP
+status=0
+iptables -w -C "$@" 2>/dev/null || status=$?
+case "$status" in
+  0) iptables -w -D "$@" ;;
+  1) iptables -w -S FORWARD >/dev/null ;;
+  *) exit "$status" ;;
+esac
+SH
+}
+
+restore_journal() {
+  if [ "$journal_changed" -eq 0 ]; then return 0; fi
+  # Do this while gate1 is still cut off, before its next automatic report upload.
+  run gate1 sh -s -- "$gate_backup" <<'SH'
+set -eu
+if [ -f "$1/offline.log" ]; then
+  cp -p "$1/offline.log" /var/lib/gatepost/offline.log
+  cmp "$1/offline.log" /var/lib/gatepost/offline.log
+else
+  test -f "$1/absent"
+  rm -f /var/lib/gatepost/offline.log
+fi
+SH
+}
+
+restore_tickets() {
+  if [ "$changed" -eq 0 ]; then return 0; fi
+  run hub sh -s -- "$hub_backup" "$tickets" <<'SH'
+set -eu
+cp -p "$1/tickets.txt" "$1/restored.txt"
+mv "$1/restored.txt" "$2"
+cmp "$1/tickets.txt" "$2"
+SH
+}
+
+cleanup() {
+  status=$?
+  trap - 0
+  trap '' HUP INT TERM
+  if [ "$completed" -eq 0 ]; then
+    printf '%s: FAIL (setup or command failed)\n' "$stage" >&2
+    failed=$((failed + 1))
+  fi
+  restored=1
+  if ! restore_journal; then
+    printf 'cleanup offline journal: FAIL\n' >&2
+    failed=$((failed + 1))
+    restored=0
+  fi
+  if ! restore_tickets; then
+    printf 'cleanup hub ticket file: FAIL\n' >&2
+    failed=$((failed + 1))
+    restored=0
+  fi
+  if [ "$changed" -eq 1 ]; then
+    if ! restart_hub; then
+      printf 'cleanup hub restart: FAIL\n' >&2
+      failed=$((failed + 1))
+      restored=0
+    fi
+  fi
+  if ! remove_cut; then
+    printf 'cleanup router rule: FAIL\n' >&2
+    failed=$((failed + 1))
+    restored=0
+  fi
+  if [ "$changed" -eq 1 ] && [ "$restored" -eq 1 ]; then
+    if recovery_now=$(now_ms); then
+      recovery_deadline=$((recovery_now + 90000))
+      for gate in gate1 gate2; do
+        if wait_gate "$gate" "$original_hash" "$original_count" 0 "$recovery_deadline"; then
+          printf 'cleanup %s original list and gated running: ok\n' "$gate"
+        else
+          printf 'cleanup %s original list and gated running: FAIL\n' "$gate" >&2
+          failed=$((failed + 1))
+          restored=0
+        fi
+      done
+    else
+      printf 'cleanup recovery clock: FAIL\n' >&2
+      failed=$((failed + 1))
+      restored=0
+    fi
+  fi
+  # Keep backups available if recovery failed; never discard the only original.
+  if [ "$restored" -eq 1 ]; then
+    if [ -n "$hub_backup" ] && ! run hub rm -r "$hub_backup"; then
+      printf 'cleanup hub backup: FAIL\n' >&2
+      failed=$((failed + 1))
+    fi
+    if [ -n "$gate_backup" ] && ! run gate1 rm -r "$gate_backup"; then
+      printf 'cleanup gate backup: FAIL\n' >&2
+      failed=$((failed + 1))
+    fi
+  fi
+  printf 'result: %s checks failed\n' "$failed"
+  if [ "$failed" -ne 0 ]; then status=1; fi
+  exit "$status"
+}
+trap cleanup 0
+trap 'exit 1' HUP INT TERM
+
+report() {
+  if [ "$1" -eq 1 ]; then
+    printf '%s: ok\n' "$stage"
+  else
+    printf '%s: FAIL\n' "$stage"
+    failed=$((failed + 1))
+  fi
+}
+
+scan() {
+  scanned=$1
+  read_logs gate1
+  scan_first=$(line_count)
+  read_logs hub
+  scan_hub_first=$(line_count)
+  scan_deadline=$(($(now_ms) + 10000))
+  printf 'gate1 scan barcode=%s\n' "$scanned"
+  run gate1 sh -c 'printf "%s\n" "$1" > /proc/1/fd/0' sh "$scanned"
+  scan_result=
+  while :; do
+    read_logs gate1
+    scan_result=$(printf '%s\n' "$logs" | awk -v first="$scan_first" '
+      NR > first && /^(ACCEPT|REJECT)$/ { result = $0; count++ }
+      END { if (count == 1) print result; else if (count > 1) print "AMBIGUOUS" }')
+    if [ -n "$scan_result" ] || [ "$(now_ms)" -ge "$scan_deadline" ]; then break; fi
+  done
+  evidence gate1 "$scan_first"
+  scan_online=0
+  if online; then scan_online=1; fi
+  scan_offline_seen=0
+  if printf '%s\n' "$logs" | awk -v first="$scan_first" '
+      NR > first && /event=hub_link gate=gate1 state=offline( |$)/ { found = 1 }
+      END { exit !found }'; then scan_offline_seen=1; fi
+  read_logs hub
+  evidence hub "$scan_hub_first"
+  scan_hub_seen=0
+  if printf '%s\n' "$logs" | awk -v first="$scan_hub_first" -v ticket="ticket=$scanned" '
+      NR > first && $3 == "event=scan" && $5 == ticket { found = 1 }
+      END { exit !found }'; then scan_hub_seen=1; fi
+  if [ "$scan_hub_seen" -eq 0 ]; then
+    printf 'hub: no scan line for barcode=%s\n' "$scanned"
+  fi
+  if [ "$(now_ms)" -gt "$scan_deadline" ]; then scan_result=TIMEOUT; fi
+  printf 'gate1 barcode=%s result=%s\n' "$scanned" "${scan_result:-TIMEOUT}"
+}
+
+printf 'kernel='
+run router uname -srm
+started=$(now_ms)
+ready_deadline=$((started + 90000))
+original_hash=$(run hub sha256sum "$tickets")
+original_hash=${original_hash%% *}
+original_count=$(run hub awk 'END { print NR }' "$tickets")
+for gate in gate1 gate2; do
+  wait_gate "$gate" "$original_hash" "$original_count" 0 "$ready_deadline" 0
+done
+printf 'readiness: ok\n'
+
+stage='add tickets the data centre did not issue'
+hub_backup=$(run hub mktemp -d /tmp/ticket-trust.XXXXXX)
+run hub cp -p "$tickets" "$hub_backup/tickets.txt"
+gate_backup=$(run gate1 mktemp -d /tmp/ticket-trust.XXXXXX)
+run gate1 sh -s -- "$gate_backup" <<'SH'
+set -eu
+if [ -f /var/lib/gatepost/offline.log ]; then
+  cp -p /var/lib/gatepost/offline.log "$1/offline.log"
+else
+  touch "$1/absent"
+fi
+SH
+control=$(run hub sh -s -- "$tickets" <<'SH'
+set -eu
+reports=/var/lib/gatepost/reports.log
+if [ ! -f "$reports" ]; then reports=/dev/null; fi
+awk '
+  FILENAME == ARGV[1] { used[$3] = 1; next }
+  length($0) == 15 && /^GP-[0-9]+$/ && !($0 in used) { print; exit }
+' "$reports" "$1"
+SH
+)
+[ -n "$control" ]
+# Use two unused values: an online scan marks its barcode used in gate1 too.
+added=$(run hub awk '
+  { present[$0] = 1 }
+  END {
+    for (n = 999999999999; n >= 999999000000 && found < 2; n--) {
+      ticket = sprintf("GP-%012.0f", n)
+      if (!(ticket in present)) { print ticket; found++ }
+    }
+    if (found != 2) exit 1
+  }' "$tickets")
+online_ticket=$(printf '%s\n' "$added" | awk 'NR == 1')
+offline_ticket=$(printf '%s\n' "$added" | awk 'NR == 2')
+# The stubs serve this binary list; check both copies without printing its contents.
+for dc in dc dc2; do
+  run "$dc" sh -s -- "$online_ticket" "$offline_ticket" <<'SH'
+set -eu
+for ticket do
+  status=0
+  grep -aFq "$ticket" /src/lab/data/tickets.gpb || status=$?
+  [ "$status" -eq 1 ]
+done
+SH
+done
+read_logs gate1
+install_first=$(line_count)
+changed=1
+run hub sh -c 'printf "%s\n%s\n" "$2" "$3" >> "$1"' sh \
+  "$tickets" "$online_ticket" "$offline_ticket"
+new_hash=$(run hub sha256sum "$tickets")
+new_hash=${new_hash%% *}
+# The admission store is loaded only at startup; /tickets reads the file on each GET.
+restart_hub
+stage='gate1 installs the changed list'
+install_deadline=$(($(now_ms) + 60000))
+wait_gate gate1 "$new_hash" "$((original_count + 2))" "$install_first" "$install_deadline"
+printf '%s: ok\n' "$stage"
+
+stage='control: an existing ticket is accepted'
+scan "$control"
+if [ "$scan_result" != ACCEPT ] || [ "$scan_online" -ne 1 ] ||
+    [ "$scan_offline_seen" -ne 0 ]; then exit 1; fi
+report 1
+
+stage='1: a ticket the data centre did not issue is rejected with the hub reachable'
+scan "$online_ticket"
+check_ok=0
+if [ "$scan_result" = REJECT ] && [ "$scan_online" -eq 1 ] &&
+    [ "$scan_offline_seen" -eq 0 ]; then check_ok=1; fi
+report "$check_ok"
+
+stage='gate1 goes offline'
+# Register before insertion so an interruption still removes a partially applied cut.
+cut=1
+run router iptables -w -I FORWARD -s 10.77.10.11/32 -d 10.77.20.10/32 \
+  -p tcp --dport 7000 -m comment --comment "$tag" -j DROP
+
+stage='2: a ticket the data centre did not issue is rejected with the hub unreachable'
+journal_changed=1
+scan "$offline_ticket"
+check_ok=0
+if [ "$scan_result" = REJECT ] && [ "$scan_hub_seen" -eq 0 ]; then check_ok=1; fi
+report "$check_ok"
+completed=1
