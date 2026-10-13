@@ -24,7 +24,7 @@ RUN rm -f /etc/apt/sources.list.d/debian.sources && \
     dnsutils \
     openssl \
     libssl-dev \
-    libsodium-dev \
+    libsodium-dev=1.0.18-1+deb12u1 \
     libgpiod-dev \
     libsystemd-dev \
     libcurl4-openssl-dev \
