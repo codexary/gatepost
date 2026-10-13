@@ -49,6 +49,19 @@ def scan(gate, ticket, errors):
     decision = gate.stdout.readline()
     assert decision == b'ACCEPT\n', decision_message(errors, decision)
 
+def report(port, payload):
+    with socket.create_connection(('127.0.0.1', port), timeout=2) as peer:
+        peer.sendall(b'GTP1' + struct.pack('!BBHII', 2, 9, 0, len(payload), 9) + payload)
+        def exact(size):
+            data = b''
+            while len(data) < size:
+                chunk = peer.recv(size - len(data))
+                assert chunk, 'truncated report reply'
+                data += chunk
+            return data
+        head = exact(16)
+        return head[5], exact(struct.unpack('!I', head[8:12])[0])
+
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
     ticket = 'GP-000000000001'
@@ -110,6 +123,46 @@ with tempfile.TemporaryDirectory() as directory:
             body = peer.recv(length)
             assert head[5] == 10 and body == b'RECORDED'
         assert report_path.read_text().splitlines().count(fresh) == 1
+        long_barcode = 'X' * 511
+        long_gate = 'g' * 63
+        long_report = 'a' * 32 + ' ' + long_gate + ' ' + long_barcode
+        assert report(port, long_report.encode()) == (10, b'RECORDED')
+        assert report(port, long_report.encode()) == (10, b'RECORDED')
+        assert report(port, (long_report + 'X').encode())[0] == 127
+        assert report_path.read_text().splitlines().count(long_report) == 1
+        hub.terminate(); hub.wait(timeout=3)
+        hub = start_hub(hub_tickets, port, report_path)
+        assert report(port, long_report.encode()) == (10, b'RECORDED')
+        assert report_path.read_text().splitlines().count(long_report) == 1
+        durable_report = 'b' * 32 + ' ' + long_gate + ' ' + long_barcode
+        with report_path.open('a') as durable:
+            durable.write(durable_report + '\n')
+            durable.flush()
+            os.fsync(durable.fileno())
+        assert report(port, durable_report.encode()) == (10, b'RECORDED')
+        assert report_path.read_text().splitlines().count(durable_report) == 1
+
+        # A seeded journal exercises restoration and the real report upload path.
+        local = root / 'long.txt'; local.write_text(long_barcode + '\n')
+        journal = root / 'long.offline'
+        pending = 'c' * 32 + ' ' + long_gate + ' ' + long_barcode
+        journal.write_text(pending + '\n')
+        env = os.environ.copy(); env['GATEPOST_OFFLINE_FILE'] = str(journal)
+        errors = root / 'long.stderr'
+        with errors.open('wb') as log:
+            gate = subprocess.Popen([GATED, '--gate-id', long_gate, '--hub',
+                                     f'127.0.0.1:{port}', str(local)], env=env,
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=log, bufsize=0)
+        gates.append(gate)
+        for _ in range(100):
+            if pending in report_path.read_text().splitlines(): break
+            time.sleep(.1)
+        else: raise AssertionError('maximum-length journal was not uploaded')
+        gate.stdin.write((long_barcode + '\n').encode()); gate.stdin.flush()
+        ready, _, _ = select.select([gate.stdout], [], [], 3)
+        decision = gate.stdout.readline() if ready else None
+        assert ready and decision == b'REJECT\n', decision_message(errors, decision)
     finally:
         for gate in gates:
             if gate.poll() is None:

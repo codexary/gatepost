@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "reports.h"
 #include "durable.h"
+#include "report.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -72,11 +73,11 @@ int reports_init(report_store *reports, const char *path, gate_store *tickets,
     FILE *file = fopen(path, "r");
     if (!file)
         return errno == ENOENT ? 0 : -1;
-    char line[192], id[33], gate_id[64], barcode[GATE_BARCODE_MAX + 1], extra;
+    char line[GATE_REPORT_LINE_SIZE], id[33], gate_id[64], barcode[GATE_BARCODE_MAX + 1], extra;
     int result = 0;
     while (fgets(line, sizeof line, file)) {
         if (!strchr(line, '\n') ||
-            sscanf(line, "%32s %63s %63s %c", id, gate_id, barcode, &extra) != 3 || !valid_id(id) ||
+            sscanf(line, GATE_REPORT_FIELDS, id, gate_id, barcode, &extra) != 3 || !valid_id(id) ||
             !valid_text(gate_id, 63) || !valid_text(barcode, GATE_BARCODE_MAX) ||
             add_entry(reports, id, gate_id, barcode) != 0) {
             result = -1;
@@ -93,11 +94,12 @@ static int disk_lookup(const char *path, const char *id, const char *gate_id, co
     FILE *file = fopen(path, "r");
     if (!file)
         return errno == ENOENT ? 0 : -1;
-    char line[192], stored_id[33], stored_gate[64], stored_barcode[GATE_BARCODE_MAX + 1], extra;
+    char line[GATE_REPORT_LINE_SIZE], stored_id[33], stored_gate[64],
+        stored_barcode[GATE_BARCODE_MAX + 1], extra;
     int result = 0;
     while (fgets(line, sizeof line, file)) {
-        if (!strchr(line, '\n') || sscanf(line, "%32s %63s %63s %c", stored_id, stored_gate,
-                                          stored_barcode, &extra) != 3) {
+        if (!strchr(line, '\n') ||
+            sscanf(line, GATE_REPORT_FIELDS, stored_id, stored_gate, stored_barcode, &extra) != 3) {
             result = -1;
             break;
         }
@@ -142,7 +144,7 @@ int reports_record(report_store *reports, const char *id, const char *gate_id,
         reports->entries = next;
         reports->capacity = capacity;
     }
-    char line[192];
+    char line[GATE_REPORT_LINE_SIZE];
     int length = snprintf(line, sizeof line, "%s %s %s\n", id, gate_id, barcode);
     if (length <= 0 || (size_t)length >= sizeof line) {
         pthread_mutex_unlock(&reports->lock);

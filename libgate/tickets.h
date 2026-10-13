@@ -2,7 +2,7 @@
 #define GATE_TICKETS_H
 #include <stdbool.h>
 #include <stddef.h>
-#define GATE_BARCODE_MAX 63
+#define GATE_BARCODE_MAX 511
 typedef struct {
     char *barcode;
     bool used;

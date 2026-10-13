@@ -34,7 +34,9 @@ def rpc(peer, kind, number, payload=b''):
 
 with tempfile.TemporaryDirectory() as directory:
     tickets = Path(directory) / 'tickets.txt'
-    tickets.write_text('GP-000000000001\nGP-000000000002\nGP-000000000003\n')
+    long_barcode = b'X' * 511
+    tickets.write_text('GP-000000000001\nGP-000000000002\nGP-000000000003\n' +
+                       long_barcode.decode() + '\n')
     port = free_port()
     env = os.environ.copy(); env['GATEPOST_STATUS'] = '1'
     hub = subprocess.Popen([HUB, str(tickets), str(port), 'pool'], env=env,
@@ -61,5 +63,22 @@ with tempfile.TemporaryDirectory() as directory:
             status = b''
             while chunk := peer.recv(1024): status += chunk
             assert b'"legacy_connections":2' in status, status
+        with socket.create_connection(('127.0.0.1', port), timeout=2) as peer:
+            peer.sendall(b'LOOKUP ' + long_barcode + b'\n')
+            assert peer.recv(32) == b'FOUND\n'
+            peer.sendall(b'SCAN ' + b'g' * 63 + b' ' + long_barcode + b'\n')
+            assert peer.recv(32) == b'ACCEPT\n'
+        for prefix in (b'LOOKUP ', b'SCAN ' + b'g' * 63 + b' '):
+            with socket.create_connection(('127.0.0.1', port), timeout=2) as peer:
+                peer.sendall(prefix + long_barcode + b'X\n')
+                try:
+                    assert peer.recv(32) == b''
+                except ConnectionResetError:
+                    pass  # An overlong line may leave unread bytes when the hub closes.
+        with socket.create_connection(('127.0.0.1', port), timeout=2) as peer:
+            assert rpc(peer, 1, 50, long_barcode) == (2, b'FOUND')
+            assert rpc(peer, 3, 51, long_barcode) == (4, b'REJECT')
+            for number, kind in enumerate((1, 3), 52):
+                assert rpc(peer, kind, number, long_barcode + b'X')[0] == 127
     finally:
         hub.terminate(); hub.wait(timeout=3)

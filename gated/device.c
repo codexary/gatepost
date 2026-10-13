@@ -203,8 +203,8 @@ int device_scanner_next(device_scanner *s, char *barcode, size_t capacity, int t
         return n == 0 ? -1 : -2;
     }
     if (byte != '\n') {
-        /* The LF is the 256th and final permitted wire byte. */
-        if (s->used < 255)
+        /* Reserve the final byte for NUL once LF completes the line. */
+        if (s->used < sizeof s->line - 1)
             s->line[s->used++] = byte;
         else
             s->overflow = 1;

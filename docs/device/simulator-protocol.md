@@ -2,7 +2,7 @@ English | [简体中文](simulator-protocol.zh-CN.md)
 
 # Gate device simulator protocol
 
-This is the wire contract between `gated` and a simulator. The simulator is a TCP server; `gated` opens **two independent connections per gate**, one for scanner input and one for outputs. Each connection carries ASCII lines terminated by LF (`\n`). The maximum line length is 256 bytes **including LF**. Senders must not emit a longer line. Receivers log and ignore unknown, malformed, or overlong lines; they discard an overlong line through its LF before accepting another. CRLF is not part of this protocol. There is no binary framing or acknowledgement. A command is complete only after LF. No command may contain an embedded LF, CR, NUL, or non-ASCII byte.
+This is the wire contract between `gated` and a simulator. The simulator is a TCP server; `gated` opens **two independent connections per gate**, one for scanner input and one for outputs. Each connection carries ASCII lines terminated by LF (`\n`). Scanner input lines may be at most 517 bytes **including LF** (`SCAN ` plus a 511-byte barcode and LF); all other lines remain limited to 256 bytes including LF. Senders must not emit a longer line. Receivers log and ignore unknown, malformed, or overlong lines; they discard an overlong line through its LF before accepting another. CRLF is not part of this protocol. There is no binary framing or acknowledgement. A command is complete only after LF. No command may contain an embedded LF, CR, NUL, or non-ASCII byte.
 
 `gated` is the client for both connections. It retries a lost or refused connection once per second. The simulator accepts either connection in any order and associates it using the gate id in `HELLO`. A missing simulator is treated as unplugged hardware: `gated` logs the loss, keeps its ticket state, and continues trying. Scanner scans cannot arrive while its connection is down. Output commands issued while the outputs connection is down may be lost; the simulator must not infer a past relay action after reconnect. On each new outputs connection, `gated` sends its current network LED state after `HELLO`.
 
@@ -30,7 +30,7 @@ After `HELLO`, the simulator sends one line per barcode:
 SCAN <barcode>\n
 ```
 
-`<barcode>` is a nonempty ASCII token of at most `GATE_BARCODE_MAX` (63) bytes, with no whitespace. It is sent exactly once per physical scan. An invalid or overlong barcode is rejected by the gate as one scan; it must never be split into multiple scans. The simulator sends no other scanner commands. `gated` logs and ignores unknown command lines.
+`<barcode>` is a nonempty ASCII token of at most `GATE_BARCODE_MAX` (511) bytes, with no whitespace. It is sent exactly once per physical scan. An invalid or overlong barcode is rejected by the gate as one scan; it must never be split into multiple scans. The simulator sends no other scanner commands. `gated` logs and ignores unknown command lines.
 
 ## Outputs connection
 

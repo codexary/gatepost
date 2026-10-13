@@ -3,6 +3,7 @@
 #include "hub.h"
 #include "log.h"
 #include "protocol_io.h"
+#include "report.h"
 #include "tickets.h"
 #include <arpa/inet.h>
 #include <errno.h>
@@ -313,7 +314,9 @@ int hub_link_check(hub_endpoint *endpoint, const char *gate_id) {
 
 int hub_report(hub_endpoint *endpoint, const char *scan_id, const char *gate_id,
                const char *barcode) {
-    char payload[192];
+    if (!barcode || !*barcode || strlen(barcode) > GATE_BARCODE_MAX)
+        return -1;
+    char payload[GATE_REPORT_LINE_SIZE];
     int length = snprintf(payload, sizeof payload, "%s %s %s", scan_id, gate_id, barcode);
     if (length <= 0 || (size_t)length >= sizeof payload)
         return -1;

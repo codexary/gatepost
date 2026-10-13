@@ -33,8 +33,9 @@ hide them or prevent someone from copying an entire valid barcode. Admission and
 duplicate-use decisions still require ticket state.
 
 **Gates do not read signed barcodes yet.** They still accept only `GP-` followed by
-12 digits and retain their 63-byte barcode buffer. This format and issuing tool do
-not change gate admission or the ticket list used by gates today.
+12 digits. Barcode buffers now allow 511 bytes plus NUL, leaving room for the
+388-byte signed format. This capacity change does not change gate admission or
+the ticket list used by gates today.
 
 ## Stand-in tool
 

@@ -1,6 +1,7 @@
 #ifndef GATEPOST_DEVICE_H
 #define GATEPOST_DEVICE_H
 
+#include "tickets.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -24,7 +25,8 @@ typedef struct {
     int wake_fd;
     char gate_id[64];
     long long retry_at_ms;
-    char line[257];
+    /* SCAN prefix and barcode, plus NUL (or LF on the wire). */
+    char line[GATE_BARCODE_MAX + sizeof "SCAN "];
     size_t used;
     int overflow;
 } device_scanner;

@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "offline.h"
 #include "durable.h"
+#include "report.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
@@ -46,7 +47,7 @@ int offline_record(const char *path, const char *gate_id, const char *barcode) {
     unsigned char random[16];
     if (read_random(random) != 0)
         return -1;
-    char id[33], line[192];
+    char id[33], line[GATE_REPORT_LINE_SIZE];
     static const char digits[] = "0123456789abcdef";
     for (size_t i = 0; i < 16; ++i) {
         id[i * 2] = digits[random[i] >> 4];
@@ -75,7 +76,7 @@ int offline_record(const char *path, const char *gate_id, const char *barcode) {
 static int parse_line(const char *line, char id[33], char gate_id[64],
                       char barcode[GATE_BARCODE_MAX + 1]) {
     char extra;
-    if (sscanf(line, "%32s %63s %63s %c", id, gate_id, barcode, &extra) != 3 || strlen(id) != 32)
+    if (sscanf(line, GATE_REPORT_FIELDS, id, gate_id, barcode, &extra) != 3 || strlen(id) != 32)
         return -1;
     for (size_t i = 0; i < 32; ++i)
         if (!((id[i] >= '0' && id[i] <= '9') || (id[i] >= 'a' && id[i] <= 'f')))
@@ -86,7 +87,7 @@ int offline_restore(const char *path, gate_store *store, gate_mapped *mapped) {
     FILE *file = fopen(path, "r");
     if (!file)
         return errno == ENOENT ? 0 : -1;
-    char line[192], id[33], gate_id[64], barcode[GATE_BARCODE_MAX + 1];
+    char line[GATE_REPORT_LINE_SIZE], id[33], gate_id[64], barcode[GATE_BARCODE_MAX + 1];
     int result = 0;
     while (fgets(line, sizeof line, file)) {
         if (!strchr(line, '\n') || parse_line(line, id, gate_id, barcode) != 0) {
@@ -112,7 +113,7 @@ int offline_upload_next(const char *path, long *offset, hub_endpoint *hub) {
         fclose(file);
         return -1;
     }
-    char line[192], id[33], gate_id[64], barcode[GATE_BARCODE_MAX + 1];
+    char line[GATE_REPORT_LINE_SIZE], id[33], gate_id[64], barcode[GATE_BARCODE_MAX + 1];
     if (!fgets(line, sizeof line, file)) {
         int failed = ferror(file);
         fclose(file);

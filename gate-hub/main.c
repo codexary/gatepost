@@ -5,6 +5,7 @@
 #include "metrics.h"
 #include "prometheus.h"
 #include "protocol_io.h"
+#include "report.h"
 #include "reports.h"
 #include "tickets.h"
 #include <arpa/inet.h>
@@ -20,7 +21,8 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { LINE_SIZE = 128, QUEUE_SIZE = 64, WORKERS = 8 };
+/* SCAN, gate ID and barcode, with room to read LF and append NUL. */
+enum { LINE_SIZE = 5 + 63 + 1 + GATE_BARCODE_MAX + 2, QUEUE_SIZE = 64, WORKERS = 8 };
 typedef struct {
     int sockets[QUEUE_SIZE];
     size_t head, tail, count;
@@ -317,14 +319,15 @@ static void serve_binary(hub *owner, int fd) {
                 prometheus_stats(gate);
             }
         } else if (request.type == GATE_REPORT) {
-            if (!request.length || request.length >= 192 ||
+            if (!request.length || request.length >= GATE_REPORT_LINE_SIZE ||
                 memchr(request.payload, 0, request.length))
                 reply_text(&reply, GATE_ERROR, "invalid report");
             else {
-                char text[192], id[33], gate_id[64], barcode[GATE_BARCODE_MAX + 1], extra;
+                char text[GATE_REPORT_LINE_SIZE], id[33], gate_id[64],
+                    barcode[GATE_BARCODE_MAX + 1], extra;
                 memcpy(text, request.payload, request.length);
                 text[request.length] = 0;
-                if (sscanf(text, "%32s %63s %63s %c", id, gate_id, barcode, &extra) != 3)
+                if (sscanf(text, GATE_REPORT_FIELDS, id, gate_id, barcode, &extra) != 3)
                     reply_text(&reply, GATE_ERROR, "invalid report");
                 else {
                     int recorded = reports_record(&owner->reports, id, gate_id, barcode);

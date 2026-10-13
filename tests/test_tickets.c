@@ -23,6 +23,35 @@ static void ticket_flow(void) {
     gate_store_free(&store);
     TEST_ASSERT(remove(path) == 0);
 }
+static void barcode_length_boundary(void) {
+    const char *path = "/tmp/gatepost-barcode-boundary.txt";
+    const char *endings[] = {"\n", "\r\n", ""};
+    char barcode[513];
+    memset(barcode, 'X', 511);
+    barcode[511] = '\0';
+    for (size_t i = 0; i < sizeof endings / sizeof endings[0]; ++i) {
+        FILE *file = fopen(path, "wb");
+        TEST_ASSERT_NOT_NULL(file);
+        TEST_ASSERT(fprintf(file, "%s%s", barcode, endings[i]) > 0);
+        TEST_ASSERT_EQUAL_INT(0, fclose(file));
+        gate_store store = {0};
+        TEST_ASSERT_EQUAL_INT(0, gate_store_load(&store, path));
+        TEST_ASSERT_EQUAL_INT(1, (int)store.count);
+        TEST_ASSERT_NOT_NULL(gate_store_find(&store, barcode));
+        TEST_ASSERT(gate_store_use(&store, barcode));
+
+        file = fopen(path, "wb");
+        TEST_ASSERT_NOT_NULL(file);
+        TEST_ASSERT(fprintf(file, "%sX%s", barcode, endings[i]) > 0);
+        TEST_ASSERT_EQUAL_INT(0, fclose(file));
+        TEST_ASSERT(gate_store_load(&store, path) != 0);
+        TEST_ASSERT_EQUAL_INT(EINVAL, errno);
+        TEST_ASSERT_EQUAL_INT(1, (int)store.count);
+        TEST_ASSERT(gate_store_find(&store, barcode)->used);
+        gate_store_free(&store);
+    }
+    TEST_ASSERT_EQUAL_INT(0, remove(path));
+}
 static int open_descriptor_count(void) {
     DIR *directory = opendir("/proc/self/fd");
     TEST_ASSERT_NOT_NULL(directory);
@@ -157,6 +186,7 @@ static void mapped_rejects_bad_records(void) {
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(ticket_flow);
+    RUN_TEST(barcode_length_boundary);
     RUN_TEST(read_error_closes_file);
     RUN_TEST(unsorted_reindex);
     RUN_TEST(budget_rejects_oversize_file);

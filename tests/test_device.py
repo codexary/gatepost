@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert run('--outputs', 'sim:host:0').returncode == 2
     assert run('--scanner', 'stdin', data=b'GP-000000000000\n').stdout == b'ACCEPT\n'
     assert run('--scanner', 'stdin', data=b'GP-000000000000\r\n').stdout == b'ACCEPT\n'
-    too_long = b'X' * 300 + b'\nGP-000000000000\n'
+    too_long = b'X' * 512 + b'\nGP-000000000000\n'
     assert run(data=too_long).stdout == b'REJECT\nACCEPT\n'
 
     master, slave = pty.openpty()
@@ -118,12 +118,12 @@ with tempfile.TemporaryDirectory() as directory:
                  (b'SCAN GP-000000000000\x80\n', b'REJECT\n'),
                  (b'SCAN GP-000000000000 MORE\n', b'REJECT\n'),
                  (b'SCAN GP-000000000000\tMORE\n', b'REJECT\n'),
-                 (b'SCAN ' + b'X' * 250 + b'\n', b'REJECT\n'))
+                 (b'SCAN ' + b'X' * 511 + b'\n', b'REJECT\n'))
         for scan_line, expected in scans:
             scanner.sendall(scan_line)
             ready, _, _ = select.select([proc.stdout], [], [], 5)
             assert ready and proc.stdout.readline() == expected
-        scanner.sendall(b'SCAN ' + b'X' * 251 + b'\nSCAN GP-000000000000\n')
+        scanner.sendall(b'SCAN ' + b'X' * 512 + b'\nSCAN GP-000000000000\n')
         ready, _, _ = select.select([proc.stdout], [], [], 5)
         assert ready and proc.stdout.readline() == b'ACCEPT\n'
         ready, _, _ = select.select([proc.stdout], [], [], .2)

@@ -13,7 +13,7 @@ static void write_list(const char *path, int count, const char *ending) {
     TEST_ASSERT_NOT_NULL(file);
     for (int i = 0; i < count; ++i) {
         char barcode[GATE_BARCODE_MAX + 1];
-        int written = snprintf(barcode, sizeof barcode, "GP-%060d", i);
+        int written = snprintf(barcode, sizeof barcode, "GP-%0*d", GATE_BARCODE_MAX - 3, i);
         TEST_ASSERT_EQUAL_INT(GATE_BARCODE_MAX, written);
         TEST_ASSERT_EQUAL_INT(GATE_BARCODE_MAX, (int)fwrite(barcode, 1, GATE_BARCODE_MAX, file));
         TEST_ASSERT(fputs(ending, file) >= 0);
@@ -24,14 +24,14 @@ static void write_list(const char *path, int count, const char *ending) {
 static void crlf_arena_counts_all_allocated_bytes(void) {
     const char *old_path = "/tmp/gatepost-budget-crlf-old.txt";
     const char *new_path = "/tmp/gatepost-budget-crlf-new.txt";
-    write_list(old_path, 30, "\r\n");
-    write_list(new_path, 21, "\n");
+    write_list(old_path, 4, "\r\n");
+    write_list(new_path, 4, "\n");
     gate_store store = {0};
     TEST_ASSERT_EQUAL_INT(0, gate_store_load(&store, old_path));
-    TEST_ASSERT_EQUAL_INT(1951, (int)store.arena_bytes);
+    TEST_ASSERT_EQUAL_INT(4 * (GATE_BARCODE_MAX + 2) + 1, (int)store.arena_bytes);
     TEST_ASSERT(gate_store_load(&store, new_path) != 0);
     TEST_ASSERT_EQUAL_INT(EFBIG, errno);
-    TEST_ASSERT_EQUAL_INT(30, (int)store.count);
+    TEST_ASSERT_EQUAL_INT(4, (int)store.count);
     gate_store_free(&store);
     TEST_ASSERT_EQUAL_INT(0, remove(old_path));
     TEST_ASSERT_EQUAL_INT(0, remove(new_path));
