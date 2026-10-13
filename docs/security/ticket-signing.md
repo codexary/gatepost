@@ -23,7 +23,7 @@ the four fields, five `|` separators and the signature. A C string therefore nee
 ## Keys and issuing
 
 The data centre holds the secret key and issues real barcodes; its secret key never
-leaves it. Gates will hold only public keys. The key id identifies the public key to
+leaves it. Gates hold only public keys. The key id identifies the public key to
 use, allowing two keys to be valid while one replaces the other. Public keys must
 reach gates through authenticated provisioning. Retire an old public key only after
 its tickets no longer need to be accepted.
@@ -32,10 +32,35 @@ A signature authenticates the issuer and detects changes to the fields; it does 
 hide them or prevent someone from copying an entire valid barcode. Admission and
 duplicate-use decisions still require ticket state.
 
-**Gates do not read signed barcodes yet.** They still accept only `GP-` followed by
-12 digits. Barcode buffers now allow 511 bytes plus NUL, leaving room for the
-388-byte signed format. This capacity change does not change gate admission or
-the ticket list used by gates today.
+## Gate configuration and admission
+
+Set `GATEPOST_PUBLIC_KEYS` to a keyring file and `GATEPOST_EVENT_ID` to the event
+whose tickets this gate admits. The keyring contains one or two LF-separated lines
+of `key-id:public-key-hex`; the final LF is optional. Each id follows the field rules
+above and must be unique. Each public key is exactly 64 hexadecimal characters.
+Empty files, extra or blank lines, invalid ids and malformed keys fail startup.
+A missing event id or one that violates the field rules above also fails startup.
+For a key transition, provision both old and new public keys with distinct ids before
+issuing tickets under the new id.
+
+For each scan, the gate checks the exact barcode format, selects the public key by
+id and verifies the Ed25519 signature over the signed message. Only lowercase
+signature hex is accepted; uppercase hex, unknown ids and invalid signatures are
+rejected. It then compares the event parsed during verification with
+`GATEPOST_EVENT_ID`, looks up the **full barcode** in the installed text ticket list,
+and only then asks the hub for admission. Without a hub response it uses the local
+ticket state as before. A valid signature alone does not admit an unlisted ticket.
+With public keys configured, legacy `GP-` plus 12 digits barcodes are always rejected,
+so switching a gate to signed mode requires installing a signed ticket list at the same time.
+
+Mapped `.gpb` lists do not support signed barcodes: their keys remain limited to
+32 bytes. With public keys configured, a `.gpb` list path makes the gate exit before
+reading scans, with `event=startup state=failed reason=signed_tickets_need_text_list`
+in its structured startup log. Use a text ticket list for signed tickets.
+
+Without `GATEPOST_PUBLIC_KEYS`, admission is unchanged: the gate accepts only the
+legacy `GP-` plus 12 digits format and checks the list and ticket state as before.
+Barcode buffers allow 511 bytes plus NUL, including the 388-byte signed format.
 
 ## Stand-in tool
 
@@ -43,8 +68,8 @@ the ticket list used by gates today.
 and the lab. Build the `ticket_sign`, `test_ticket_signature` and `test_ticket_sign`
 targets, then run `ctest --test-dir build -R '^ticket_(signature|sign)$' --output-on-failure`
 when using `build` as the build directory. The build image pins
-`libsodium-dev=1.0.18-1+deb12u1`; only the signing library, tool and their tests link
-libsodium.
+`libsodium-dev=1.0.18-1+deb12u1`; only the signing and verification library, `gated`,
+the signing tool and their related tests link libsodium.
 
 ```sh
 ticket_sign keygen PUBLIC SECRET

@@ -108,6 +108,55 @@ class SignedGate(unittest.TestCase):
         self.assertTrue(exited and process.returncode != 0 and stdout == '' and len(matches) == 1,
                         (exited, process.returncode, stdout, stderr))
 
+    def test_without_keys_preserves_legacy_admission(self):
+        path = Path(self.directory.name) / 'legacy-tickets.txt'
+        path.write_text('GP-000000000000\n' + self.valid + '\n', encoding='ascii')
+        env = self.environment(self.one_key)
+        del env['GATEPOST_PUBLIC_KEYS']
+        result = subprocess.run([GATED, str(path)], env=env,
+                                input='GP-000000000000\nGP-000000000000\n' + self.valid + '\n',
+                                text=True, capture_output=True, timeout=5)
+        self.assertEqual((result.returncode, result.stdout), (0, 'ACCEPT\nREJECT\nREJECT\n'))
+
+    def test_valid_signature_still_needs_list_entry(self):
+        path = Path(self.directory.name) / 'empty-tickets.txt'
+        path.write_text('', encoding='ascii')
+        result = subprocess.run([GATED, str(path)], env=self.environment(self.one_key),
+                                input=self.valid + '\n', text=True, capture_output=True, timeout=5)
+        self.assertEqual((result.returncode, result.stdout), (0, 'REJECT\n'))
+
+    def test_missing_event_fails_startup(self):
+        env = self.environment(self.one_key)
+        del env['GATEPOST_EVENT_ID']
+        result = subprocess.run([GATED, str(self.tickets)], env=env, input='',
+                                text=True, capture_output=True, timeout=5)
+        self.assertTrue(result.returncode != 0 and
+                        'event=startup state=failed reason=missing_event_id' in result.stderr)
+
+    def test_invalid_keyring_fails_startup(self):
+        first = self.one_key.read_text(encoding='ascii')
+        for contents in ('', first + first, self.both_keys.read_text(encoding='ascii') + first):
+            with self.subTest(lines=len(contents.splitlines())):
+                path = Path(self.directory.name) / 'invalid-keys.txt'
+                path.write_text(contents, encoding='ascii')
+                result = subprocess.run([GATED, str(self.tickets)], env=self.environment(path),
+                                        input='', text=True, capture_output=True, timeout=5)
+                self.assertTrue(result.returncode != 0 and
+                                'event=startup state=failed reason=invalid_public_keys' in result.stderr)
+
+    def test_invalid_event_fails_startup(self):
+        diagnostic = 'event=startup state=failed reason=invalid_event_id'
+        for value in ('', 'event7 ', 'a' * 64, 'event|7'):
+            with self.subTest(event=value):
+                env = self.environment(self.one_key)
+                env['GATEPOST_EVENT_ID'] = value
+                result = subprocess.run([GATED, str(self.tickets)], env=env, input='',
+                                        text=True, capture_output=True, timeout=5)
+                matches = [line for line in result.stderr.splitlines()
+                           if line == diagnostic or line.endswith(' ' + diagnostic)]
+                self.assertTrue(result.returncode != 0 and result.stdout == '' and len(matches) == 1,
+                                (result.returncode, result.stdout, result.stderr))
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -8,6 +8,7 @@
 #include "offline.h"
 #include "ticket_sync.h"
 #include "tickets.h"
+#include "verify.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -202,7 +203,8 @@ static int barcode_valid(const char *barcode) {
 
 static int process_record(int fd, gate_store *store, gate_mapped *mapped, FILE *log,
                           device_outputs *outputs, hub_endpoint *hub, const char *gate_id,
-                          const char *offline_path, unsigned hold_ms) {
+                          const char *offline_path, unsigned hold_ms, const gated_keys *keys,
+                          const char *event_id) {
     unsigned char header[2];
     int result = read_full(fd, header, sizeof header);
     if (result <= 0)
@@ -214,10 +216,15 @@ static int process_record(int fd, gate_store *store, gate_mapped *mapped, FILE *
     if (size && read_full(fd, barcode, size) != 1)
         return -1;
     barcode[size] = '\0';
-    gate_ticket *ticket =
-        barcode_valid(barcode) && !mapped->map ? gate_store_find(store, barcode) : NULL;
-    int known = barcode_valid(barcode) &&
-                (mapped->map ? gate_mapped_contains(mapped, barcode) : ticket != NULL);
+    int valid;
+    if (keys->count) {
+        gate_ticket_fields fields;
+        valid = gate_ticket_verify(barcode, size, keys->keys, keys->count, &fields) == 0 &&
+                strcmp(fields.event_id, event_id) == 0;
+    } else
+        valid = barcode_valid(barcode);
+    gate_ticket *ticket = valid && !mapped->map ? gate_store_find(store, barcode) : NULL;
+    int known = valid && (mapped->map ? gate_mapped_contains(mapped, barcode) : ticket != NULL);
     int accepted = 0;
     int offline_admission = 0;
     if (known) {
@@ -367,6 +374,29 @@ int main(int argc, char **argv) {
         usage();
         return 2;
     }
+    size_t path_length = strlen(tickets);
+    int binary = path_length >= 4 && strcmp(tickets + path_length - 4, ".gpb") == 0;
+    const char *key_path = getenv("GATEPOST_PUBLIC_KEYS");
+    const char *event_id = getenv("GATEPOST_EVENT_ID");
+    gated_keys keys = {0};
+    if (key_path) {
+        if (binary) {
+            gate_log("ERROR", "startup", "state=failed reason=signed_tickets_need_text_list");
+            return 1;
+        }
+        if (!event_id) {
+            gate_log("ERROR", "startup", "state=failed reason=missing_event_id");
+            return 1;
+        }
+        if (!gate_ticket_field_length(event_id)) {
+            gate_log("ERROR", "startup", "state=failed reason=invalid_event_id");
+            return 1;
+        }
+        if (gated_keys_load(&keys, key_path) != 0) {
+            gate_log("ERROR", "startup", "state=failed reason=invalid_public_keys");
+            return 1;
+        }
+    }
     unsigned hold_ms = 2000;
     if (hold_text) {
         char *end = NULL;
@@ -427,8 +457,6 @@ int main(int argc, char **argv) {
     int background = sync_mode && !strcmp(sync_mode, "background");
     gate_store store = {0};
     gate_mapped mapped = {0};
-    size_t path_length = strlen(tickets);
-    int binary = path_length >= 4 && strcmp(tickets + path_length - 4, ".gpb") == 0;
     if ((binary ? gate_mapped_open(&mapped, tickets, false) : gate_store_load(&store, tickets)) !=
         0) {
         gate_log_errno("tickets");
@@ -631,8 +659,9 @@ int main(int argc, char **argv) {
             if (stop_requested)
                 (void)kill(child, SIGTERM);
             if (fds[0].revents) {
-                int result = process_record(stream, &store, &mapped, log, &outputs,
-                                            hub_text ? &hub : NULL, gate_id, offline_path, hold_ms);
+                int result =
+                    process_record(stream, &store, &mapped, log, &outputs, hub_text ? &hub : NULL,
+                                   gate_id, offline_path, hold_ms, &keys, event_id);
                 if (result == 0)
                     eof = 1;
                 else if (result < 0) {

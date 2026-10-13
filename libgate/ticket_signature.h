@@ -5,6 +5,10 @@
 
 enum { GATE_TICKET_FIELD_MAX = 63, GATE_SIGNED_BARCODE_MAX = 388 };
 
+/* Return the length of a NUL-terminated field of 1-63 ASCII letters, digits or
+   hyphens, or zero for NULL, empty or invalid fields. */
+size_t gate_ticket_field_length(const char *field);
+
 /* Return 0 on success, -1 on invalid input, insufficient capacity or signing failure.
    Fields are NUL-terminated strings of 1-63 ASCII letters, digits or hyphens.
    On valid fields, *written is the required barcode length, excluding the NUL;
@@ -14,4 +18,23 @@ enum { GATE_TICKET_FIELD_MAX = 63, GATE_SIGNED_BARCODE_MAX = 388 };
 int gate_ticket_sign(const char *key_id, const char *event_id, const char *ticket_id,
                      const char *seat, const unsigned char secret_key[crypto_sign_SECRETKEYBYTES],
                      char *out, size_t capacity, size_t *written);
+
+typedef struct {
+    char id[GATE_TICKET_FIELD_MAX + 1];
+    unsigned char public_key[crypto_sign_PUBLICKEYBYTES];
+} gate_ticket_key;
+
+typedef struct {
+    char key_id[GATE_TICKET_FIELD_MAX + 1];
+    char event_id[GATE_TICKET_FIELD_MAX + 1];
+    char ticket_id[GATE_TICKET_FIELD_MAX + 1];
+    char seat[GATE_TICKET_FIELD_MAX + 1];
+} gate_ticket_fields;
+
+/* Verify exactly length bytes, excluding any NUL terminator. Only the canonical
+   format and lowercase signature hex are accepted. keys contains 1 or 2 keys
+   with distinct, NUL-terminated ids. Return 0 and copy the authenticated fields
+   on success; return -1 and leave fields unchanged on failure. */
+int gate_ticket_verify(const char *barcode, size_t length, const gate_ticket_key *keys,
+                       size_t key_count, gate_ticket_fields *fields);
 #endif
