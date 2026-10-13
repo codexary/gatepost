@@ -125,6 +125,9 @@ target_link_libraries(test_arp_watch PRIVATE unity)
 add_test(NAME arp_watch COMMAND test_arp_watch)
 
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME signed_gate COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/tests/test_signed_gate.py $<TARGET_FILE:gated> $<TARGET_FILE:ticket_sign>)
+set_tests_properties(signed_gate PROPERTIES TIMEOUT 40)
 add_test(NAME device COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_device.py $<TARGET_FILE:gated>)
 add_test(NAME logging COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_logging.py $<TARGET_FILE:gated>)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
