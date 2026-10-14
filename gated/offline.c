@@ -9,9 +9,6 @@
 #include <string.h>
 #include <unistd.h>
 
-/* Space and 64 hex characters for an authenticated journal entry. */
-enum { OFFLINE_LINE_SIZE = GATE_REPORT_LINE_SIZE + 65 };
-
 static int read_random(unsigned char bytes[16]) {
     int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
     if (fd < 0)
@@ -51,7 +48,7 @@ int offline_record(const char *path, const char *gate_id, const char *barcode,
     unsigned char random[16];
     if (read_random(random) != 0)
         return -1;
-    char id[33], line[OFFLINE_LINE_SIZE], mac_hex[65] = {0};
+    char id[33], line[GATE_REPORT_LINE_SIZE], mac_hex[65] = {0};
     static const char digits[] = "0123456789abcdef";
     for (size_t i = 0; i < 16; ++i) {
         id[i * 2] = digits[random[i] >> 4];
@@ -114,7 +111,7 @@ int offline_restore(const char *path, gate_store *store, gate_mapped *mapped) {
     FILE *file = fopen(path, "r");
     if (!file)
         return errno == ENOENT ? 0 : -1;
-    char line[OFFLINE_LINE_SIZE], id[33], gate_id[64], barcode[GATE_BARCODE_MAX + 1], mac[65];
+    char line[GATE_REPORT_LINE_SIZE], id[33], gate_id[64], barcode[GATE_BARCODE_MAX + 1], mac[65];
     int result = 0;
     while (fgets(line, sizeof line, file)) {
         if (!strchr(line, '\n') || parse_line(line, id, gate_id, barcode, mac) != 0) {
@@ -140,7 +137,7 @@ int offline_upload_next(const char *path, long *offset, hub_endpoint *hub) {
         fclose(file);
         return -1;
     }
-    char line[OFFLINE_LINE_SIZE], id[33], gate_id[64], barcode[GATE_BARCODE_MAX + 1], mac[65];
+    char line[GATE_REPORT_LINE_SIZE], id[33], gate_id[64], barcode[GATE_BARCODE_MAX + 1], mac[65];
     if (!fgets(line, sizeof line, file)) {
         int failed = ferror(file);
         fclose(file);

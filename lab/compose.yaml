@@ -78,9 +78,11 @@ services:
       - GATEPOST_SYNC=1
       - GATEPOST_HUB_CONFIG=/etc/gatepost/hub.conf
       - GATEPOST_REPORT_FILE=/var/lib/gatepost/reports.log
+      - GATEPOST_MAC_KEY_DIR=/mac-keys
     dns: [10.77.20.53]
     volumes:
       - "./hub.conf:/etc/gatepost/hub.conf:ro"
+      - "./keys/generated/hub:/mac-keys/hub:ro"
       - "./runtime/hub:/var/lib/gatepost"
       - "./keys/generated/tickets.txt:/tickets/tickets.txt:ro"
     command:
@@ -107,8 +109,10 @@ services:
       - GATEPOST_OFFLINE_FILE=/var/lib/gatepost/offline.log
       - GATEPOST_PUBLIC_KEYS=/tickets/tickets-public.txt
       - GATEPOST_EVENT_ID=event7
+      - GATEPOST_MAC_KEY_DIR=/mac-keys
     volumes:
       - "./runtime/gate1:/var/lib/gatepost"
+      - "./keys/generated/gate/gate1.hex:/mac-keys/gate/gate1.hex:ro"
       - "./keys/generated/tickets.txt:/tickets/tickets.txt:ro"
       - "./keys/generated/tickets-public.txt:/tickets/tickets-public.txt:ro"
     command:
@@ -134,8 +138,10 @@ services:
       - GATEPOST_OFFLINE_FILE=/var/lib/gatepost/offline.log
       - GATEPOST_PUBLIC_KEYS=/tickets/tickets-public.txt
       - GATEPOST_EVENT_ID=event7
+      - GATEPOST_MAC_KEY_DIR=/mac-keys
     volumes:
       - "./runtime/gate2:/var/lib/gatepost"
+      - "./keys/generated/gate/gate2.hex:/mac-keys/gate/gate2.hex:ro"
       - "./keys/generated/tickets.txt:/tickets/tickets.txt:ro"
       - "./keys/generated/tickets-public.txt:/tickets/tickets-public.txt:ro"
     command:

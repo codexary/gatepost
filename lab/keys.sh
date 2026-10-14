@@ -40,6 +40,30 @@ else
   test -s /keys/signing-secret.hex
   chmod 600 /keys/signing-public.hex /keys/signing-secret.hex
 fi
+mkdir -p /keys/hub /keys/gate "$pending/hub" "$pending/gate"
+chmod 700 /keys/hub /keys/gate
+for gate in gate1 gate2; do
+  hub_key=/keys/hub/$gate.hex
+  gate_key=/keys/gate/$gate.hex
+  if [ "$1" -eq 1 ] || { [ ! -e "$hub_key" ] && [ ! -e "$gate_key" ]; }; then
+    openssl rand -hex 32 > "$pending/hub/$gate.hex"
+    cp "$pending/hub/$gate.hex" "$pending/gate/$gate.hex"
+  elif [ ! -e "$hub_key" ]; then
+    cp "$gate_key" "$pending/hub/$gate.hex"
+  elif [ ! -e "$gate_key" ]; then
+    cp "$hub_key" "$pending/gate/$gate.hex"
+  else
+    cmp -s "$hub_key" "$gate_key"
+  fi
+  for role in hub gate; do
+    key=/keys/$role/$gate.hex
+    if [ -f "$pending/$role/$gate.hex" ]; then key=$pending/$role/$gate.hex; fi
+    test "$(wc -c < "$key")" -eq 65
+    LC_ALL=C awk 'NR != 1 || length($0) != 64 || $0 ~ /[^0-9a-fA-F]/ { exit 1 }
+                 END { if (NR != 1) exit 1 }' "$key"
+    chmod 600 "$key"
+  done
+done
 key_dir=/keys
 if [ -f "$pending/signing-secret.hex" ]; then key_dir=$pending; fi
 { printf 'season1:'; cat "$key_dir/signing-public.hex"; } > "$pending/tickets-public.txt"
@@ -53,9 +77,19 @@ if [ "$key_dir" = "$pending" ]; then
   mv "$pending/signing-public.hex" /keys/signing-public.hex
   mv "$pending/signing-secret.hex" /keys/signing-secret.hex
 fi
+for gate in gate1 gate2; do
+  for role in hub gate; do
+    if [ -f "$pending/$role/$gate.hex" ]; then
+      mv "$pending/$role/$gate.hex" "/keys/$role/$gate.hex"
+    fi
+  done
+done
 mv "$pending/tickets-public.txt" /keys/tickets-public.txt
 mv "$pending/tickets.txt" /keys/tickets.txt
 chmod 600 /keys/signing-public.hex /keys/signing-secret.hex /keys/tickets-public.txt /keys/tickets.txt
 printf 'lab/keys/generated/signing-public.hex\nlab/keys/generated/signing-secret.hex\n'
-printf 'lab/keys/generated/tickets-public.txt: 1 key\nlab/keys/generated/tickets.txt: %s tickets\n' "$count"
+printf 'lab/keys/generated/tickets-public.txt\nlab/keys/generated/tickets.txt\n'
+for gate in gate1 gate2; do
+  printf 'lab/keys/generated/hub/%s.hex\nlab/keys/generated/gate/%s.hex\n' "$gate" "$gate"
+done
 SH

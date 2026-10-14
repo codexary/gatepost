@@ -65,7 +65,7 @@ set(GATE_HUB_SOURCES gate-hub/main.c gate-hub/admission.c gate-hub/metrics.c
   gate-hub/status.c gate-hub/reports.c)
 foreach(target gate-hub gate-hub-test)
   add_executable(${target} ${GATE_HUB_SOURCES})
-  target_link_libraries(${target} PRIVATE gate Threads::Threads)
+  target_link_libraries(${target} PRIVATE gate gate_security Threads::Threads)
 endforeach()
 target_compile_definitions(gate-hub-test PRIVATE GATEPOST_TEST_BUILD=1)
 find_package(OpenSSL REQUIRED)
@@ -137,6 +137,9 @@ target_link_libraries(test_arp_watch PRIVATE unity)
 add_test(NAME arp_watch COMMAND test_arp_watch)
 
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME hub_mac COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/tests/test_hub_mac.py $<TARGET_FILE:gate-hub>)
+set_tests_properties(hub_mac PROPERTIES TIMEOUT 40)
 add_test(NAME gate_mac COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_gate_mac.py $<TARGET_FILE:gated> $<TARGET_FILE:ticket_sign>)
 set_tests_properties(gate_mac PROPERTIES TIMEOUT 40)

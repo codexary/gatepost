@@ -73,7 +73,8 @@ int reports_init(report_store *reports, const char *path, gate_store *tickets,
     FILE *file = fopen(path, "r");
     if (!file)
         return errno == ENOENT ? 0 : -1;
-    char line[GATE_REPORT_LINE_SIZE], id[33], gate_id[64], barcode[GATE_BARCODE_MAX + 1], extra;
+    char line[GATE_REPORT_STORED_LINE_SIZE], id[33], gate_id[64], barcode[GATE_BARCODE_MAX + 1],
+        extra;
     int result = 0;
     while (fgets(line, sizeof line, file)) {
         if (!strchr(line, '\n') ||
@@ -94,7 +95,7 @@ static int disk_lookup(const char *path, const char *id, const char *gate_id, co
     FILE *file = fopen(path, "r");
     if (!file)
         return errno == ENOENT ? 0 : -1;
-    char line[GATE_REPORT_LINE_SIZE], stored_id[33], stored_gate[64],
+    char line[GATE_REPORT_STORED_LINE_SIZE], stored_id[33], stored_gate[64],
         stored_barcode[GATE_BARCODE_MAX + 1], extra;
     int result = 0;
     while (fgets(line, sizeof line, file)) {
@@ -144,7 +145,7 @@ int reports_record(report_store *reports, const char *id, const char *gate_id,
         reports->entries = next;
         reports->capacity = capacity;
     }
-    char line[GATE_REPORT_LINE_SIZE];
+    char line[GATE_REPORT_STORED_LINE_SIZE];
     int length = snprintf(line, sizeof line, "%s %s %s\n", id, gate_id, barcode);
     if (length <= 0 || (size_t)length >= sizeof line) {
         pthread_mutex_unlock(&reports->lock);
