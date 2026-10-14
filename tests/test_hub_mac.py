@@ -149,6 +149,25 @@ class HubMac(unittest.TestCase):
         self.assertEqual(self.reports.read_text(), stored)
         self.assertEqual(self.rpc(3, self.scan()), (4, b'REJECT'))
 
+    def test_scan_mac_cannot_authenticate_report(self):
+        self.start()
+        sequence = 0x123456789abcdef0
+        mac = self.mac(sequence=sequence)
+        self.assertEqual(self.rpc(3, self.scan(sequence=sequence, mac=mac)), (4, b'ACCEPT'))
+        report_id = f'{sequence:016x}0123456789abcdef'
+        self.refused(9, self.report(report_id=report_id, mac=mac))
+        self.assertFalse(self.reports.exists())
+
+    def test_report_mac_covers_id_suffix(self):
+        self.start()
+        payload = self.report()
+        self.assertEqual(self.rpc(9, payload), (10, b'RECORDED'))
+        stored = self.reports.read_text()
+        changed_id = REPORT_ID[:16] + '0000000000000000'
+        changed = changed_id + payload[32:]
+        self.refused(9, changed)
+        self.assertEqual(self.reports.read_text(), stored)
+
     def test_invalid_reports_do_not_persist(self):
         self.start()
         correct = self.mac(sequence=int(REPORT_ID[:16], 16))
