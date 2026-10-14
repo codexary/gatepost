@@ -21,8 +21,24 @@ void setUp(void) {
 void tearDown(void) {}
 
 /* Observe what the journal passes to the network client. */
-int hub_report(hub_endpoint *hub, const char *id, const char *gate, const char *ticket) {
-    (void)hub;
+int hub_report(hub_endpoint *hub, const char *id, const char *gate, const char *ticket,
+               const char *mac) {
+    if (hub->mac_enabled) {
+        TEST_ASSERT_NOT_NULL(mac);
+        TEST_ASSERT_EQUAL_INT(64, (int)strlen(mac));
+        char sequence_hex[17];
+        memcpy(sequence_hex, id, 16);
+        sequence_hex[16] = 0;
+        unsigned char expected[crypto_auth_hmacsha256_BYTES],
+            received[crypto_auth_hmacsha256_BYTES];
+        TEST_ASSERT_EQUAL_INT(0, gate_report_mac(gate, strtoull(sequence_hex, NULL, 16), ticket,
+                                                 hub->mac_key, expected));
+        TEST_ASSERT_EQUAL_INT(0,
+                              sodium_hex2bin(received, sizeof received, mac, 64, NULL, NULL, NULL));
+        TEST_ASSERT_EQUAL_MEMORY(expected, received, sizeof received);
+    } else {
+        TEST_ASSERT_NULL(mac);
+    }
     TEST_ASSERT_EQUAL_INT(32, (int)strlen(id));
     TEST_ASSERT_EQUAL_STRING(gate_id, gate);
     TEST_ASSERT_EQUAL_STRING(barcode, ticket);
@@ -69,7 +85,7 @@ static void reports_round_trip(void) {
 static void offline_round_trip(void) {
     char path[] = "/tmp/gatepost-offline-XXXXXX";
     temporary_file(path);
-    TEST_ASSERT_EQUAL_INT(0, offline_record(path, gate_id, barcode));
+    TEST_ASSERT_EQUAL_INT(0, offline_record(path, gate_id, barcode, NULL));
     gate_ticket ticket = {.barcode = barcode};
     gate_store store = {.items = &ticket, .count = 1};
     gate_mapped mapped = {0};
@@ -82,7 +98,7 @@ static void offline_round_trip(void) {
     TEST_ASSERT_EQUAL_INT(0, offline_upload_next(path, &offset, &hub));
     barcode[511] = 'X';
     barcode[512] = '\0';
-    TEST_ASSERT_EQUAL_INT(-1, offline_record(path, gate_id, barcode));
+    TEST_ASSERT_EQUAL_INT(-1, offline_record(path, gate_id, barcode, NULL));
     FILE *file = fopen(path, "w");
     TEST_ASSERT_NOT_NULL(file);
     TEST_ASSERT(fprintf(file, "%032d gate %s\n", 0, barcode) > 0);
@@ -92,6 +108,26 @@ static void offline_round_trip(void) {
     TEST_ASSERT_EQUAL_INT(-1, offline_upload_next(path, &offset, &hub));
     TEST_ASSERT_EQUAL_INT(1, uploaded);
     TEST_ASSERT_EQUAL_INT(0, (int)offset);
+    TEST_ASSERT_EQUAL_INT(0, remove(path));
+}
+
+static void authenticated_offline_boundary(void) {
+    char path[] = "/tmp/gatepost-authenticated-XXXXXX";
+    temporary_file(path);
+    hub_endpoint hub = {.mac_enabled = 1};
+    TEST_ASSERT(sodium_init() >= 0);
+    randombytes_buf(hub.mac_key, sizeof hub.mac_key);
+    TEST_ASSERT_EQUAL_INT(0, offline_record(path, gate_id, barcode, &hub));
+    gate_ticket ticket = {.barcode = barcode};
+    gate_store store = {.items = &ticket, .count = 1};
+    gate_mapped mapped = {0};
+    TEST_ASSERT_EQUAL_INT(0, offline_restore(path, &store, &mapped));
+    TEST_ASSERT(ticket.used);
+    long offset = 0;
+    TEST_ASSERT_EQUAL_INT(1, offline_upload_next(path, &offset, &hub));
+    TEST_ASSERT_EQUAL_INT(1, uploaded);
+    TEST_ASSERT_EQUAL_INT(0, offline_upload_next(path, &offset, &hub));
+    sodium_memzero(hub.mac_key, sizeof hub.mac_key);
     TEST_ASSERT_EQUAL_INT(0, remove(path));
 }
 
@@ -135,6 +171,7 @@ int main(void) {
     UNITY_BEGIN();
     RUN_TEST(reports_round_trip);
     RUN_TEST(offline_round_trip);
+    RUN_TEST(authenticated_offline_boundary);
     RUN_TEST(stdin_boundaries);
     RUN_TEST(simulator_boundaries);
     return UNITY_END();

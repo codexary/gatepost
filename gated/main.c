@@ -260,7 +260,7 @@ static int process_record(int fd, gate_store *store, gate_mapped *mapped, FILE *
     }
     if (log && fprintf(log, "barcode=%s result=%s\n", barcode, accepted ? "ACCEPT" : "REJECT") < 0)
         return -1;
-    if (offline_admission && offline_record(offline_path, gate_id, barcode) != 0) {
+    if (offline_admission && offline_record(offline_path, gate_id, barcode, hub) != 0) {
         gate_log_errno("offline_record");
         return -1;
     }
@@ -328,6 +328,11 @@ static void usage(void) {
     (void)fprintf(stderr, "usage: gated [--scanner SPEC] [--outputs SPEC] [--gate-id ID] "
                           "[--hold-ms MS] [--hub HOST:PORT] [--arp-interface IF] TICKETS [LOG]\n");
 }
+
+static hub_endpoint hub;
+
+/* Run on normal shutdown and on any startup error after loading the key. */
+static void clear_mac_key(void) { sodium_memzero(hub.mac_key, sizeof hub.mac_key); }
 
 int main(int argc, char **argv) {
     if (argc == 4 && strcmp(argv[1], "--reader") == 0)
@@ -414,7 +419,6 @@ int main(int argc, char **argv) {
         usage();
         return 2;
     }
-    hub_endpoint hub;
     if (hub_text && hub_parse(hub_text, &hub) != 0) {
         usage();
         return 2;
@@ -422,6 +426,16 @@ int main(int argc, char **argv) {
     if (hub_text) {
         if (snprintf(hub.gate_id, sizeof hub.gate_id, "%s", gate_id) >= (int)sizeof hub.gate_id)
             return 2;
+    }
+    const char *mac_directory = getenv("GATEPOST_MAC_KEY_DIR");
+    if (mac_directory) {
+        if (atexit(clear_mac_key) != 0 ||
+            gate_mac_key_load(mac_directory, "gate", gate_id, hub.mac_key) != 0) {
+            clear_mac_key();
+            gate_log("ERROR", "startup", "state=failed reason=invalid_mac_key");
+            return 1;
+        }
+        hub.mac_enabled = 1;
     }
     char ticket_url[512];
     char offline_path[512];

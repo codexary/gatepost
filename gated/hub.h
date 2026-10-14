@@ -1,6 +1,7 @@
 #ifndef GATEPOST_HUB_H
 #define GATEPOST_HUB_H
 
+#include "security.h"
 #include <stdint.h>
 #include <sys/socket.h>
 #include <sys/types.h>
@@ -9,6 +10,8 @@ enum { HUB_SCAN_DEADLINE_MS = 300, HUB_RESOLVE_DEADLINE_MS = 300, HUB_ADDR_MAX =
 typedef struct {
     char host[128];
     char gate_id[64];
+    int mac_enabled;
+    unsigned char mac_key[crypto_auth_hmacsha256_KEYBYTES];
     const char *last_reason;
     int link_state;
     uint16_t port;
@@ -26,6 +29,6 @@ void hub_stop(hub_endpoint *endpoint);
 int hub_scan(hub_endpoint *endpoint, const char *barcode);
 int hub_link_check(hub_endpoint *endpoint, const char *gate_id);
 int hub_report(hub_endpoint *endpoint, const char *scan_id, const char *gate_id,
-               const char *barcode);
+               const char *barcode, const char *mac);
 
 #endif

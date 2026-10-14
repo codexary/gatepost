@@ -3,11 +3,11 @@
 #include "hub.h"
 #include "log.h"
 #include "protocol_io.h"
-#include "report.h"
 #include "tickets.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <netdb.h>
 #include <poll.h>
 #include <signal.h>
@@ -151,6 +151,7 @@ int hub_start(hub_endpoint *endpoint) {
     }
     if (child == 0) {
         close(channel[0]);
+        sodium_memzero(endpoint->mac_key, sizeof endpoint->mac_key);
         resolve_loop(endpoint, channel[1]);
         _exit(0);
     }
@@ -161,6 +162,8 @@ int hub_start(hub_endpoint *endpoint) {
 }
 
 void hub_stop(hub_endpoint *endpoint) {
+    sodium_memzero(endpoint->mac_key, sizeof endpoint->mac_key);
+    endpoint->mac_enabled = 0;
     if (endpoint->resolver_fd >= 0)
         (void)close(endpoint->resolver_fd);
     if (endpoint->resolver_pid > 0) {
@@ -245,9 +248,34 @@ static int one_rpc(int fd, gate_frame_reader *reader, const gate_message *reques
     return reply->request_id == request->request_id ? 0 : -1;
 }
 
+static int authenticated_payload(const hub_endpoint *endpoint, const char *barcode, char *out,
+                                 size_t capacity) {
+    if (!barcode || !*barcode || strlen(barcode) > GATE_BARCODE_MAX)
+        return -1;
+    if (!endpoint->mac_enabled) {
+        int length = snprintf(out, capacity, "%s", barcode);
+        return length < 0 || (size_t)length >= capacity ? -1 : length;
+    }
+    uint64_t sequence;
+    do {
+        randombytes_buf(&sequence, sizeof sequence);
+    } while (!sequence);
+    unsigned char mac[crypto_auth_hmacsha256_BYTES];
+    if (gate_report_mac(endpoint->gate_id, sequence, barcode, endpoint->mac_key, mac) != 0)
+        return -1;
+    char hex[crypto_auth_hmacsha256_BYTES * 2 + 1];
+    sodium_bin2hex(hex, sizeof hex, mac, sizeof mac);
+    int length =
+        snprintf(out, capacity, "%s|%" PRIu64 "|%s|%s", endpoint->gate_id, sequence, hex, barcode);
+    sodium_memzero(mac, sizeof mac);
+    sodium_memzero(hex, sizeof hex);
+    return length < 0 || (size_t)length >= capacity ? -1 : length;
+}
+
 int hub_scan(hub_endpoint *endpoint, const char *barcode) {
-    size_t length = strlen(barcode);
-    if (!length || length > GATE_BARCODE_MAX)
+    char payload[GATE_WIRE_MAX];
+    int length = authenticated_payload(endpoint, barcode, payload, sizeof payload);
+    if (length <= 0)
         return -1;
     long long deadline = now_ms() + HUB_SCAN_DEADLINE_MS;
     int fd = hub_connect(endpoint, deadline);
@@ -273,7 +301,7 @@ int hub_scan(hub_endpoint *endpoint, const char *barcode) {
                             .type = GATE_SCAN,
                             .request_id = 2,
                             .length = (uint16_t)length};
-    memcpy(request.payload, barcode, length);
+    memcpy(request.payload, payload, (size_t)length);
     int result = one_rpc(fd, &reader, &request, &reply, deadline);
     close(fd);
     if (result != 0 || reply.type != GATE_SCAN_REPLY)
@@ -313,11 +341,12 @@ int hub_link_check(hub_endpoint *endpoint, const char *gate_id) {
 }
 
 int hub_report(hub_endpoint *endpoint, const char *scan_id, const char *gate_id,
-               const char *barcode) {
+               const char *barcode, const char *mac) {
     if (!barcode || !*barcode || strlen(barcode) > GATE_BARCODE_MAX)
         return -1;
-    char payload[GATE_REPORT_LINE_SIZE];
-    int length = snprintf(payload, sizeof payload, "%s %s %s", scan_id, gate_id, barcode);
+    char payload[GATE_WIRE_MAX];
+    int length = snprintf(payload, sizeof payload, "%s %s %s%s%s", scan_id, gate_id, barcode,
+                          mac ? " " : "", mac ? mac : "");
     if (length <= 0 || (size_t)length >= sizeof payload)
         return -1;
     long long deadline = now_ms() + HUB_SCAN_DEADLINE_MS;
