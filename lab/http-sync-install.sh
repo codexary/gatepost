@@ -6,7 +6,7 @@ served() {
   docker compose exec -T hub curl -sS -o /dev/null -D - -H 'Host: hub.venue.lan' \
       http://10.77.20.10:8081/tickets 2>/dev/null | tr -d '\r' | sed -n 's/^ETag: //p'
 }
-etag() { docker compose exec -T "$1" cat /src/lab/tickets.txt.etag 2>/dev/null || :; }
+etag() { docker compose exec -T "$1" cat /var/lib/gatepost/tickets.txt.etag 2>/dev/null || :; }
 for attempt in $(seq 1 90); do
   hub=$(served)
   gate1=$(etag gate1)

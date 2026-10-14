@@ -2,3 +2,5 @@
 build
 lab/captures
 lab/data/*.gpb
+lab/keys/generated
+lab/runtime

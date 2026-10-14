@@ -2,6 +2,10 @@
 set -eu
 cd "$(dirname "$0")/.."
 compose='docker compose -f lab/compose.yaml'
+sh lab/keys.sh
+ticket=$(sed -n '11p' lab/keys/generated/tickets.txt)
+next_ticket=$(sed -n '12p' lab/keys/generated/tickets.txt)
+test -n "$ticket" && test -n "$next_ticket"
 trap '$compose down -v; rm -rf lab/runtime' EXIT
 $compose up -d --build
 waited=0
@@ -14,8 +18,8 @@ until [ "$($compose exec -T gate1 readlink /proc/1/exe)" = /src/build/debug/gate
     sleep 1
     waited=$((waited + 1))
 done
-$compose exec -T gate1 sh -c "printf 'GP-000000000010\n' > /proc/1/fd/0"
-$compose exec -T gate2 sh -c "printf 'GP-000000000010\nGP-000000000011\n' > /proc/1/fd/0"
+$compose exec -T gate1 sh -c 'printf "%s\n" "$1" > /proc/1/fd/0' sh "$ticket"
+$compose exec -T gate2 sh -c 'printf "%s\n%s\n" "$1" "$2" > /proc/1/fd/0' sh "$ticket" "$next_ticket"
 sleep 2
 first=$($compose logs --no-log-prefix gate1 | grep -c '^ACCEPT$')
 second=$($compose logs --no-log-prefix gate2 | grep -E '^(ACCEPT|REJECT)$' | tr '\n' ' ')

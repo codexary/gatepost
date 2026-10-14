@@ -36,7 +36,8 @@ seconds() {
 }
 
 scan() {
-  ticket=$(printf 'GP-%012d' "$barcode")
+  ticket=$(awk -v row="$((barcode + 1))" 'NR == row { print; exit }' lab/keys/generated/tickets.txt)
+  test -n "$ticket"
   $compose exec -T gate1 sh -c 'printf "%s\n" "$1" > /proc/1/fd/0' sh "$ticket"
   barcode=$((barcode + 1))
 }

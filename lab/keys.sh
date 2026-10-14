@@ -1,0 +1,61 @@
+#!/bin/sh
+# Test-only keys for the lab; real tickets are signed by the data centre.
+set -eu
+export LC_ALL=C
+umask 077
+cd "$(dirname "$0")/.."
+rotate=0
+case "$#:$*" in
+  0:) ;;
+  1:--rotate) rotate=1 ;;
+  *) printf 'usage: sh lab/keys.sh [--rotate]\n' >&2; exit 2 ;;
+esac
+mkdir -p lab/keys/generated
+chmod 700 lab/keys/generated
+# Use the build image's compiler and libsodium, with a disposable build directory.
+# Only the generated directory is writable; no host compiler or build cache is used.
+docker run --rm -i --user "$(id -u):$(id -g)" \
+  -v "$PWD:/src:ro" -v "$PWD/lab/keys/generated:/keys" \
+  -w /src gatepost-build:current sh -s -- "$rotate" <<'SH'
+set -eu
+export LC_ALL=C
+umask 077
+pending=$(mktemp -d /keys/.prepare.XXXXXX)
+trap 'rm -r "$pending"' 0
+trap 'exit 1' HUP INT TERM
+if ! cmake -S /src -B /tmp/ticket-sign-build -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+    > "$pending/build.log" 2>&1 ||
+    ! cmake --build /tmp/ticket-sign-build --target ticket_sign >> "$pending/build.log" 2>&1; then
+  cp "$pending/build.log" /keys/build.log
+  printf 'lab/keys/generated/build.log\n' >&2
+  exit 1
+fi
+signer=/tmp/ticket-sign-build/ticket_sign
+if [ "$1" -eq 1 ] || { [ ! -e /keys/signing-public.hex ] && [ ! -e /keys/signing-secret.hex ]; }; then
+  "$signer" keygen "$pending/signing-public.hex" "$pending/signing-secret.hex"
+  chmod 600 "$pending/signing-public.hex" "$pending/signing-secret.hex"
+else
+  # A partial pair must not silently change the issuer of existing tickets.
+  test -s /keys/signing-public.hex
+  test -s /keys/signing-secret.hex
+  chmod 600 /keys/signing-public.hex /keys/signing-secret.hex
+fi
+key_dir=/keys
+if [ -f "$pending/signing-secret.hex" ]; then key_dir=$pending; fi
+{ printf 'season1:'; cat "$key_dir/signing-public.hex"; } > "$pending/tickets-public.txt"
+# Match lab/Dockerfile: tickets 0 through 99, retaining their original ticket ids.
+python3 /src/tools/gen_tickets.py 100 "$pending/unsigned.txt"
+awk '{ printf "event7,%s,seat-%d\n", $0, NR - 1 }' "$pending/unsigned.txt" > "$pending/tickets.csv"
+"$signer" sign "$key_dir/signing-secret.hex" season1 "$pending/tickets.csv" > "$pending/tickets.txt"
+count=$(awk 'END { print NR }' "$pending/tickets.txt")
+test "$count" -eq 100
+if [ "$key_dir" = "$pending" ]; then
+  mv "$pending/signing-public.hex" /keys/signing-public.hex
+  mv "$pending/signing-secret.hex" /keys/signing-secret.hex
+fi
+mv "$pending/tickets-public.txt" /keys/tickets-public.txt
+mv "$pending/tickets.txt" /keys/tickets.txt
+chmod 600 /keys/signing-public.hex /keys/signing-secret.hex /keys/tickets-public.txt /keys/tickets.txt
+printf 'lab/keys/generated/signing-public.hex\nlab/keys/generated/signing-secret.hex\n'
+printf 'lab/keys/generated/tickets-public.txt: 1 key\nlab/keys/generated/tickets.txt: %s tickets\n' "$count"
+SH

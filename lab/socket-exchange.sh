@@ -3,7 +3,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 compose='docker compose -f lab/compose.yaml'
-ticket=GP-000000000002
+ticket=$(sed -n '3p' lab/keys/generated/tickets.txt)
+test -n "$ticket"
 out=lab/captures/socket-exchange
 mkdir -p "$out"
 $compose exec -T gate1 sh -c \
@@ -11,7 +12,7 @@ $compose exec -T gate1 sh -c \
   >/dev/null 2>&1 &
 recorder=$!
 sleep 1
-$compose exec -T gate1 sh -c "printf '$ticket\n' > /proc/1/fd/0"
+$compose exec -T gate1 sh -c 'printf "%s\n" "$1" > /proc/1/fd/0' sh "$ticket"
 wait "$recorder" || true
 # The gate also opens a short connection every second for its STATS link check. Keep the
 # connection whose gate-to-hub payload carries the ticket sent above.

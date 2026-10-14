@@ -2,9 +2,11 @@
 
 # 场馆实验环境
 
-在仓库根目录运行 `./scripts/dev.sh build-image`，再运行 `sh lab/two-gate-scan.sh`。脚本启动场馆，让两个闸机扫描同一张票，再让 Gate 2 扫描另一张票，检查 `ACCEPT`、`REJECT`、`ACCEPT`，最后执行 `down -v`。
+在仓库根目录运行 `./scripts/dev.sh build-image`，启动实验前必须先运行 `sh lab/keys.sh`。它在 `gatepost-build:current` 镜像中构建并运行 `ticket_sign`，将测试密钥对、`season1` 公钥文件和 `event7` 的 100 张签名票组成的票单写入 `lab/keys/generated/`，文件权限均为 `0600`。重复运行保留原密钥对；需要轮换时运行 `sh lab/keys.sh --rotate`。重新生成前先停止实验，完成后重新创建容器。Git 和镜像构建均排除该目录。真实条码由数据中心签发，这些密钥仅用于实验。闸机只挂载公钥文件和签名票单，hub 只挂载票单。
 
-抓包时运行 `docker compose -f lab/compose.yaml up -d --build`、`sh lab/socket-exchange.sh`，最后运行 `docker compose -f lab/compose.yaml down -v`。抓包保存承载 `GP-000000000002` 这次扫码的 TCP 连接，从 SYN 到 FIN，以首个包为零点解码，并附 Linux 内核版本。每次交换各用一条短连接，抓包时间窗里还有闸机周期性的链路检查；脚本只保留闸机发往 hub 的负载中带这张票的那条连接，找不到就报错退出。读取已保存的抓包可用 `tcpdump -nn -ttttt -A -r lab/captures/socket-exchange/connection.pcap`。闸机周期性发送有 frame 的 `HELLO` 和 `CONFIG` 检查 hub 链路并驱动 `LED NET`；扫描使用同一个 hub 地址。若 hub 不应答，闸机在 300 ms 扫描期限内放弃等待，继续本地判断。
+运行 `sh lab/two-gate-scan.sh`，脚本会准备密钥并启动场馆，让两个闸机扫描同一张签名票，再让 Gate 2 扫描另一张票，检查 `ACCEPT`、`REJECT`、`ACCEPT`，最后执行 `down -v`。
+
+抓包时先运行 `sh lab/keys.sh`，再运行 `docker compose -f lab/compose.yaml up -d --build`、`sh lab/socket-exchange.sh`，最后运行 `docker compose -f lab/compose.yaml down -v`。脚本扫描签名票单中的第三个条码，抓包保存承载这次扫码的 TCP 连接，从 SYN 到 FIN，以首个包为零点解码，并附 Linux 内核版本。每次交换各用一条短连接，抓包时间窗里还有闸机周期性的链路检查；脚本只保留闸机发往 hub 的负载中带这张票的那条连接，找不到就报错退出。读取已保存的抓包可用 `tcpdump -nn -ttttt -A -r lab/captures/socket-exchange/connection.pcap`。闸机周期性发送有 frame 的 `HELLO` 和 `CONFIG` 检查 hub 链路并驱动 `LED NET`；扫描使用同一个 hub 地址。若 hub 不应答，闸机在 300 ms 扫描期限内放弃等待，继续本地判断。
 
 ```mermaid
 flowchart LR
@@ -26,7 +28,7 @@ hub 在后台启动 `lab/uplink-watch.sh`，默认按一秒周期运行 `ping -m
 
 实验环境启动后，运行 `sh lab/address-conflict.sh`，让笔记本接入闸机网段并占用 gate1 的地址，检查 gate1 的状态及其与 hub 之间的通信路径。
 
-实验环境启动后，运行 `sh lab/ticket-trust.sh`，向 hub 的票单加入两个数据中心未签发的条码，重启 hub 并等待 gate1 装上新票单，分别检查 hub 可达与不可达时闸机是否拒绝放行；目前两项检查都会失败，清理时恢复原票单和通信。
+实验环境启动后，运行 `sh lab/ticket-trust.sh`。脚本先确认两台闸机均配置了公钥和活动，再向 hub 的票单加入三项：未签名条码、签名覆盖的字段被改动一个字符的条码，以及为 `event8` 签发的条码。重启 hub 并等待 gate1 装上新票单后，合法的 `event7` 签名对照票必须获准放行；三项注入条码在 hub 可达与不可达时都必须被拒绝，共六项检查。收尾恢复原票单、离线日志和通信，只打印收尾期间新增的日志行。请单独运行此演练，避免其他扫码或票单改动干扰检查。
 
 实验环境启动后，运行 `sh lab/uplink-failover.sh`。脚本根据 `10.77.30.2/24` 找到主路由器的数据中心接口，在该接口上丢弃 INPUT、OUTPUT 及双向 FORWARD 流量。它检查接口仍为 UP、直连路由仍在，以及 hub 仍能 ping 通 `10.77.20.2`。`staff-laptop` 经光纤访问 `10.77.30.10:8080` 的请求必须超时；使用笔记本可保证这项检查始终经过断点，不受 hub 是否已经切换影响。检查 1 要求数据中心存在请求日志，且来源只能是 `10.77.30.2` 或 `10.77.30.3`；检查 5 要求备用路由与切换日志同时出现；检查 6 要求最新的 `dc_link`、`dc_sync` 状态分别为 `connected`、`available`，并且断线期间新增来自 `10.77.30.3` 的请求。移除断点后，检查 7 要求恢复光纤路由及上述正常状态；若曾记录切到备用出口，还须有切回光纤的日志。未能切换或服务不可用都记为失败，故障状态日志则仅作为观察记录。
 
@@ -102,9 +104,9 @@ hub 从有 frame 的 `HELLO` 消息获取闸机身份，不依靠来源 IP。若
 
 ## HTTP 票单分发
 
-数据中心替身提供带 `ETag` 和字节范围的二进制列表。hub 使用保存的 ETag 续传，检查 `Content-Range` 的起点是否等于部分文件长度，用 ETag 中的 SHA-256 摘要验证整个文件，最后才重命名安装。在场馆实验环境中运行 `sh lab/http-sync-cut.sh`、`sh lab/http-sync-verify.sh` 和 `sh lab/http-sync-chunked.sh`。
+数据中心替身提供带 `ETag` 和字节范围的二进制票单。hub 使用保存的 ETag 续传，检查 `Content-Range` 的起点是否等于部分文件长度，用 ETag 中的 SHA-256 摘要验证整个文件，最后才重命名安装。在场馆实验环境中运行 `sh lab/http-sync-cut.sh`、`sh lab/http-sync-verify.sh` 和 `sh lab/http-sync-chunked.sh`。
 
-hub 的 C HTTP 服务在 8081 端口提供 `/status` 和 `/tickets`。`GATEPOST_STATUS_HOSTS` 是允许的 Host 值列表，以逗号分隔；默认包含场馆名称和本机回环地址。`/tickets` 支持 `ETag`、`If-None-Match` 返回 304，以及单个开放式字节范围。闸机在启动时及此后每 20 秒获取列表，通过 `fsync` 和 `rename` 安装，并在重载时保留已用票状态。实验刚启动时，hub 可能还没开始应答，闸机第一轮取票会超时，记下 `event=ticket_fetch state=failed`；20 秒后的下一轮取票成功，记下 `state=recovered`。运行 `sh lab/http-status.sh` 检查请求校验。实验环境的闸机使用 `--hub 10.77.20.10:7000`，所以 `lab/compose.yaml` 在 hub 的 `GATEPOST_STATUS_HOSTS` 里，除默认名字外还加上 `10.77.20.10:8081`。实验环境启动后运行 `sh lab/http-sync-install.sh`：它等到两台闸机都持有 hub 在 `/tickets` 上所发票单的 ETag，任何一台没有就以失败退出。
+hub 的 C HTTP 服务在 8081 端口提供 `/status` 和 `/tickets`。`GATEPOST_STATUS_HOSTS` 是允许的 Host 值列表，以逗号分隔；默认包含场馆名称和本机回环地址。`/tickets` 支持 `ETag`、`If-None-Match` 返回 304，以及单个开放式字节范围。闸机在启动时及此后每 20 秒获取票单，通过 `fsync` 和 `rename` 安装，并在重载时保留已用票状态。实验刚启动时，hub 可能还没开始应答，闸机第一轮取票会超时，记下 `event=ticket_fetch state=failed`；20 秒后的下一轮取票成功，记下 `state=recovered`。运行 `sh lab/http-status.sh` 检查请求校验。实验环境的闸机使用 `--hub 10.77.20.10:7000`，所以 `lab/compose.yaml` 在 hub 的 `GATEPOST_STATUS_HOSTS` 里，除默认名字外还加上 `10.77.20.10:8081`。实验环境启动后运行 `sh lab/http-sync-install.sh`：它等到两台闸机都持有 hub 在 `/tickets` 上所发票单的 ETag，任何一台没有就以失败退出。
 
 ## UDP 测量与离线放行
 

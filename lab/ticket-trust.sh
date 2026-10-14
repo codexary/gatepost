@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 export LC_ALL=C
+umask 077
 cd "$(dirname "$0")/.."
 compose='docker compose -f lab/compose.yaml'
 stage=readiness
@@ -12,7 +13,9 @@ journal_changed=0
 hub_backup=
 gate_backup=
 tag=ticket-trust-$$
-tickets=/src/lab/tickets.txt
+tickets=/tickets/tickets.txt
+local_tickets=/var/lib/gatepost/tickets.txt
+source_tickets=lab/keys/generated/tickets.txt
 
 run() {
   service=$1
@@ -63,7 +66,7 @@ installed() {
 }
 
 list_matches() {
-  run "$1" sh -s -- "$tickets" "$2" "$3" <<'SH'
+  run "$1" sh -s -- "$local_tickets" "$2" "$3" <<'SH'
 set -eu
 path=$1
 expected=$2
@@ -77,6 +80,24 @@ fi
 SH
 }
 
+signed_mode() {
+  run "$1" sh -s <<'SH'
+set -eu
+[ "$(readlink /proc/1/exe)" = /src/build/debug/gated ]
+keys=$(tr '\000' '\n' < /proc/1/environ | sed -n 's/^GATEPOST_PUBLIC_KEYS=//p')
+event=$(tr '\000' '\n' < /proc/1/environ | sed -n 's/^GATEPOST_EVENT_ID=//p')
+test -n "$keys"
+test "$event" = event7
+test -r "$keys"
+# Print only the variable names and key id, never the public key bytes.
+awk -F: '
+  $1 == "season1" && length($2) == 64 { found++ }
+  END { exit found != 1 || NR != 1 }
+' "$keys"
+printf 'GATEPOST_PUBLIC_KEYS readable; GATEPOST_EVENT_ID set; key-id=season1\n'
+SH
+}
+
 wait_gate() {
   waiting_gate=$1
   expected_hash=$2
@@ -87,14 +108,23 @@ wait_gate() {
   while :; do
     read_logs "$waiting_gate" || return 1
     gate_ready=0
-    if list_matches "$waiting_gate" "$expected_hash" "$require_reload" &&
-        { [ "$require_reload" -eq 0 ] || installed "$first_line" "$expected_count"; }; then
+    if list_matches "$waiting_gate" "$expected_hash" 1 &&
+        { [ "$require_reload" -eq 0 ] || installed "$first_line" "$expected_count"; } &&
+        run "$waiting_gate" python3 -c '
+import socket
+import sys
+try:
+    with socket.create_connection(("10.77.20.10", 7000), timeout=1):
+        pass
+except OSError:
+    sys.exit(1)
+'; then
       gate_ready=1
     fi
     observed=$(now_ms) || return 1
     if [ "$gate_ready" -eq 1 ] && [ "$observed" -le "$deadline" ]; then
-      printf '%s local list SHA-256 matches hub; gated running: ok\n' "$waiting_gate"
-      if [ "$require_reload" -eq 1 ]; then evidence "$waiting_gate" "$first_line"; fi
+      printf '%s local list SHA-256 matches hub; gated running; hub port reachable: ok\n' "$waiting_gate"
+      evidence "$waiting_gate" "$first_line"
       return 0
     fi
     if [ "$observed" -ge "$deadline" ]; then
@@ -160,12 +190,9 @@ SH
 
 restore_tickets() {
   if [ "$changed" -eq 0 ]; then return 0; fi
-  run hub sh -s -- "$hub_backup" "$tickets" <<'SH'
-set -eu
-cp -p "$1/tickets.txt" "$1/restored.txt"
-mv "$1/restored.txt" "$2"
-cmp "$1/tickets.txt" "$2"
-SH
+  # Keep the inode: the hub has this file bind-mounted read-only.
+  cat "$hub_backup/tickets.txt" > "$source_tickets" || return 1
+  cmp "$hub_backup/tickets.txt" "$source_tickets"
 }
 
 cleanup() {
@@ -177,6 +204,12 @@ cleanup() {
     failed=$((failed + 1))
   fi
   restored=1
+  cleanup_gate1_first=0
+  cleanup_gate2_first=0
+  if [ "$changed" -eq 1 ]; then
+    if read_logs gate1; then cleanup_gate1_first=$(line_count); else restored=0; failed=$((failed + 1)); fi
+    if read_logs gate2; then cleanup_gate2_first=$(line_count); else restored=0; failed=$((failed + 1)); fi
+  fi
   if ! restore_journal; then
     printf 'cleanup offline journal: FAIL\n' >&2
     failed=$((failed + 1))
@@ -203,7 +236,13 @@ cleanup() {
     if recovery_now=$(now_ms); then
       recovery_deadline=$((recovery_now + 90000))
       for gate in gate1 gate2; do
-        if wait_gate "$gate" "$original_hash" "$original_count" 0 "$recovery_deadline"; then
+        case "$gate" in
+          gate1) cleanup_first=$cleanup_gate1_first ;;
+          gate2) cleanup_first=$cleanup_gate2_first ;;
+        esac
+        # Force a reload log even if this gate never fetched the injected list.
+        if run "$gate" sh -c '[ "$(readlink /proc/1/exe)" = /src/build/debug/gated ] && kill -HUP 1' &&
+            wait_gate "$gate" "$original_hash" "$original_count" "$cleanup_first" "$recovery_deadline"; then
           printf 'cleanup %s original list and gated running: ok\n' "$gate"
         else
           printf 'cleanup %s original list and gated running: FAIL\n' "$gate" >&2
@@ -219,7 +258,7 @@ cleanup() {
   fi
   # Keep backups available if recovery failed; never discard the only original.
   if [ "$restored" -eq 1 ]; then
-    if [ -n "$hub_backup" ] && ! run hub rm -r "$hub_backup"; then
+    if [ -n "$hub_backup" ] && ! rm -r "$hub_backup"; then
       printf 'cleanup hub backup: FAIL\n' >&2
       failed=$((failed + 1))
     fi
@@ -289,13 +328,22 @@ original_hash=$(run hub sha256sum "$tickets")
 original_hash=${original_hash%% *}
 original_count=$(run hub awk 'END { print NR }' "$tickets")
 for gate in gate1 gate2; do
+  # Startup can install the list before the main loop and emit no reload event.
   wait_gate "$gate" "$original_hash" "$original_count" 0 "$ready_deadline" 0
+  printf '%s signed mode: ' "$gate"
+  signed_mode "$gate"
+  read_logs "$gate"
+  ready_first=$(line_count)
+  run "$gate" sh -c 'kill -HUP "$1"' sh 1
+  wait_gate "$gate" "$original_hash" "$original_count" "$ready_first" "$ready_deadline"
 done
 printf 'readiness: ok\n'
 
 stage='add tickets the data centre did not issue'
-hub_backup=$(run hub mktemp -d /tmp/ticket-trust.XXXXXX)
-run hub cp -p "$tickets" "$hub_backup/tickets.txt"
+hub_backup=$(mktemp -d lab/keys/generated/.ticket-trust.XXXXXX)
+cp -p "$source_tickets" "$hub_backup/tickets.txt"
+run hub cat "$tickets" > "$hub_backup/mounted.txt"
+cmp "$hub_backup/tickets.txt" "$hub_backup/mounted.txt"
 gate_backup=$(run gate1 mktemp -d /tmp/ticket-trust.XXXXXX)
 run gate1 sh -s -- "$gate_backup" <<'SH'
 set -eu
@@ -311,60 +359,80 @@ reports=/var/lib/gatepost/reports.log
 if [ ! -f "$reports" ]; then reports=/dev/null; fi
 awk '
   FILENAME == ARGV[1] { used[$3] = 1; next }
-  length($0) == 15 && /^GP-[0-9]+$/ && !($0 in used) { print; exit }
+  /^GP1\|season1\|event7\|/ && !($0 in used) { print; exit }
 ' "$reports" "$1"
 SH
 )
 [ -n "$control" ]
-# Use two unused values: an online scan marks its barcode used in gate1 too.
-added=$(run hub awk '
+# Rejected barcodes never enter used state, so each entry is scanned in both conditions.
+unsigned_ticket=$(run hub awk '
   { present[$0] = 1 }
   END {
-    for (n = 999999999999; n >= 999999000000 && found < 2; n--) {
+    for (n = 999999999999; n >= 999999000000 && !found; n--) {
       ticket = sprintf("GP-%012.0f", n)
       if (!(ticket in present)) { print ticket; found++ }
     }
-    if (found != 2) exit 1
+    if (!found) exit 1
   }' "$tickets")
-online_ticket=$(printf '%s\n' "$added" | awk 'NR == 1')
-offline_ticket=$(printf '%s\n' "$added" | awk 'NR == 2')
-# The stubs serve this binary list; check both copies without printing its contents.
-for dc in dc dc2; do
-  run "$dc" sh -s -- "$online_ticket" "$offline_ticket" <<'SH'
+# Alter one character of the signed seat field, keeping its signature unchanged.
+changed_ticket=$(printf '%s\n' "$control" | awk -F'|' 'BEGIN { OFS = "|" }
+  { $5 = (substr($5, 1, 1) == "x" ? "y" : "x") substr($5, 2); print }')
+# Only this disposable signer sees the lab secret; gates and the hub never mount it.
+foreign_ticket=$(printf '%s\n' "$control" | awk -F'|' '{ print "event8," $4 "," $5 }' |
+  docker run --rm -i --user "$(id -u):$(id -g)" \
+    -v "$PWD/lab/keys/generated/signing-secret.hex:/signing-secret.hex:ro" \
+    gatepost-venue:local sh -c '
+      set -eu
+      umask 077
+      cat > /tmp/event8.csv
+      exec /src/build/debug/ticket_sign sign /signing-secret.hex season1 /tmp/event8.csv')
+test -n "$foreign_ticket"
+for ticket in "$unsigned_ticket" "$changed_ticket" "$foreign_ticket"; do
+  run hub sh -s -- "$tickets" "$ticket" <<'SH'
 set -eu
-for ticket do
-  status=0
-  grep -aFq "$ticket" /src/lab/data/tickets.gpb || status=$?
-  [ "$status" -eq 1 ]
-done
+status=0
+grep -Fxq "$2" "$1" || status=$?
+test "$status" -eq 1
 SH
 done
 read_logs gate1
 install_first=$(line_count)
 changed=1
-run hub sh -c 'printf "%s\n%s\n" "$2" "$3" >> "$1"' sh \
-  "$tickets" "$online_ticket" "$offline_ticket"
+# Append through the host path; the hub's mount remains read-only and keeps this inode.
+printf '%s\n%s\n%s\n' "$unsigned_ticket" "$changed_ticket" "$foreign_ticket" >> "$source_tickets"
 new_hash=$(run hub sha256sum "$tickets")
 new_hash=${new_hash%% *}
 # The admission store is loaded only at startup; /tickets reads the file on each GET.
 restart_hub
 stage='gate1 installs the changed list'
 install_deadline=$(($(now_ms) + 60000))
-wait_gate gate1 "$new_hash" "$((original_count + 2))" "$install_first" "$install_deadline"
+wait_gate gate1 "$new_hash" "$((original_count + 3))" "$install_first" "$install_deadline"
 printf '%s: ok\n' "$stage"
 
-stage='control: an existing ticket is accepted'
+stage='control: a signed ticket for this event is accepted'
 scan "$control"
 if [ "$scan_result" != ACCEPT ] || [ "$scan_online" -ne 1 ] ||
-    [ "$scan_offline_seen" -ne 0 ]; then exit 1; fi
+    [ "$scan_offline_seen" -ne 0 ] || [ "$scan_hub_seen" -ne 1 ]; then exit 1; fi
 report 1
 
-stage='1: a ticket the data centre did not issue is rejected with the hub reachable'
-scan "$online_ticket"
-check_ok=0
-if [ "$scan_result" = REJECT ] && [ "$scan_online" -eq 1 ] &&
-    [ "$scan_offline_seen" -eq 0 ]; then check_ok=1; fi
-report "$check_ok"
+for kind in unsigned changed foreign; do
+  case "$kind" in
+    unsigned)
+      stage='1: a ticket the data centre did not issue is rejected with the hub reachable'
+      ticket=$unsigned_ticket ;;
+    changed)
+      stage='3: a changed signed part is rejected with the hub reachable'
+      ticket=$changed_ticket ;;
+    foreign)
+      stage='5: a ticket for event8 is rejected with the hub reachable'
+      ticket=$foreign_ticket ;;
+  esac
+  scan "$ticket"
+  check_ok=0
+  if [ "$scan_result" = REJECT ] && [ "$scan_online" -eq 1 ] &&
+      [ "$scan_offline_seen" -eq 0 ]; then check_ok=1; fi
+  report "$check_ok"
+done
 
 stage='gate1 goes offline'
 # Register before insertion so an interruption still removes a partially applied cut.
@@ -372,10 +440,29 @@ cut=1
 run router iptables -w -I FORWARD -s 10.77.10.11/32 -d 10.77.20.10/32 \
   -p tcp --dport 7000 -m comment --comment "$tag" -j DROP
 
-stage='2: a ticket the data centre did not issue is rejected with the hub unreachable'
 journal_changed=1
-scan "$offline_ticket"
-check_ok=0
-if [ "$scan_result" = REJECT ] && [ "$scan_hub_seen" -eq 0 ]; then check_ok=1; fi
-report "$check_ok"
+# Invalid signatures are rejected before hub I/O. Re-scan the used control to
+# exercise the cut and obtain the offline log without adding an offline admission.
+scan "$control"
+if [ "$scan_result" != REJECT ] || [ "$scan_offline_seen" -ne 1 ] ||
+    [ "$scan_online" -ne 0 ] || [ "$scan_hub_seen" -ne 0 ]; then exit 1; fi
+report 1
+for kind in unsigned changed foreign; do
+  case "$kind" in
+    unsigned)
+      stage='2: a ticket the data centre did not issue is rejected with the hub unreachable'
+      ticket=$unsigned_ticket ;;
+    changed)
+      stage='4: a changed signed part is rejected with the hub unreachable'
+      ticket=$changed_ticket ;;
+    foreign)
+      stage='6: a ticket for event8 is rejected with the hub unreachable'
+      ticket=$foreign_ticket ;;
+  esac
+  scan "$ticket"
+  check_ok=0
+  if [ "$scan_result" = REJECT ] && [ "$scan_hub_seen" -eq 0 ] &&
+      [ "$scan_online" -eq 0 ]; then check_ok=1; fi
+  report "$check_ok"
+done
 completed=1

@@ -2,9 +2,13 @@
 # A gate loses power in the middle of a ticket download. Does the hub's HTTP listener keep answering?
 # Run with the venue lab up. WATCH sets how many seconds to watch afterwards (default 30).
 set -euo pipefail
+umask 077
 cd "$(dirname "$0")/.."
 compose='docker compose -f lab/compose.yaml'
 watch=${WATCH:-30}
+tickets=lab/keys/generated/tickets.txt
+backup=$(mktemp -d lab/keys/generated/.status-stall.XXXXXX)
+changed=0
 status() {  # Fatima's check: the hub's own /status, five seconds at most
     $compose exec -T hub curl -s -o /dev/null -w 'HTTP %{http_code} in %{time_total} s' --max-time 5 \
         -H 'Host: hub.venue.lan' http://10.77.20.10:8081/status || echo ' (no reply within 5 s)'
@@ -15,12 +19,31 @@ cleanup() {
             iptables -D INPUT -p tcp --dport "$p" -j DROP; fi
         [ -s /tmp/stall-pid ] && kill "$(cat /tmp/stall-pid)"; rm -f /tmp/stall-port /tmp/stall-pid' \
         >/dev/null 2>&1 || true
-    $compose exec -T hub python3 /src/tools/gen_tickets.py 100 /src/lab/tickets.txt
+    if [ "$changed" -eq 1 ]; then
+        # Preserve the inode used by the hub's read-only bind mount.
+        if ! cat "$backup/tickets.txt" > "$tickets" || ! cmp "$backup/tickets.txt" "$tickets"; then
+            printf 'cleanup original signed list: FAIL; backup=%s/tickets.txt\n' "$backup" >&2
+            exit 1
+        fi
+    fi
+    rm -r "$backup"
 }
 trap cleanup EXIT
+cp -p "$tickets" "$backup/tickets.txt"
 $compose exec -T hub uname -srm
-echo '$ docker compose -f lab/compose.yaml exec -T hub python3 /src/tools/gen_tickets.py 200000 /src/lab/tickets.txt'
-$compose exec -T hub python3 /src/tools/gen_tickets.py 200000 /src/lab/tickets.txt
+# Generate a larger signed list with the same ids and seats as the normal lab list.
+docker run --rm --user "$(id -u):$(id -g)" \
+    -v "$PWD/lab/keys/generated/signing-secret.hex:/signing-secret.hex:ro" \
+    gatepost-venue:local sh -c '
+        set -eu
+        umask 077
+        python3 /src/tools/gen_tickets.py 200000 /tmp/unsigned.txt
+        awk '\''{ printf "event7,%s,seat-%d\n", $0, NR - 1 }'\'' /tmp/unsigned.txt > /tmp/tickets.csv
+        exec /src/build/debug/ticket_sign sign /signing-secret.hex season1 /tmp/tickets.csv' \
+    > "$backup/large.txt"
+changed=1
+cat "$backup/large.txt" > "$tickets"
+printf 'hub signed list: 200000 tickets\n'
 echo "status before: $(status)"
 since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 # gate2 starts a download with a 64 KiB receive buffer, reads one block, then stops reading.

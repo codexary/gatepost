@@ -4,3 +4,4 @@ core*
 __pycache__/
 lab/runtime/
 lab/data/*.gpb
+lab/keys/generated/

@@ -14,7 +14,7 @@ with socket.socket() as reserved:
     port = reserved.getsockname()[1]
 
 def start():
-    process = subprocess.Popen(['/src/build/debug/gate-hub', '/src/lab/tickets.txt',
+    process = subprocess.Popen(['/src/build/debug/gate-hub', '/tickets/tickets.txt',
                                 str(port), 'pool'], stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE)
     line = process.stdout.readline().decode().strip()

@@ -2,12 +2,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 compose='docker compose -f lab/compose.yaml'
+ticket=$(sed -n '11p' lab/keys/generated/tickets.txt)
+test -n "$ticket"
 mkdir -p lab/captures/offline-reports
 {
   $compose exec -T hub uname -srm
   $compose stop hub
-  $compose exec -T gate1 sh -c "printf 'GP-000000000010\n' > /proc/1/fd/0"
-  $compose exec -T gate2 sh -c "printf 'GP-000000000010\n' > /proc/1/fd/0"
+  $compose exec -T gate1 sh -c 'printf "%s\n" "$1" > /proc/1/fd/0' sh "$ticket"
+  $compose exec -T gate2 sh -c 'printf "%s\n" "$1" > /proc/1/fd/0' sh "$ticket"
   sleep 2
   $compose logs --no-log-prefix gate1 | grep '^ACCEPT$'
   $compose logs --no-log-prefix gate2 | grep '^ACCEPT$'

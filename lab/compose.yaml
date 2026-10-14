@@ -79,7 +79,10 @@ services:
       - GATEPOST_HUB_CONFIG=/etc/gatepost/hub.conf
       - GATEPOST_REPORT_FILE=/var/lib/gatepost/reports.log
     dns: [10.77.20.53]
-    volumes: ["./hub.conf:/etc/gatepost/hub.conf:ro", "./runtime/hub:/var/lib/gatepost"]
+    volumes:
+      - "./hub.conf:/etc/gatepost/hub.conf:ro"
+      - "./runtime/hub:/var/lib/gatepost"
+      - "./keys/generated/tickets.txt:/tickets/tickets.txt:ro"
     command:
       - sh
       - -c
@@ -92,7 +95,7 @@ services:
         ip route add 10.77.40.0/27 via 10.77.20.2;
         sh /src/lab/uplink-watch.sh &
         /src/build/debug/udp_scan server &
-        exec /src/build/debug/gate-hub /src/lab/tickets.txt 7000 pool
+        exec /src/build/debug/gate-hub /tickets/tickets.txt 7000 pool
     cap_add: [NET_ADMIN]
     networks:
       venue: {ipv4_address: 10.77.20.10}
@@ -100,8 +103,14 @@ services:
     <<: *app
     depends_on: [dhcp]
     stdin_open: true
-    environment: [GATEPOST_OFFLINE_FILE=/var/lib/gatepost/offline.log]
-    volumes: ["./runtime/gate1:/var/lib/gatepost"]
+    environment:
+      - GATEPOST_OFFLINE_FILE=/var/lib/gatepost/offline.log
+      - GATEPOST_PUBLIC_KEYS=/tickets/tickets-public.txt
+      - GATEPOST_EVENT_ID=event7
+    volumes:
+      - "./runtime/gate1:/var/lib/gatepost"
+      - "./keys/generated/tickets.txt:/tickets/tickets.txt:ro"
+      - "./keys/generated/tickets-public.txt:/tickets/tickets-public.txt:ro"
     command:
       - sh
       - -c
@@ -110,8 +119,10 @@ services:
         ip addr flush dev eth0;
         dhclient -4 -v -1 -pf /run/dhclient.pid -lf /run/dhclient.leases eth0;
         ip route replace 10.77.20.0/24 via 10.77.10.2;
+        cp /tickets/tickets.txt /var/lib/gatepost/tickets.txt;
+        rm -f /var/lib/gatepost/tickets.txt.etag;
         exec /src/build/debug/gated --gate-id gate1 --arp-interface eth0
-        --hub 10.77.20.10:7000 /src/lab/tickets.txt
+        --hub 10.77.20.10:7000 /var/lib/gatepost/tickets.txt
     cap_add: [NET_ADMIN]
     networks:
       gates: {mac_address: '02:5e:7a:31:c4:01'}
@@ -119,8 +130,14 @@ services:
     <<: *app
     depends_on: [dhcp]
     stdin_open: true
-    environment: [GATEPOST_OFFLINE_FILE=/var/lib/gatepost/offline.log]
-    volumes: ["./runtime/gate2:/var/lib/gatepost"]
+    environment:
+      - GATEPOST_OFFLINE_FILE=/var/lib/gatepost/offline.log
+      - GATEPOST_PUBLIC_KEYS=/tickets/tickets-public.txt
+      - GATEPOST_EVENT_ID=event7
+    volumes:
+      - "./runtime/gate2:/var/lib/gatepost"
+      - "./keys/generated/tickets.txt:/tickets/tickets.txt:ro"
+      - "./keys/generated/tickets-public.txt:/tickets/tickets-public.txt:ro"
     command:
       - sh
       - -c
@@ -129,8 +146,10 @@ services:
         ip addr flush dev eth0;
         dhclient -4 -v -1 -pf /run/dhclient.pid -lf /run/dhclient.leases eth0;
         ip route replace 10.77.20.0/24 via 10.77.10.2;
+        cp /tickets/tickets.txt /var/lib/gatepost/tickets.txt;
+        rm -f /var/lib/gatepost/tickets.txt.etag;
         exec /src/build/debug/gated --gate-id gate2 --arp-interface eth0
-        --hub 10.77.20.10:7000 /src/lab/tickets.txt
+        --hub 10.77.20.10:7000 /var/lib/gatepost/tickets.txt
     cap_add: [NET_ADMIN]
     networks:
       gates: {mac_address: '02:5e:7a:31:c4:02'}
