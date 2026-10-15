@@ -211,6 +211,31 @@ class HubMac(unittest.TestCase):
         self.key_file.write_text(self.key.hex() + '\n')
         self.assertEqual(self.rpc(3, self.scan()), (4, b'ACCEPT'))
 
+    def test_configured_line_scans_do_not_consume_ticket(self):
+        self.start()
+        barcode = 'GP-000000000001'
+        with socket.create_connection(('127.0.0.1', self.port), timeout=3) as peer:
+            with peer.makefile('rb') as replies:
+                for line in (f'SCAN {barcode}\n', f'SCAN gate2 {barcode}\n'):
+                    peer.sendall(line.encode('ascii'))
+                    with self.subTest(line=line):
+                        self.assertEqual(replies.readline(), b'ERROR\n')
+                peer.sendall(f'LOOKUP {barcode}\n'.encode('ascii'))
+                self.assertEqual(replies.readline(), b'FOUND\n')
+        mac = self.scan_mac('gate2', 1, barcode, self.other_key)
+        self.assertEqual(self.rpc(3, self.scan('gate2', 1, barcode, mac)), (4, b'ACCEPT'))
+
+    def test_unconfigured_line_scans(self):
+        self.start(configured=False)
+        barcode = 'GP-000000000001'
+        with socket.create_connection(('127.0.0.1', self.port), timeout=3) as peer:
+            with peer.makefile('rb') as replies:
+                for line, expected in ((f'SCAN {barcode}\n', b'ACCEPT\n'),
+                                       (f'SCAN {barcode}\n', b'REJECT\n'),
+                                       (f'SCAN gate2 {barcode}\n', b'REJECT\n')):
+                    peer.sendall(line.encode('ascii'))
+                    self.assertEqual(replies.readline(), expected)
+
     def test_unconfigured_formats(self):
         self.start(configured=False)
         self.assertEqual(self.rpc(3, BARCODE), (4, b'ACCEPT'))
