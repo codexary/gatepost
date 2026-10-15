@@ -61,6 +61,8 @@ static void maximum_fields(void) {
     TEST_ASSERT_EQUAL_STRING(field, fields.event_id);
     TEST_ASSERT_EQUAL_STRING(field, fields.ticket_id);
     TEST_ASSERT_EQUAL_STRING(field, fields.seat);
+    TEST_ASSERT_EQUAL_INT(0, gate_ticket_parse(barcode, length, &fields));
+    TEST_ASSERT_EQUAL_STRING(field, fields.ticket_id);
 }
 
 static void malformed_signed_fields(void) {
@@ -80,6 +82,8 @@ static void malformed_signed_fields(void) {
             memset(&fields, 'X', sizeof fields);
             gate_ticket_fields before = fields;
             TEST_ASSERT_EQUAL_INT(-1, gate_ticket_verify(barcode, length, keys, 1, &fields));
+            TEST_ASSERT_EQUAL_MEMORY(&before, &fields, sizeof fields);
+            TEST_ASSERT_EQUAL_INT(-1, gate_ticket_parse(barcode, length, &fields));
             TEST_ASSERT_EQUAL_MEMORY(&before, &fields, sizeof fields);
         }
     const char *messages[] = {"GP2|season1|event7|ticket42|A1", "GP1|season1|event7|ticket42",
@@ -115,6 +119,70 @@ static void signature_encoding_and_tampering(void) {
     TEST_ASSERT_EQUAL_INT(-1, gate_ticket_verify(changed, length, keys, 1, &fields));
     barcode[17] = '8';
     TEST_ASSERT_EQUAL_INT(-1, gate_ticket_verify(barcode, length, keys, 1, &fields));
+}
+
+/* Parsing exposes bounded but unauthenticated fields; it never grants admission. */
+static void format_only_fields(void) {
+    char barcode[450];
+    size_t length = raw_barcode("GP1|unknown|event7|ticket42|A1", barcode, sizeof barcode);
+    barcode[length - 1] = barcode[length - 1] == '0' ? '1' : '0';
+    gate_ticket_fields fields;
+    TEST_ASSERT_EQUAL_INT(0, gate_ticket_parse(barcode, length, &fields));
+    TEST_ASSERT_EQUAL_STRING("unknown", fields.key_id);
+    TEST_ASSERT_EQUAL_STRING("event7", fields.event_id);
+    TEST_ASSERT_EQUAL_STRING("ticket42", fields.ticket_id);
+    TEST_ASSERT_EQUAL_STRING("A1", fields.seat);
+    gate_ticket_fields before = fields;
+    TEST_ASSERT_EQUAL_INT(-1, gate_ticket_verify(barcode, length, keys, 1, &fields));
+    TEST_ASSERT_EQUAL_MEMORY(&before, &fields, sizeof fields);
+    for (size_t n = 0; n < length; ++n) {
+        TEST_ASSERT_EQUAL_INT(-1, gate_ticket_parse(barcode, n, &fields));
+        TEST_ASSERT_EQUAL_MEMORY(&before, &fields, sizeof fields);
+    }
+    TEST_ASSERT_EQUAL_INT(-1, gate_ticket_parse(NULL, length, &fields));
+    TEST_ASSERT_EQUAL_INT(-1, gate_ticket_parse(barcode, length, NULL));
+    TEST_ASSERT_EQUAL_INT(-1, gate_ticket_parse(barcode, length + 1, &fields));
+    TEST_ASSERT_EQUAL_MEMORY(&before, &fields, sizeof fields);
+    barcode[length - 1] = 'A';
+    TEST_ASSERT_EQUAL_INT(-1, gate_ticket_parse(barcode, length, &fields));
+    TEST_ASSERT_EQUAL_MEMORY(&before, &fields, sizeof fields);
+}
+
+static void log_fields(void) {
+    char barcode[450], field[80];
+    size_t length = raw_barcode("GP1|season1|event7|ticket42|A1", barcode, sizeof barcode);
+    gate_ticket_log_field(field, sizeof field, barcode, length);
+    TEST_ASSERT_EQUAL_STRING("ticket=ticket42", field);
+    /* A canonical but forged barcode still names its unauthenticated id. */
+    barcode[length - 1] = barcode[length - 1] == '0' ? '1' : '0';
+    gate_ticket_log_field(field, sizeof field, barcode, length);
+    TEST_ASSERT_EQUAL_STRING("ticket=ticket42", field);
+    /* Uppercase hex is non-canonical even with otherwise valid signed fields. */
+    barcode[length - 1] = 'A';
+    gate_ticket_log_field(field, sizeof field, barcode, length);
+    TEST_ASSERT_EQUAL_STRING("length=159", field);
+
+    const struct {
+        const char *barcode;
+        const char *field;
+    } cases[] = {{"GP-000000000000", "ticket=GP-000000000000"},
+                 {"GP-00000000000x", "length=15"},
+                 {"GP-00000000000", "length=14"},
+                 {"GP-0000000000000", "length=16"},
+                 {"GP1|season1|event7", "length=18"},
+                 {"", "length=0"}};
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        gate_ticket_log_field(field, sizeof field, cases[i].barcode, strlen(cases[i].barcode));
+        TEST_ASSERT_EQUAL_STRING(cases[i].field, field);
+    }
+    char legacy[15];
+    memcpy(legacy, "GP-123456789012", sizeof legacy);
+    gate_ticket_log_field(field, sizeof field, legacy, sizeof legacy);
+    TEST_ASSERT_EQUAL_STRING("ticket=GP-123456789012", field);
+    char long_input[511];
+    memset(long_input, 'X', sizeof long_input);
+    gate_ticket_log_field(field, sizeof field, long_input, sizeof long_input);
+    TEST_ASSERT_EQUAL_STRING("length=511", field);
 }
 
 static void key_selection(void) {
@@ -199,6 +267,8 @@ int main(void) {
     RUN_TEST(maximum_fields);
     RUN_TEST(malformed_signed_fields);
     RUN_TEST(signature_encoding_and_tampering);
+    RUN_TEST(format_only_fields);
+    RUN_TEST(log_fields);
     RUN_TEST(key_selection);
     RUN_TEST(keyring_format);
     return UNITY_END();

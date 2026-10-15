@@ -51,6 +51,25 @@ GP1|<key-id>|<event-id>|<ticket-id>|<seat>
 格式，再按票单和使用状态决定是否放行。条码缓冲区可容纳 511 字节及末尾的 NUL，足够保存
 最长 388 字节的签名条码。
 
+## 拒绝诊断
+
+继电器／LED 执行决定后，每次拒绝向标准错误写一行 INFO `event=scan`，
+带 `gate`、扫描值字段、`result=REJECT` 和 `reason`。原因包括 `malformed`（格式错误）、
+`signature_invalid`（验签失败或密钥标识未知）、`event_mismatch`（活动不符）、
+`not_in_list`（不在票单）、`already_used`（本地判定已用）和 `hub_rejected`（hub 拒绝）。
+ACCEPT 不新增扫描诊断。
+
+扫描值字段只按格式确定，不受放行模式影响：
+
+- 规范签名格式的条码记为 `ticket=<票号>`（`gate_ticket_parse` 成功；票号未经认证）；
+- 旧格式的条码，即 `GP-` 加恰好 12 位数字，记为 `ticket=<条码>`；
+- 其他输入记为 `length=<字节数>`。
+
+闸机的两种模式都按此规则写诊断。签名模式的决定日志 LOG 使用同一字段，
+格式为 `<字段> result=ACCEPT|REJECT`。这两种日志都不记录完整签名条码、签名十六进制串或密钥材料。
+签名模式下，旧格式条码记为 `ticket=<条码>`，拒绝原因仍为 `malformed`。
+未签名模式的决定日志 LOG 保留 `barcode=... result=...`；拒绝原因不包含签名和活动检查。
+
 ## 供测试和实验使用的代用工具
 
 `ticket_sign` 用于测试和实验，代替数据中心出票系统完成签发操作。构建

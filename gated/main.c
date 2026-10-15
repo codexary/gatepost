@@ -235,18 +235,29 @@ static int process_record(int fd, gate_store *store, gate_mapped *mapped, FILE *
     if (size && read_full(fd, barcode, size) != 1)
         return -1;
     barcode[size] = '\0';
-    int valid;
+    int valid = 0;
+    const char *reason = "malformed";
+    gate_ticket_fields fields;
     if (keys->count) {
-        gate_ticket_fields fields;
-        valid = gate_ticket_verify(barcode, size, keys->keys, keys->count, &fields) == 0 &&
-                strcmp(fields.event_id, event_id) == 0;
-    } else
+        if (gate_ticket_parse(barcode, size, &fields) == 0) {
+            if (gate_ticket_verify(barcode, size, keys->keys, keys->count, &fields) != 0)
+                reason = "signature_invalid";
+            else if (strcmp(fields.event_id, event_id) != 0)
+                reason = "event_mismatch";
+            else
+                valid = 1;
+        }
+    } else {
         valid = barcode_valid(barcode);
+    }
+    if (valid)
+        reason = "not_in_list";
     gate_ticket *ticket = valid && !mapped->map ? gate_store_find(store, barcode) : NULL;
     int known = valid && (mapped->map ? gate_mapped_contains(mapped, barcode) : ticket != NULL);
     int accepted = 0;
     int offline_admission = 0;
     if (known) {
+        reason = "already_used";
         if (hub) {
             int remote = hub_scan(hub, barcode);
             if (remote >= 0) {
@@ -257,6 +268,7 @@ static int process_record(int fd, gate_store *store, gate_mapped *mapped, FILE *
                 if (device_outputs_network(outputs, 1) != 0)
                     return -1;
                 accepted = remote;
+                reason = "hub_rejected";
                 if (mapped->map)
                     (void)gate_mapped_use(mapped, barcode);
                 else
@@ -277,15 +289,24 @@ static int process_record(int fd, gate_store *store, gate_mapped *mapped, FILE *
             accepted =
                 mapped->map ? gate_mapped_use(mapped, barcode) : gate_store_use(store, barcode);
     }
-    if (log && fprintf(log, "barcode=%s result=%s\n", barcode, accepted ? "ACCEPT" : "REJECT") < 0)
-        return -1;
+    char field[80];
+    gate_ticket_log_field(field, sizeof field, barcode, size);
+    if (log) {
+        const char *decision = accepted ? "ACCEPT" : "REJECT";
+        int written = !keys->count ? fprintf(log, "barcode=%s result=%s\n", barcode, decision)
+                                   : fprintf(log, "%s result=%s\n", field, decision);
+        if (written < 0)
+            return -1;
+    }
     if (offline_admission && offline_record(offline_path, gate_id, barcode, hub) != 0) {
         gate_log_errno("offline_record");
         return -1;
     }
-    if (device_outputs_decide(outputs, accepted, hold_ms) != 0)
-        return -1;
-    return 1;
+    int output_result = device_outputs_decide(outputs, accepted, hold_ms);
+    /* Diagnostics must not delay the relay or decision LED. */
+    if (!accepted)
+        gate_log("INFO", "scan", "gate=%s %s result=REJECT reason=%s", gate_id, field, reason);
+    return output_result == 0 ? 1 : -1;
 }
 
 /* EOF on the close-on-exec pipe confirms that exec replaced the child image. */

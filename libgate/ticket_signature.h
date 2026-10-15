@@ -31,6 +31,21 @@ typedef struct {
     char seat[GATE_TICKET_FIELD_MAX + 1];
 } gate_ticket_fields;
 
+/* Parse exactly length bytes, excluding any NUL terminator. Check only the
+   canonical format, including lowercase signature hex. Return 0 and copy the
+   UNAUTHENTICATED fields on success; return -1 and leave fields unchanged on
+   failure. Parsed fields are suitable for diagnostics, never for admission:
+   the caller must still use gate_ticket_verify to authenticate the ticket. */
+int gate_ticket_parse(const char *barcode, size_t length, gate_ticket_fields *fields);
+
+/* Format exactly length barcode bytes for logs, without requiring a NUL:
+   ticket=<id> for canonical signed format, ticket=<code> for GP- plus exactly
+   12 digits, otherwise length=<bytes>. Format only: ids are UNAUTHENTICATED,
+   never admission evidence. Write a NUL-terminated field when size > 0;
+   smaller buffers truncate as snprintf does. Use at least 80 bytes for a full
+   field. The caller must still authenticate tickets before admission. */
+void gate_ticket_log_field(char *out, size_t size, const char *barcode, size_t length);
+
 /* Verify exactly length bytes, excluding any NUL terminator. Only the canonical
    format and lowercase signature hex are accepted. keys contains 1 or 2 keys
    with distinct, NUL-terminated ids. Return 0 and copy the authenticated fields

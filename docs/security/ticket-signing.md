@@ -62,6 +62,28 @@ Without `GATEPOST_PUBLIC_KEYS`, admission is unchanged: the gate accepts only th
 legacy `GP-` plus 12 digits format and checks the list and ticket state as before.
 Barcode buffers allow 511 bytes plus NUL, including the 388-byte signed format.
 
+## Rejection diagnostics
+
+After the relay/LED decision, a rejected scan writes one INFO `event=scan` line
+with `gate`, a scan field, `result=REJECT` and `reason`. The reasons are `malformed`
+(format), `signature_invalid` (including an unknown key id), `event_mismatch`,
+`not_in_list`, `already_used` (local decision) and `hub_rejected` (hub response).
+ACCEPT adds no scan diagnostic.
+
+The scan field follows one format-only rule, independent of admission mode:
+
+- `ticket=<ticket-id>` for a barcode in the canonical signed format
+  (`gate_ticket_parse` succeeds; the id is unauthenticated);
+- `ticket=<code>` for a legacy code, `GP-` plus exactly 12 digits;
+- `length=<bytes>` for anything else.
+
+Gate diagnostics use this rule in both modes. The signed-mode decision LOG uses
+`<field> result=ACCEPT|REJECT` with the same field. Neither contains a whole signed
+barcode, signature hex or key material. A legacy code in signed mode is logged
+as `ticket=<code>` with rejection reason `malformed`.
+Unsigned mode keeps `barcode=... result=...` in the decision LOG; its rejection
+reasons omit the signature and event checks.
+
 ## Stand-in tool
 
 `ticket_sign` is a stand-in for the data centre's issuing system, used by the tests

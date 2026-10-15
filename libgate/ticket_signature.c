@@ -1,4 +1,5 @@
 #include "ticket_signature.h"
+#include <stdio.h>
 #include <string.h>
 
 static int field_character(unsigned char c) {
@@ -59,15 +60,9 @@ int gate_ticket_sign(const char *key_id, const char *event_id, const char *ticke
     return 0;
 }
 
-int gate_ticket_verify(const char *barcode, size_t length, const gate_ticket_key *keys,
-                       size_t key_count, gate_ticket_fields *fields) {
-    if (!barcode || !keys || !fields || key_count < 1 || key_count > 2 || length < 140 ||
-        length > GATE_SIGNED_BARCODE_MAX || memcmp(barcode, "GP1|", 4) != 0)
-        return -1;
-    for (size_t i = 0; i < key_count; ++i)
-        if (!gate_ticket_field_length(keys[i].id))
-            return -1;
-    if (key_count == 2 && strcmp(keys[0].id, keys[1].id) == 0)
+int gate_ticket_parse(const char *barcode, size_t length, gate_ticket_fields *fields) {
+    if (!barcode || !fields || length < 140 || length > GATE_SIGNED_BARCODE_MAX ||
+        memcmp(barcode, "GP1|", 4) != 0)
         return -1;
 
     gate_ticket_fields parsed = {0};
@@ -84,12 +79,44 @@ int gate_ticket_verify(const char *barcode, size_t length, const gate_ticket_key
             return -1;
         ++offset;
     }
-    size_t message_length = offset - 1;
     if (length - offset != crypto_sign_BYTES * 2)
         return -1;
     for (size_t i = offset; i < length; ++i)
         if (!((barcode[i] >= '0' && barcode[i] <= '9') || (barcode[i] >= 'a' && barcode[i] <= 'f')))
             return -1;
+    *fields = parsed;
+    return 0;
+}
+
+void gate_ticket_log_field(char *out, size_t size, const char *barcode, size_t length) {
+    gate_ticket_fields parsed;
+    if (gate_ticket_parse(barcode, length, &parsed) == 0) {
+        (void)snprintf(out, size, "ticket=%s", parsed.ticket_id);
+        return;
+    }
+    int legacy = barcode && length == 15 && memcmp(barcode, "GP-", 3) == 0;
+    for (size_t i = 3; legacy && i < length; ++i)
+        legacy = barcode[i] >= '0' && barcode[i] <= '9';
+    if (legacy)
+        (void)snprintf(out, size, "ticket=%.*s", (int)length, barcode);
+    else
+        (void)snprintf(out, size, "length=%zu", length);
+}
+
+int gate_ticket_verify(const char *barcode, size_t length, const gate_ticket_key *keys,
+                       size_t key_count, gate_ticket_fields *fields) {
+    if (!keys || !fields || key_count < 1 || key_count > 2)
+        return -1;
+    for (size_t i = 0; i < key_count; ++i)
+        if (!gate_ticket_field_length(keys[i].id))
+            return -1;
+    if (key_count == 2 && strcmp(keys[0].id, keys[1].id) == 0)
+        return -1;
+    gate_ticket_fields parsed;
+    if (gate_ticket_parse(barcode, length, &parsed) != 0)
+        return -1;
+    size_t offset = length - crypto_sign_BYTES * 2;
+    size_t message_length = offset - 1;
     const unsigned char *public_key = NULL;
     for (size_t i = 0; i < key_count; ++i)
         if (strcmp(parsed.key_id, keys[i].id) == 0)
