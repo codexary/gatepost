@@ -146,6 +146,9 @@ set_tests_properties(gate_mac PROPERTIES TIMEOUT 40)
 add_test(NAME signed_gate COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_signed_gate.py $<TARGET_FILE:gated> $<TARGET_FILE:ticket_sign>)
 set_tests_properties(signed_gate PROPERTIES TIMEOUT 40)
+add_test(NAME signed_gate_logs COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/tests/test_signed_gate_logs.py $<TARGET_FILE:gated> $<TARGET_FILE:ticket_sign>)
+set_tests_properties(signed_gate_logs PROPERTIES TIMEOUT 40)
 add_test(NAME device COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_device.py $<TARGET_FILE:gated>)
 add_test(NAME logging COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_logging.py $<TARGET_FILE:gated>)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
