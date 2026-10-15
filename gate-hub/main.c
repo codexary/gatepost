@@ -167,6 +167,13 @@ static void serve_line(hub *owner, int fd) {
                                 (double)(timestamp_us(CLOCK_MONOTONIC) - started) / 1000000.0);
                 break;
             }
+            if (owner->mac_directory) {
+                prometheus_scan(gate, "error",
+                                (double)(timestamp_us(CLOCK_MONOTONIC) - started) / 1000000.0);
+                if (send_all(fd, "ERROR\n") != 0)
+                    break;
+                continue;
+            }
             if (pthread_mutex_lock(&owner->metrics.store_lock) != 0)
                 break;
             gate_ticket *found = gate_store_find(&owner->store, ticket);
