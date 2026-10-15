@@ -1,12 +1,14 @@
 #define _POSIX_C_SOURCE 200809L
 #include "offline.h"
 #include "durable.h"
+#include "log.h"
 #include "report.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static int read_random(unsigned char bytes[16]) {
@@ -126,26 +128,55 @@ int offline_restore(const char *path, gate_store *store, gate_mapped *mapped) {
         result = -1;
     return result;
 }
-int offline_upload_next(const char *path, long *offset, hub_endpoint *hub) {
+static int unreadable_journal(FILE *file) {
+    int saved_errno = errno;
+    (void)fclose(file);
+    errno = saved_errno;
+    return OFFLINE_UPLOAD_UNREADABLE;
+}
+int offline_upload_next(const char *path, offline_cursor *cursor, hub_endpoint *hub) {
     FILE *file = fopen(path, "r");
     if (!file)
-        return errno == ENOENT ? 0 : -1;
-    if (fseek(file, *offset, SEEK_SET) != 0) {
-        fclose(file);
-        return -1;
+        return errno == ENOENT ? OFFLINE_UPLOAD_IDLE : OFFLINE_UPLOAD_UNREADABLE;
+    struct stat status;
+    if (fstat(fileno(file), &status) != 0)
+        return unreadable_journal(file);
+    const char *reason = NULL;
+    if (cursor->identity_known &&
+        (cursor->device != status.st_dev || cursor->inode != status.st_ino))
+        reason = "journal_replaced";
+    else if (cursor->offset > status.st_size)
+        reason = "journal_shorter";
+    if (reason) {
+        gate_log("WARN", "offline_upload", "state=offset_reset reason=%s offset=%ld size=%lld",
+                 reason, cursor->offset, (long long)status.st_size);
+        cursor->offset = 0;
     }
+    cursor->device = status.st_dev;
+    cursor->inode = status.st_ino;
+    cursor->identity_known = 1;
+    if (fseek(file, cursor->offset, SEEK_SET) != 0)
+        return unreadable_journal(file);
     char line[GATE_REPORT_LINE_SIZE], id[33], gate_id[64], barcode[GATE_BARCODE_MAX + 1], mac[65];
     if (!fgets(line, sizeof line, file)) {
-        int failed = ferror(file);
-        fclose(file);
-        return failed ? -1 : 0;
+        if (ferror(file))
+            return unreadable_journal(file);
+        if (fclose(file) != 0)
+            return OFFLINE_UPLOAD_UNREADABLE;
+        return OFFLINE_UPLOAD_IDLE;
     }
+    if (ferror(file))
+        return unreadable_journal(file);
     long next = ftell(file);
-    int valid = next >= 0 && strchr(line, '\n') && parse_line(line, id, gate_id, barcode, mac) == 0;
-    if (fclose(file) != 0 || !valid)
-        return -1;
+    if (next < 0)
+        return unreadable_journal(file);
+    int valid = strchr(line, '\n') && parse_line(line, id, gate_id, barcode, mac) == 0;
+    if (fclose(file) != 0)
+        return OFFLINE_UPLOAD_UNREADABLE;
+    if (!valid)
+        return OFFLINE_UPLOAD_INVALID;
     if (hub_report(hub, id, gate_id, barcode, mac[0] ? mac : NULL) != 0)
-        return -1;
-    *offset = next;
-    return 1;
+        return OFFLINE_UPLOAD_SEND_FAILED;
+    cursor->offset = next;
+    return OFFLINE_UPLOAD_SENT;
 }

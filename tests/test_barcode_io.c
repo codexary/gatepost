@@ -9,7 +9,7 @@
 #include <unistd.h>
 
 static char barcode[513], gate_id[64];
-static int uploaded;
+static int uploaded, send_failed;
 
 void setUp(void) {
     memset(barcode, 'X', 511);
@@ -17,6 +17,7 @@ void setUp(void) {
     memset(gate_id, 'g', sizeof gate_id - 1);
     gate_id[sizeof gate_id - 1] = '\0';
     uploaded = 0;
+    send_failed = 0;
 }
 void tearDown(void) {}
 
@@ -39,7 +40,7 @@ int hub_report(hub_endpoint *hub, const char *id, const char *gate, const char *
     TEST_ASSERT_EQUAL_STRING(gate_id, gate);
     TEST_ASSERT_EQUAL_STRING(barcode, ticket);
     ++uploaded;
-    return 0;
+    return send_failed ? -1 : 0;
 }
 
 static void temporary_file(char *path) {
@@ -87,11 +88,11 @@ static void offline_round_trip(void) {
     gate_mapped mapped = {0};
     TEST_ASSERT_EQUAL_INT(0, offline_restore(path, &store, &mapped));
     TEST_ASSERT(ticket.used);
-    long offset = 0;
+    offline_cursor cursor = {0};
     hub_endpoint hub = {0};
-    TEST_ASSERT_EQUAL_INT(1, offline_upload_next(path, &offset, &hub));
+    TEST_ASSERT_EQUAL_INT(1, offline_upload_next(path, &cursor, &hub));
     TEST_ASSERT_EQUAL_INT(1, uploaded);
-    TEST_ASSERT_EQUAL_INT(0, offline_upload_next(path, &offset, &hub));
+    TEST_ASSERT_EQUAL_INT(0, offline_upload_next(path, &cursor, &hub));
     barcode[511] = 'X';
     barcode[512] = '\0';
     TEST_ASSERT_EQUAL_INT(-1, offline_record(path, gate_id, barcode, NULL));
@@ -100,10 +101,10 @@ static void offline_round_trip(void) {
     TEST_ASSERT(fprintf(file, "%032d gate %s\n", 0, barcode) > 0);
     TEST_ASSERT_EQUAL_INT(0, fclose(file));
     TEST_ASSERT_EQUAL_INT(-1, offline_restore(path, &store, &mapped));
-    offset = 0;
-    TEST_ASSERT_EQUAL_INT(-1, offline_upload_next(path, &offset, &hub));
+    cursor.offset = 0;
+    TEST_ASSERT_EQUAL_INT(-1, offline_upload_next(path, &cursor, &hub));
     TEST_ASSERT_EQUAL_INT(1, uploaded);
-    TEST_ASSERT_EQUAL_INT(0, (int)offset);
+    TEST_ASSERT_EQUAL_INT(0, (int)cursor.offset);
     TEST_ASSERT_EQUAL_INT(0, remove(path));
 }
 
@@ -119,11 +120,42 @@ static void authenticated_offline_boundary(void) {
     gate_mapped mapped = {0};
     TEST_ASSERT_EQUAL_INT(0, offline_restore(path, &store, &mapped));
     TEST_ASSERT(ticket.used);
-    long offset = 0;
-    TEST_ASSERT_EQUAL_INT(1, offline_upload_next(path, &offset, &hub));
+    offline_cursor cursor = {0};
+    TEST_ASSERT_EQUAL_INT(1, offline_upload_next(path, &cursor, &hub));
     TEST_ASSERT_EQUAL_INT(1, uploaded);
-    TEST_ASSERT_EQUAL_INT(0, offline_upload_next(path, &offset, &hub));
+    TEST_ASSERT_EQUAL_INT(0, offline_upload_next(path, &cursor, &hub));
     sodium_memzero(hub.mac_key, sizeof hub.mac_key);
+    TEST_ASSERT_EQUAL_INT(0, remove(path));
+}
+
+static void offline_retry_and_replacement(void) {
+    char path[] = "/tmp/gatepost-offset-XXXXXX";
+    temporary_file(path);
+    offline_cursor cursor = {0};
+    hub_endpoint hub = {0};
+    /* Even an empty journal establishes an identity. */
+    TEST_ASSERT_EQUAL_INT(OFFLINE_UPLOAD_IDLE, offline_upload_next(path, &cursor, &hub));
+    TEST_ASSERT(cursor.identity_known);
+    TEST_ASSERT_EQUAL_INT(0, offline_record(path, gate_id, barcode, NULL));
+    send_failed = 1;
+    TEST_ASSERT_EQUAL_INT(OFFLINE_UPLOAD_SEND_FAILED, offline_upload_next(path, &cursor, &hub));
+    TEST_ASSERT_EQUAL_INT(0, (int)cursor.offset);
+    send_failed = 0;
+    TEST_ASSERT_EQUAL_INT(OFFLINE_UPLOAD_SENT, offline_upload_next(path, &cursor, &hub));
+    long end = cursor.offset;
+    char replacement[] = "/tmp/gatepost-replacement-XXXXXX";
+    temporary_file(replacement);
+    TEST_ASSERT_EQUAL_INT(0, offline_record(replacement, gate_id, barcode, NULL));
+    TEST_ASSERT_EQUAL_INT(0, offline_record(replacement, gate_id, barcode, NULL));
+    TEST_ASSERT_EQUAL_INT(0, rename(replacement, path));
+    /* A larger replacement must also restart at its first record. */
+    TEST_ASSERT_EQUAL_INT(OFFLINE_UPLOAD_SENT, offline_upload_next(path, &cursor, &hub));
+    TEST_ASSERT_EQUAL_INT((int)end, (int)cursor.offset);
+    TEST_ASSERT_EQUAL_INT(OFFLINE_UPLOAD_SENT, offline_upload_next(path, &cursor, &hub));
+    TEST_ASSERT_EQUAL_INT((int)(2 * end), (int)cursor.offset);
+    TEST_ASSERT_EQUAL_INT(0, truncate(path, 0));
+    TEST_ASSERT_EQUAL_INT(OFFLINE_UPLOAD_IDLE, offline_upload_next(path, &cursor, &hub));
+    TEST_ASSERT_EQUAL_INT(0, (int)cursor.offset);
     TEST_ASSERT_EQUAL_INT(0, remove(path));
 }
 
@@ -168,6 +200,7 @@ int main(void) {
     RUN_TEST(reports_round_trip);
     RUN_TEST(offline_round_trip);
     RUN_TEST(authenticated_offline_boundary);
+    RUN_TEST(offline_retry_and_replacement);
     RUN_TEST(stdin_boundaries);
     RUN_TEST(simulator_boundaries);
     return UNITY_END();

@@ -36,6 +36,25 @@ static long long elapsed_us(struct timespec start, struct timespec end) {
            1000;
 }
 
+static const char *journal_errno_name(int error, char number[32]) {
+    static const struct {
+        int error;
+        const char *name;
+    } names[] = {{EACCES, "EACCES"},       {EPERM, "EPERM"},
+                 {EISDIR, "EISDIR"},       {EIO, "EIO"},
+                 {EBADF, "EBADF"},         {EINTR, "EINTR"},
+                 {ELOOP, "ELOOP"},         {EMFILE, "EMFILE"},
+                 {ENFILE, "ENFILE"},       {ENOMEM, "ENOMEM"},
+                 {ENOTDIR, "ENOTDIR"},     {ENAMETOOLONG, "ENAMETOOLONG"},
+                 {EOVERFLOW, "EOVERFLOW"}, {ESPIPE, "ESPIPE"},
+                 {EINVAL, "EINVAL"}};
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; ++i)
+        if (names[i].error == error)
+            return names[i].name;
+    (void)snprintf(number, 32, "%d", error);
+    return number;
+}
+
 static uint64_t gate_id_hash(const char *gate_id) {
     uint64_t hash = UINT64_C(14695981039346656037);
     for (const unsigned char *p = (const unsigned char *)gate_id; *p; ++p) {
@@ -566,7 +585,9 @@ int main(int argc, char **argv) {
     int done = 0, error = 0;
     time_t last_link_check = 0;
     time_t last_ticket_fetch = time(NULL);
-    long report_offset = 0;
+    offline_cursor report_cursor = {0};
+    long report_failed_offset = -1;
+    int report_failed_reason = OFFLINE_UPLOAD_IDLE;
     while (!stop_requested && !done) {
         int stream = -1;
         const char *program = getenv("GATEPOST_READER_BINARY");
@@ -694,8 +715,30 @@ int main(int argc, char **argv) {
                 if (now != (time_t)-1 && now != last_link_check) {
                     last_link_check = now;
                     int connected = hub_link_check(&hub, gate_id);
-                    if (connected)
-                        (void)offline_upload_next(offline_path, &report_offset, &hub);
+                    if (connected) {
+                        int upload = offline_upload_next(offline_path, &report_cursor, &hub);
+                        if (upload == OFFLINE_UPLOAD_INVALID ||
+                            upload == OFFLINE_UPLOAD_UNREADABLE) {
+                            if (upload != report_failed_reason ||
+                                report_cursor.offset != report_failed_offset) {
+                                if (upload == OFFLINE_UPLOAD_UNREADABLE) {
+                                    char number[32];
+                                    const char *name = journal_errno_name(errno, number);
+                                    gate_log("ERROR", "offline_upload",
+                                             "state=failed reason=journal_unreadable errno=%s "
+                                             "offset=%ld",
+                                             name, report_cursor.offset);
+                                } else {
+                                    gate_log("ERROR", "offline_upload",
+                                             "state=failed reason=invalid_line offset=%ld",
+                                             report_cursor.offset);
+                                }
+                                report_failed_offset = report_cursor.offset;
+                            }
+                            report_failed_reason = upload;
+                        } else
+                            report_failed_reason = OFFLINE_UPLOAD_IDLE;
+                    }
                     if (device_outputs_network(&outputs, connected) != 0) {
                         error = 1;
                         eof = 1;

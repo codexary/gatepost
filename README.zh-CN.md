@@ -47,7 +47,7 @@ time=1775170804235739 level=INFO event=hub_link gate=south state=online
 
 ## 各部分如何协作
 
-`gated --hub HOST:PORT` 对本地已知且格式正确的条码向 hub 请求决定。闸机对每个 hub 请求设置 300 ms 期限；请求失败时，闸机用自己的已用票集合决定，并关闭网络 LED。成功的响应具有决定权，并打开该 LED。未知或格式错误的条码在本地拒绝。hub 不可达期间，两台闸机可能各自放行同一张票一次；hub 收到持久化离线报告后检测这一重复，并在 `/status` 显示数量。每台闸机在打开继电器前将放行记录追加到文件并执行 fsync；hub 恢复后通过带 frame 的 TCP 协议上传报告。首次创建记录文件时还会同步父目录，确保断电后文件名仍然存在。`GATEPOST_HUB` 是环境变量回退设置。`tests/test_hub_integration.py` 启动两台真实闸机连接同一个 hub，检查在线决定、离线放行和 LED。
+`gated --hub HOST:PORT` 对本地已知且格式正确的条码向 hub 请求决定。闸机对每个 hub 请求设置 300 ms 期限；请求失败时，闸机用自己的已用票集合决定，并关闭网络 LED。成功的响应具有决定权，并打开该 LED。未知或格式错误的条码在本地拒绝。hub 不可达期间，两台闸机可能各自放行同一张票一次；hub 收到持久化离线报告后检测这一重复，并在 `/status` 显示数量。每台闸机在打开继电器前将放行记录追加到文件并执行 fsync；hub 恢复后通过带 frame 的 TCP 协议上传报告。首次创建记录文件时还会同步父目录，确保断电后文件名仍然存在。如果闸机运行期间离线日志被截短或替换，闸机会记录 `offset_reset`，再从头上传，hub 会忽略已保存的报告。`GATEPOST_HUB` 是环境变量回退设置。`tests/test_hub_integration.py` 启动两台真实闸机连接同一个 hub，检查在线决定、离线放行和 LED。
 
 `gated` 会监管读取扫描器的子进程。父进程保留票单及已使用标记，读取进程重启后不会丢失。收到 SIGCHLD、SIGHUP 或 SIGTERM 时，自唤醒管道会唤醒父进程。`READY=1` 只表明读取进程已启动且 `exec` 成功，不能证明硬件已连接。`lab/systemd/gated.service` 提供重启限制、看门狗和系统日志接入。默认情况下，`gated` 从标准输入逐行读取条码，每次扫描向标准输出写一行 `ACCEPT` 或 `REJECT`。实体扫描器可用 `--scanner tty:/dev/ttyACM0`，设备输出可用 `--outputs gpio:/dev/gpiochip0`。GPIO 引脚编号由 `GATEPOST_GPIO_GREEN`、`GATEPOST_GPIO_RED`、`GATEPOST_GPIO_RELAY`、`GATEPOST_GPIO_NET` 指定，默认为 0–3。GPIO 实现只在 CI 中编译和做类型检查；设备行为用模拟器验证，没有在实体闸机上验证过。`--scanner sim:HOST:PORT` 和 `--outputs sim:HOST:PORT` 可连接模拟器。用 `--gate-id ID` 标识闸机；`GATEPOST_SCANNER`、`GATEPOST_OUTPUTS`、`GATEPOST_GATE_ID` 是对应的环境变量。
 

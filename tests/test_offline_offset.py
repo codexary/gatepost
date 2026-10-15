@@ -137,8 +137,152 @@ class OfflineOffset(unittest.TestCase):
                     for process in reversed(processes):
                         stop(process)
 
+    def test_invalid_line_logs_once_per_offset(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tickets = root / 'tickets.txt'
+            tickets.write_text('GP-000000000001\nGP-000000000002\n')
+            journal = root / 'gate.offline'
+            first = 'a' * 32 + ' gate1 GP-000000000001\n'
+            second = 'b' * 32 + ' gate1 GP-000000000002\n'
+            journal.write_text(first)
+            reports = root / 'hub.reports'
+            errors = root / 'gate.stderr'
+            with socket.socket() as peer:
+                peer.bind(('127.0.0.1', 0))
+                port = peer.getsockname()[1]
+            env = {key: value for key, value in os.environ.items()
+                   if not key.startswith('GATEPOST_')}
+            processes = []
+            with errors.open('wb') as log, (root / 'hub.stderr').open('ab') as hub_errors:
+                try:
+                    hub = subprocess.Popen(
+                        [HUB, str(tickets), str(port), 'pool'],
+                        env={**env, 'GATEPOST_REPORT_FILE': str(reports)},
+                        stdout=subprocess.PIPE, stderr=hub_errors)
+                    processes.append(hub)
+                    ready, _, _ = select.select([hub.stdout], [], [], 3)
+                    self.assertTrue(ready, 'hub did not start')
+                    self.assertTrue(hub.stdout.readline().startswith(b'listening='))
+                    gate = subprocess.Popen(
+                        [GATED, '--gate-id', 'gate1', '--hub',
+                         f'127.0.0.1:{port}', str(tickets)],
+                        env={**env, 'GATEPOST_OFFLINE_FILE': str(journal)},
+                        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                        stderr=log, bufsize=0)
+                    processes.append(gate)
+                    wait_for(lambda: reports.exists() and first in reports.read_text(),
+                             'initial report did not reach the hub')
+                    with journal.open('a') as output:
+                        output.write('invalid\n')
+                    prefix = 'event=offline_upload state=failed reason=invalid_line offset='
+                    first_error = prefix + str(len(first))
+                    wait_for(lambda: first_error in errors.read_text(),
+                             'invalid journal line was not logged')
+                    time.sleep(2.2)
+                    self.assertEqual(errors.read_text().count(first_error), 1)
+                    # Repair the blocked record in place, then fail at a new offset.
+                    with journal.open('r+b') as output:
+                        output.seek(len(first))
+                        output.write((second + 'invalid\n').encode())
+                    second_error = prefix + str(len(first + second))
+                    wait_for(lambda: second_error in errors.read_text(),
+                             'invalid line at the next offset was not logged')
+                    time.sleep(2.2)
+                    text = errors.read_text()
+                    self.assertEqual(text.count(first_error), 1)
+                    self.assertEqual(text.count(second_error), 1)
+                    self.assertEqual(reports.read_text().splitlines(),
+                                     [first.strip(), second.strip()])
+                finally:
+                    for process in reversed(processes):
+                        stop(process)
+
     def test_replaced(self):
         self.exercise(replaced=True)
+
+    def test_unreadable_journal_recovers(self):
+        # Neither failure depends on permissions, so both also work as root.
+        for obstruction, error_name in [('symlink', 'ELOOP'), ('directory', 'EISDIR')]:
+            with self.subTest(obstruction=obstruction), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                ticket = 'GP-000000000001'
+                tickets = root / 'tickets.txt'
+                tickets.write_text(ticket + '\n')
+                journal = root / 'gate.offline'
+                saved = root / 'saved.offline'
+                reports = root / 'hub.reports'
+                errors = root / 'gate.stderr'
+                with socket.socket() as peer:
+                    peer.bind(('127.0.0.1', 0))
+                    port = peer.getsockname()[1]
+                env = {key: value for key, value in os.environ.items()
+                       if not key.startswith('GATEPOST_')}
+                processes = []
+                with errors.open('wb') as log:
+                    try:
+                        gate = subprocess.Popen(
+                            [GATED, '--gate-id', 'gate1', '--hub',
+                             f'127.0.0.1:{port}', str(tickets)],
+                            env={**env, 'GATEPOST_OFFLINE_FILE': str(journal)},
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=log, bufsize=0)
+                        processes.append(gate)
+                        gate.stdin.write((ticket + '\n').encode())
+                        gate.stdin.flush()
+                        ready, _, _ = select.select([gate.stdout], [], [], 3)
+                        self.assertTrue(ready, decision_message(root, None) if not ready else None)
+                        decision = gate.stdout.readline()
+                        self.assertEqual(decision, b'ACCEPT\n',
+                                         decision_message(root, decision)
+                                         if decision != b'ACCEPT\n' else None)
+                        pending = journal.read_text()
+                        journal.rename(saved)
+                        if obstruction == 'symlink':
+                            # fopen itself fails, even for root.
+                            journal.symlink_to(journal.name)
+                        else:
+                            # On Linux fopen succeeds; fgets fails with EISDIR.
+                            journal.mkdir()
+                        with (root / 'hub.stderr').open('ab') as hub_errors:
+                            hub = subprocess.Popen(
+                                [HUB, str(tickets), str(port), 'pool'],
+                                env={**env, 'GATEPOST_REPORT_FILE': str(reports)},
+                                stdout=subprocess.PIPE, stderr=hub_errors)
+                        processes.append(hub)
+                        ready, _, _ = select.select([hub.stdout], [], [], 3)
+                        self.assertTrue(ready, 'hub did not start')
+                        self.assertTrue(hub.stdout.readline().startswith(b'listening='))
+                        marker = ('event=offline_upload state=failed '
+                                  f'reason=journal_unreadable errno={error_name} offset=0')
+                        wait_for(lambda: marker in errors.read_text(),
+                                 'unreadable journal was not logged with its errno name')
+                        time.sleep(2.2)
+                        failures = [line for line in errors.read_text().splitlines()
+                                    if 'event=offline_upload state=failed' in line]
+                        self.assertEqual(len(failures), 1, failures)
+                        self.assertTrue(failures[0].endswith(marker), failures)
+                        self.assertNotIn(str(journal), failures[0])
+                        self.assertNotIn(ticket, failures[0])
+                        self.assertFalse(reports.exists() and reports.read_text())
+                        if obstruction == 'symlink':
+                            journal.unlink()
+                        else:
+                            journal.rmdir()
+                        # Changing the reason at offset zero must produce a new line.
+                        journal.write_text('invalid\n')
+                        invalid = 'event=offline_upload state=failed reason=invalid_line offset=0'
+                        wait_for(lambda: invalid in errors.read_text(),
+                                 'parse failure at the same offset was suppressed')
+                        self.assertEqual(errors.read_text().count(marker), 1)
+                        self.assertEqual(errors.read_text().count(invalid), 1)
+                        saved.rename(journal)
+                        wait_for(lambda: reports.exists() and pending in reports.read_text(),
+                                 'pending report did not upload after journal recovery')
+                        self.assertEqual(reports.read_text(), pending)
+                    finally:
+                        for process in reversed(processes):
+                            stop(process)
 
     def test_truncated_in_place(self):
         self.exercise(replaced=False)
