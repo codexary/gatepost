@@ -261,7 +261,7 @@ static int authenticated_payload(const hub_endpoint *endpoint, const char *barco
         randombytes_buf(&sequence, sizeof sequence);
     } while (!sequence);
     unsigned char mac[crypto_auth_hmacsha256_BYTES];
-    if (gate_report_mac(endpoint->gate_id, sequence, barcode, endpoint->mac_key, mac) != 0)
+    if (gate_scan_mac(endpoint->gate_id, sequence, barcode, endpoint->mac_key, mac) != 0)
         return -1;
     char hex[crypto_auth_hmacsha256_BYTES * 2 + 1];
     sodium_bin2hex(hex, sizeof hex, mac, sizeof mac);

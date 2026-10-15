@@ -164,10 +164,10 @@ class GateMac(unittest.TestCase):
         self.assertEqual(decision, expected,
                          self.decision_message(gate, decision) if decision != expected else None)
 
-    def check_mac(self, sequence, barcode, mac):
+    def check_mac(self, prefix, identity, barcode, mac):
         self.assertTrue(re.fullmatch('[0-9a-f]{64}', mac) is not None,
                         'MAC must be lowercase hex')
-        message = f'GR1|{GATE}|{sequence}|{barcode}'.encode('ascii')
+        message = f'{prefix}|{GATE}|{identity}|{barcode}'.encode('ascii')
         expected = hmac.new(self.key, message, hashlib.sha256).hexdigest()
         self.assertTrue(hmac.compare_digest(mac, expected), 'MAC does not verify')
 
@@ -192,7 +192,7 @@ class GateMac(unittest.TestCase):
                     self.assertTrue(re.fullmatch('[1-9][0-9]*', sequence) is not None)
                     self.assertLessEqual(int(sequence), 2**64 - 1)
                     self.assertEqual(ticket, barcode)
-                    self.check_mac(int(sequence), ticket, mac)
+                    self.check_mac('GS1', int(sequence), ticket, mac)
                     sequences.append(sequence)
                     macs.append(mac)
                 else:
@@ -211,9 +211,7 @@ class GateMac(unittest.TestCase):
         self.assertTrue(re.fullmatch('[0-9a-f]{32}', report_id) is not None)
         self.assertEqual((gate_id, barcode), (GATE, self.barcodes[2]))
         if authenticated:
-            sequence = int(report_id[:16], 16)
-            self.assertGreater(sequence, 0)
-            self.check_mac(sequence, barcode, fields[3])
+            self.check_mac('GR1', report_id, barcode, fields[3])
             macs.append(fields[3])
         hub.online.set()
         gate = self.start_gate(hub)

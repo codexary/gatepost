@@ -83,21 +83,27 @@ class HubMac(unittest.TestCase):
             self.assertEqual((magic, version, flags, number), (b'GTP1', 2, 0, 1))
             return reply_kind, exact(peer, length)
 
-    def mac(self, gate=GATE, sequence=2**64-1, barcode=BARCODE, key=None):
+    def scan_mac(self, gate=GATE, sequence=2**64-1, barcode=BARCODE, key=None):
         value = hmac.new(self.key if key is None else key,
-                         f'GR1|{gate}|{sequence}|{barcode}'.encode('ascii'),
+                         f'GS1|{gate}|{sequence}|{barcode}'.encode('ascii'),
+                         hashlib.sha256).hexdigest()
+        self.macs.append(value)
+        return value
+
+    def report_mac(self, gate=GATE, report_id=REPORT_ID, barcode=BARCODE):
+        value = hmac.new(self.key, f'GR1|{gate}|{report_id}|{barcode}'.encode('ascii'),
                          hashlib.sha256).hexdigest()
         self.macs.append(value)
         return value
 
     def scan(self, gate=GATE, sequence=2**64-1, barcode=BARCODE, mac=None):
         if mac is None:
-            mac = self.mac(gate, sequence, barcode)
+            mac = self.scan_mac(gate, sequence, barcode)
         return f'{gate}|{sequence}|{mac}|{barcode}'
 
     def report(self, gate=GATE, barcode=BARCODE, report_id=REPORT_ID, mac=None):
         if mac is None:
-            mac = self.mac(gate, int(report_id[:16], 16), barcode)
+            mac = self.report_mac(gate, report_id, barcode)
         return f'{report_id} {gate} {barcode} {mac}'
 
     def refused(self, kind, payload):
@@ -108,7 +114,7 @@ class HubMac(unittest.TestCase):
         self.assertEqual(self.rpc(3, self.scan()), (4, b'ACCEPT'))
         self.assertEqual(self.rpc(3, self.scan()), (4, b'REJECT'))
         barcode = 'GP-000000000001'
-        mac = self.mac('gate2', 1, barcode, self.other_key)
+        mac = self.scan_mac('gate2', 1, barcode, self.other_key)
         self.assertEqual(self.rpc(3, self.scan('gate2', 1, barcode, mac)), (4, b'ACCEPT'))
         self.stop()
         logs = b''.join(self.logs)
@@ -117,7 +123,7 @@ class HubMac(unittest.TestCase):
 
     def test_invalid_scans_do_not_consume_ticket(self):
         self.start(mode='per-connection')
-        correct = self.mac()
+        correct = self.scan_mac()
         bad = ('0' if correct[0] != '0' else '1') + correct[1:]
         payloads = [BARCODE, f'{GATE}|1|{BARCODE}', self.scan(mac=''),
                     self.scan(mac=bad), self.scan(mac=correct.upper()),
@@ -152,7 +158,7 @@ class HubMac(unittest.TestCase):
     def test_scan_mac_cannot_authenticate_report(self):
         self.start()
         sequence = 0x123456789abcdef0
-        mac = self.mac(sequence=sequence)
+        mac = self.scan_mac(sequence=sequence)
         self.assertEqual(self.rpc(3, self.scan(sequence=sequence, mac=mac)), (4, b'ACCEPT'))
         report_id = f'{sequence:016x}0123456789abcdef'
         self.refused(9, self.report(report_id=report_id, mac=mac))
@@ -170,7 +176,7 @@ class HubMac(unittest.TestCase):
 
     def test_invalid_reports_do_not_persist(self):
         self.start()
-        correct = self.mac(sequence=int(REPORT_ID[:16], 16))
+        correct = self.report_mac()
         bad = ('0' if correct[0] != '0' else '1') + correct[1:]
         payloads = [f'{REPORT_ID} {GATE} {BARCODE}', self.report(mac=''),
                     self.report(mac=bad), self.report(mac=correct.upper()),

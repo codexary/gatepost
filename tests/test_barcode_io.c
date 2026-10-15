@@ -26,13 +26,9 @@ int hub_report(hub_endpoint *hub, const char *id, const char *gate, const char *
     if (hub->mac_enabled) {
         TEST_ASSERT_NOT_NULL(mac);
         TEST_ASSERT_EQUAL_INT(64, (int)strlen(mac));
-        char sequence_hex[17];
-        memcpy(sequence_hex, id, 16);
-        sequence_hex[16] = 0;
         unsigned char expected[crypto_auth_hmacsha256_BYTES],
             received[crypto_auth_hmacsha256_BYTES];
-        TEST_ASSERT_EQUAL_INT(0, gate_report_mac(gate, strtoull(sequence_hex, NULL, 16), ticket,
-                                                 hub->mac_key, expected));
+        TEST_ASSERT_EQUAL_INT(0, gate_report_mac(gate, id, ticket, hub->mac_key, expected));
         TEST_ASSERT_EQUAL_INT(0,
                               sodium_hex2bin(received, sizeof received, mac, 64, NULL, NULL, NULL));
         TEST_ASSERT_EQUAL_MEMORY(expected, received, sizeof received);

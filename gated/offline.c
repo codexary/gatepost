@@ -56,11 +56,8 @@ int offline_record(const char *path, const char *gate_id, const char *barcode,
     }
     id[32] = 0;
     if (hub && hub->mac_enabled) {
-        uint64_t sequence = 0;
-        for (size_t i = 0; i < 8; ++i)
-            sequence = (sequence << 8) | random[i];
         unsigned char mac[crypto_auth_hmacsha256_BYTES];
-        if (!sequence || gate_report_mac(gate_id, sequence, barcode, hub->mac_key, mac) != 0)
+        if (gate_report_mac(gate_id, id, barcode, hub->mac_key, mac) != 0)
             return -1;
         sodium_bin2hex(mac_hex, sizeof mac_hex, mac, sizeof mac);
         sodium_memzero(mac, sizeof mac);

@@ -250,14 +250,14 @@ static int lowercase_hex(const char *text, size_t length) {
     return 1;
 }
 
-static int verify_mac(const hub *owner, const char *gate_id, uint64_t sequence, const char *barcode,
-                      const char *hex) {
+static int verify_scan_mac(const hub *owner, const char *gate_id, uint64_t sequence,
+                           const char *barcode, const char *hex) {
     unsigned char key[crypto_auth_hmacsha256_KEYBYTES];
     unsigned char expected[crypto_auth_hmacsha256_BYTES], received[crypto_auth_hmacsha256_BYTES];
     if (!lowercase_hex(hex, 64))
         return -1;
     int valid = gate_mac_key_load(owner->mac_directory, "hub", gate_id, key) == 0 &&
-                gate_report_mac(gate_id, sequence, barcode, key, expected) == 0 &&
+                gate_scan_mac(gate_id, sequence, barcode, key, expected) == 0 &&
                 sodium_hex2bin(received, sizeof received, hex, 64, NULL, NULL, NULL) == 0 &&
                 sodium_memcmp(expected, received, sizeof expected) == 0;
     sodium_memzero(key, sizeof key);
@@ -300,7 +300,7 @@ static int scan_barcode(const hub *owner, const gate_message *request,
             return -1;
         sequence = sequence * 10 + (unsigned)(*p - '0');
     }
-    if (verify_mac(owner, text, sequence, ticket, hex) != 0)
+    if (verify_scan_mac(owner, text, sequence, ticket, hex) != 0)
         return -1;
     strcpy(barcode, ticket);
     return 0;
@@ -318,11 +318,7 @@ static int report_fields(const hub *owner, const char *text, char id[33], char g
         !isspace((unsigned char)text[id_end]) || !isspace((unsigned char)text[gate_end]) ||
         !isspace((unsigned char)text[barcode_end]) || !lowercase_hex(id, 32))
         return -1;
-    char sequence_hex[17];
-    memcpy(sequence_hex, id, 16);
-    sequence_hex[16] = 0;
-    uint64_t sequence = strtoull(sequence_hex, NULL, 16);
-    return verify_mac(owner, gate_id, sequence, barcode, hex);
+    return reports_verify_mac(owner->mac_directory, id, gate_id, barcode, hex);
 }
 
 static void serve_binary(hub *owner, int fd) {

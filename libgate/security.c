@@ -14,18 +14,41 @@ static int field_ok(const char *text) {
     return 1;
 }
 
-int gate_report_mac(const char *gate_id, uint64_t sequence, const char *barcode,
-                    const unsigned char key[crypto_auth_hmacsha256_KEYBYTES],
-                    unsigned char mac[crypto_auth_hmacsha256_BYTES]) {
+static int message_mac(const char *prefix, const char *gate_id, const char *identity,
+                       const char *barcode,
+                       const unsigned char key[crypto_auth_hmacsha256_KEYBYTES],
+                       unsigned char mac[crypto_auth_hmacsha256_BYTES]) {
     if (!key || !mac || !field_ok(gate_id) || !barcode || !*barcode ||
         strlen(barcode) > GATE_BARCODE_MAX || strpbrk(barcode, " \t\r\n\v\f") || sodium_init() < 0)
         return -1;
-    char payload[GATE_BARCODE_MAX + 96];
+    char payload[GATE_BARCODE_MAX + 103];
     int length =
-        snprintf(payload, sizeof payload, "GR1|%s|%" PRIu64 "|%s", gate_id, sequence, barcode);
+        snprintf(payload, sizeof payload, "%s|%s|%s|%s", prefix, gate_id, identity, barcode);
     if (length < 0 || (size_t)length >= sizeof payload)
         return -1;
     return crypto_auth_hmacsha256(mac, (const unsigned char *)payload, (size_t)length, key);
+}
+
+int gate_scan_mac(const char *gate_id, uint64_t sequence, const char *barcode,
+                  const unsigned char key[crypto_auth_hmacsha256_KEYBYTES],
+                  unsigned char mac[crypto_auth_hmacsha256_BYTES]) {
+    if (!sequence)
+        return -1;
+    char decimal[21];
+    snprintf(decimal, sizeof decimal, "%" PRIu64, sequence);
+    return message_mac("GS1", gate_id, decimal, barcode, key, mac);
+}
+
+int gate_report_mac(const char *gate_id, const char *report_id, const char *barcode,
+                    const unsigned char key[crypto_auth_hmacsha256_KEYBYTES],
+                    unsigned char mac[crypto_auth_hmacsha256_BYTES]) {
+    if (!report_id || strlen(report_id) != 32)
+        return -1;
+    for (size_t i = 0; i < 32; ++i)
+        if (!((report_id[i] >= '0' && report_id[i] <= '9') ||
+              (report_id[i] >= 'a' && report_id[i] <= 'f')))
+            return -1;
+    return message_mac("GR1", gate_id, report_id, barcode, key, mac);
 }
 
 int gate_mac_key_load(const char *directory, const char *role, const char *gate_id,
