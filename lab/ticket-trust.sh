@@ -38,7 +38,7 @@ line_count() {
 }
 
 # Print every relevant line, replacing only its absolute timestamp with elapsed time.
-# These events contain state, counts and barcodes, never credentials or key material.
+# These events contain state, counts and ticket ids or lengths, never signed barcodes.
 evidence() {
   printf '%s\n' "$logs" | awk -v service="$1" -v first="$2" -v start="$started" '
     NR > first && (/event=(ticket_[^ ]+|tickets|hub_link|scan|offline_[^ ]+|operation_failed)( |$)/ ||
@@ -283,45 +283,66 @@ report() {
   fi
 }
 
+# Match gate_ticket_log_field: gated, the hub and this drill must name input alike.
+# Check format only; the displayed ticket id is unauthenticated.
+scan_field() {
+  printf '%s\n' "$1" | awk -F'|' '
+    {
+      bytes += length($0) + (NR > 1)
+      signed = NF == 6 && $1 == "GP1" && length($6) == 128 && $6 ~ /^[0-9a-f]+$/
+      for (i = 2; i <= 5; i++)
+        if (length($i) < 1 || length($i) > 63 || $i !~ /^[A-Za-z0-9-]+$/) signed = 0
+      if (signed) field = "ticket=" $4
+      else if (length($0) == 15 && $0 ~ /^GP-[0-9]+$/) field = "ticket=" $0
+      else field = ""
+    }
+    END { print (NR == 1 && field != "") ? field : "length=" bytes }'
+}
+
 scan() {
   scanned=$1
+  scanned_sample=$2
+  scanned_field=$(scan_field "$scanned")
   read_logs gate1
   scan_first=$(line_count)
   read_logs hub
   scan_hub_first=$(line_count)
   scan_deadline=$(($(now_ms) + 10000))
-  printf 'gate1 scan barcode=%s\n' "$scanned"
+  printf 'gate1 scan %s (%s)\n' "$scanned_field" "$scanned_sample"
   run gate1 sh -c 'printf "%s\n" "$1" > /proc/1/fd/0' sh "$scanned"
   scan_result=
+  scan_reason=
   while :; do
     read_logs gate1
     scan_result=$(printf '%s\n' "$logs" | awk -v first="$scan_first" '
       NR > first && /^(ACCEPT|REJECT)$/ { result = $0; count++ }
       END { if (count == 1) print result; else if (count > 1) print "AMBIGUOUS" }')
-    if [ -n "$scan_result" ] || [ "$(now_ms)" -ge "$scan_deadline" ]; then break; fi
+    scan_reason=$(printf '%s\n' "$logs" | awk -v first="$scan_first" '
+      NR > first && /event=scan gate=gate1 .* result=REJECT reason=[^ ]+( |$)/ {
+        count++
+        for (i = 1; i <= NF; i++) if ($i ~ /^reason=/) reason = substr($i, 8)
+      }
+      END { if (count == 1) print reason; else if (count > 1) print "AMBIGUOUS" }')
+    # The rejection diagnostic follows stdout; wait for both to reach the logs.
+    if { [ -n "$scan_result" ] && { [ "$scan_result" != REJECT ] || [ -n "$scan_reason" ]; }; } ||
+        [ "$(now_ms)" -ge "$scan_deadline" ]; then break; fi
   done
   evidence gate1 "$scan_first"
   scan_online=0
   if online; then scan_online=1; fi
-  scan_offline_seen=0
-  if printf '%s\n' "$logs" | awk -v first="$scan_first" '
-      NR > first && /event=hub_link gate=gate1 state=offline( |$)/ { found = 1 }
-      END { exit !found }'; then scan_offline_seen=1; fi
   read_logs hub
   evidence hub "$scan_hub_first"
   scan_hub_seen=0
-  # The signed samples keep canonical fields, even when their signature is wrong.
-  # Hub diagnostics name the ticket id, never the complete signed barcode.
-  scan_hub_ticket=$(printf '%s\n' "$scanned" | awk -F'|' '
-    { print ($1 == "GP1" && NF == 6) ? $4 : $0 }')
-  if printf '%s\n' "$logs" | awk -v first="$scan_hub_first" -v ticket="ticket=$scan_hub_ticket" '
-      NR > first && $3 == "event=scan" && $5 == ticket { found = 1 }
+  # Match the same safe ticket/length field that the hub logs.
+  if printf '%s\n' "$logs" | awk -v first="$scan_hub_first" -v field="$scanned_field" '
+      NR > first && $3 == "event=scan" && $4 == "gate=gate1" && $5 == field { found = 1 }
       END { exit !found }'; then scan_hub_seen=1; fi
   if [ "$scan_hub_seen" -eq 0 ]; then
-    printf 'hub: no scan line for barcode=%s\n' "$scanned"
+    printf 'hub: no scan line for %s\n' "$scanned_field"
   fi
   if [ "$(now_ms)" -gt "$scan_deadline" ]; then scan_result=TIMEOUT; fi
-  printf 'gate1 barcode=%s result=%s\n' "$scanned" "${scan_result:-TIMEOUT}"
+  printf 'gate1 %s result=%s reason=%s (%s)\n' \
+    "$scanned_field" "${scan_result:-TIMEOUT}" "$scan_reason" "$scanned_sample"
 }
 
 printf 'kernel='
@@ -414,27 +435,27 @@ wait_gate gate1 "$new_hash" "$((original_count + 3))" "$install_first" "$install
 printf '%s: ok\n' "$stage"
 
 stage='control: a signed ticket for this event is accepted'
-scan "$control"
+scan "$control" control
 if [ "$scan_result" != ACCEPT ] || [ "$scan_online" -ne 1 ] ||
-    [ "$scan_offline_seen" -ne 0 ] || [ "$scan_hub_seen" -ne 1 ]; then exit 1; fi
+    [ -n "$scan_reason" ] || [ "$scan_hub_seen" -ne 1 ]; then exit 1; fi
 report 1
 
 for kind in unsigned changed foreign; do
   case "$kind" in
     unsigned)
       stage='1: a ticket the data centre did not issue is rejected with the hub reachable'
-      ticket=$unsigned_ticket ;;
+      ticket=$unsigned_ticket; expected_reason=malformed; sample='not issued by the data centre' ;;
     changed)
       stage='3: a changed signed part is rejected with the hub reachable'
-      ticket=$changed_ticket ;;
+      ticket=$changed_ticket; expected_reason=signature_invalid; sample='seat changed after signing' ;;
     foreign)
       stage='5: a ticket for event8 is rejected with the hub reachable'
-      ticket=$foreign_ticket ;;
+      ticket=$foreign_ticket; expected_reason=event_mismatch; sample='signed for event8' ;;
   esac
-  scan "$ticket"
+  scan "$ticket" "$sample"
   check_ok=0
   if [ "$scan_result" = REJECT ] && [ "$scan_online" -eq 1 ] &&
-      [ "$scan_offline_seen" -eq 0 ]; then check_ok=1; fi
+      [ "$scan_reason" = "$expected_reason" ] && [ "$scan_hub_seen" -eq 0 ]; then check_ok=1; fi
   report "$check_ok"
 done
 
@@ -445,28 +466,28 @@ run router iptables -w -I FORWARD -s 10.77.10.11/32 -d 10.77.20.10/32 \
   -p tcp --dport 7000 -m comment --comment "$tag" -j DROP
 
 journal_changed=1
-# Invalid signatures are rejected before hub I/O. Re-scan the used control to
-# exercise the cut and obtain the offline log without adding an offline admission.
-scan "$control"
-if [ "$scan_result" != REJECT ] || [ "$scan_offline_seen" -ne 1 ] ||
-    [ "$scan_online" -ne 0 ] || [ "$scan_hub_seen" -ne 0 ]; then exit 1; fi
+# Re-scan the used control to exercise the cut without adding an offline admission.
+# Only a local decision says already_used; a reachable hub's REJECT says hub_rejected.
+scan "$control" control
+if [ "$scan_result" != REJECT ] || [ "$scan_reason" != already_used ] ||
+    [ "$scan_hub_seen" -ne 0 ]; then exit 1; fi
 report 1
 for kind in unsigned changed foreign; do
   case "$kind" in
     unsigned)
       stage='2: a ticket the data centre did not issue is rejected with the hub unreachable'
-      ticket=$unsigned_ticket ;;
+      ticket=$unsigned_ticket; expected_reason=malformed; sample='not issued by the data centre' ;;
     changed)
       stage='4: a changed signed part is rejected with the hub unreachable'
-      ticket=$changed_ticket ;;
+      ticket=$changed_ticket; expected_reason=signature_invalid; sample='seat changed after signing' ;;
     foreign)
       stage='6: a ticket for event8 is rejected with the hub unreachable'
-      ticket=$foreign_ticket ;;
+      ticket=$foreign_ticket; expected_reason=event_mismatch; sample='signed for event8' ;;
   esac
-  scan "$ticket"
+  scan "$ticket" "$sample"
   check_ok=0
   if [ "$scan_result" = REJECT ] && [ "$scan_hub_seen" -eq 0 ] &&
-      [ "$scan_online" -eq 0 ]; then check_ok=1; fi
+      [ "$scan_reason" = "$expected_reason" ]; then check_ok=1; fi
   report "$check_ok"
 done
 completed=1
