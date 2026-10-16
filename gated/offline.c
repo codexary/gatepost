@@ -175,7 +175,10 @@ int offline_upload_next(const char *path, offline_cursor *cursor, hub_endpoint *
         return OFFLINE_UPLOAD_UNREADABLE;
     if (!valid)
         return OFFLINE_UPLOAD_INVALID;
-    if (hub_report(hub, id, gate_id, barcode, mac[0] ? mac : NULL) != 0)
+    int result = hub_report(hub, id, gate_id, barcode, mac[0] ? mac : NULL);
+    if (result == HUB_REPORT_REFUSED)
+        return OFFLINE_UPLOAD_REFUSED;
+    if (result != 0)
         return OFFLINE_UPLOAD_SEND_FAILED;
     cursor->offset = next;
     return OFFLINE_UPLOAD_SENT;

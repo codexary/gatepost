@@ -362,6 +362,8 @@ int hub_report(hub_endpoint *endpoint, const char *scan_id, const char *gate_id,
     gate_message reply;
     int result = one_rpc(fd, &reader, &request, &reply, deadline);
     close(fd);
+    if (result == 0 && reply.type == GATE_ERROR)
+        return HUB_REPORT_REFUSED;
     return result == 0 && reply.type == GATE_REPORT_REPLY && reply.length == 8 &&
                    memcmp(reply.payload, "RECORDED", 8) == 0
                ? 0

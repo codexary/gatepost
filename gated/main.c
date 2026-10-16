@@ -739,7 +739,8 @@ int main(int argc, char **argv) {
                     if (connected) {
                         int upload = offline_upload_next(offline_path, &report_cursor, &hub);
                         if (upload == OFFLINE_UPLOAD_INVALID ||
-                            upload == OFFLINE_UPLOAD_UNREADABLE) {
+                            upload == OFFLINE_UPLOAD_UNREADABLE ||
+                            upload == OFFLINE_UPLOAD_REFUSED) {
                             if (upload != report_failed_reason ||
                                 report_cursor.offset != report_failed_offset) {
                                 if (upload == OFFLINE_UPLOAD_UNREADABLE) {
@@ -749,6 +750,10 @@ int main(int argc, char **argv) {
                                              "state=failed reason=journal_unreadable errno=%s "
                                              "offset=%ld",
                                              name, report_cursor.offset);
+                                } else if (upload == OFFLINE_UPLOAD_REFUSED) {
+                                    gate_log("ERROR", "offline_upload",
+                                             "state=failed reason=hub_refused offset=%ld",
+                                             report_cursor.offset);
                                 } else {
                                     gate_log("ERROR", "offline_upload",
                                              "state=failed reason=invalid_line offset=%ld",

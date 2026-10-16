@@ -53,6 +53,11 @@ GP1|<key-id>|<event-id>|<ticket-id>|<seat>
 
 ## 拒绝诊断
 
+离线报告被拒时，闸机记录 `event=offline_upload state=failed reason=hub_refused offset=...`，
+同一原因和偏移只记一次。闸机只知道 hub 拒收了报告；具体原因要查同一时刻 hub 的
+`event=report ... reason=...` 日志。例如，配置闸机 MAC 密钥之前留下的日志行缺少 MAC，
+hub 会记录 `mac_missing`。
+
 继电器／LED 执行决定后，每次拒绝向标准错误写一行 INFO `event=scan`，
 带 `gate`、扫描值字段、`result=REJECT` 和 `reason`。原因包括 `malformed`（格式错误）、
 `signature_invalid`（验签失败或密钥标识未知）、`event_mismatch`（活动不符）、

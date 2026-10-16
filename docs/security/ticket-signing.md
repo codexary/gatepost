@@ -64,6 +64,12 @@ Barcode buffers allow 511 bytes plus NUL, including the 388-byte signed format.
 
 ## Rejection diagnostics
 
+For a refused offline report, the gate logs `event=offline_upload`
+`state=failed reason=hub_refused offset=...` once per reason and offset. The gate
+only learns that the hub refused; find the cause in the hub's `event=report ...
+reason=...` line at the same time, for example `mac_missing` for a journal line
+written before gate MAC keys existed.
+
 After the relay/LED decision, a rejected scan writes one INFO `event=scan` line
 with `gate`, a scan field, `result=REJECT` and `reason`. The reasons are `malformed`
 (format), `signature_invalid` (including an unknown key id), `event_mismatch`,
