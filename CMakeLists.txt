@@ -195,6 +195,9 @@ add_test(NAME offline_reports COMMAND ${Python3_EXECUTABLE}
 add_test(NAME offline_offset COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_offline_offset.py $<TARGET_FILE:gated> $<TARGET_FILE:gate-hub>)
 set_tests_properties(offline_offset PROPERTIES TIMEOUT 35)
+add_test(NAME offline_refusal COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/tests/test_offline_refusal.py $<TARGET_FILE:gated> $<TARGET_FILE:gate-hub>)
+set_tests_properties(offline_refusal PROPERTIES TIMEOUT 20)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_test(NAME offline_fsync COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_SOURCE_DIR}/tests/test_offline_fsync.py $<TARGET_FILE:gated>)
