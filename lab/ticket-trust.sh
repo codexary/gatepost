@@ -310,7 +310,11 @@ scan() {
   read_logs hub
   evidence hub "$scan_hub_first"
   scan_hub_seen=0
-  if printf '%s\n' "$logs" | awk -v first="$scan_hub_first" -v ticket="ticket=$scanned" '
+  # The signed samples keep canonical fields, even when their signature is wrong.
+  # Hub diagnostics name the ticket id, never the complete signed barcode.
+  scan_hub_ticket=$(printf '%s\n' "$scanned" | awk -F'|' '
+    { print ($1 == "GP1" && NF == 6) ? $4 : $0 }')
+  if printf '%s\n' "$logs" | awk -v first="$scan_hub_first" -v ticket="ticket=$scan_hub_ticket" '
       NR > first && $3 == "event=scan" && $5 == ticket { found = 1 }
       END { exit !found }'; then scan_hub_seen=1; fi
   if [ "$scan_hub_seen" -eq 0 ]; then

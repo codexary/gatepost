@@ -70,13 +70,36 @@ ACCEPT 不新增扫描诊断。
 签名模式下，旧格式条码记为 `ticket=<条码>`，拒绝原因仍为 `malformed`。
 未签名模式的决定日志 LOG 保留 `barcode=... result=...`；拒绝原因不包含签名和活动检查。
 
+hub 每次拒绝扫描或报告写一行 `event=scan` 或 `event=report`，通常为 WARN，保存失败时为 ERROR，
+带 `result=ERROR` 和 `reason`：
+
+- `mac_missing`：二进制扫描缺少闸机／序号／MAC 封装，或报告缺少 MAC 字段。
+- `unknown_gate`：所声明闸机的 hub MAC 密钥文件不可用（缺失、无法读取或格式错误）。
+- `mac_invalid`：MAC 编码错误或校验不匹配。
+- `invalid_barcode`：二进制扫描的条码为空、过长或含 NUL 字节，是否配置 MAC 密钥均适用。
+- `invalid_report`：报告字段无效。
+- `report_conflict`：报告 id 已存在，但闸机或条码与已有记录不同。
+- `storage_failed`：hub 无法保存报告（ERROR 级别）。
+- `mac_required`：已配置闸机 MAC 密钥，因此拒绝行协议的 `SCAN`。
+
+无论是否配置 MAC 密钥，hub 的每条扫描诊断和任何提及门票的报告日志都遵循上面的扫描值字段规则。
+封装损坏、无法确定条码边界时，长度指整个请求载荷。
+hub 不持有门票签名密钥，也不验证门票签名；解析出的票号未经认证。
+诊断日志不记录完整签名条码、签名十六进制串、MAC 或密钥。
+声明的闸机标识只有符合 1–63 个 `[A-Za-z0-9-]` 字符的规则才会写入 `gate`，否则记 `unknown`。
+
+协议回复和指标保持不变。不配 MAC 密钥时，接受与拒绝扫描仍保留 INFO 级别、结果和耗时字段。
+报告 id 已存在且闸机和条码一致时，仍返回成功，不新增日志，因为该报告已经计数。
+不增加 `replay` 原因，也不跟踪每台闸机的序号；闸机发生 `offset_reset` 后重新上传日志，
+不应让每条已经收录的报告再产生一行诊断。
+
 ## 供测试和实验使用的代用工具
 
 `ticket_sign` 用于测试和实验，代替数据中心出票系统完成签发操作。构建
 `ticket_sign`、`test_ticket_signature` 和 `test_ticket_sign` 三个目标后，若构建目录
 为 `build`，可运行 `ctest --test-dir build -R '^ticket_(signature|sign)$' --output-on-failure`。
 构建镜像固定使用 `libsodium-dev=1.0.18-1+deb12u1`；只有签名与验签单元、`gated`、
-签名工具和相关测试链接 libsodium。
+`gate-hub`、签名工具和相关测试链接 libsodium。
 
 ```sh
 ticket_sign keygen PUBLIC SECRET

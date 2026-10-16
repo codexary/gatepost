@@ -65,7 +65,7 @@ set(GATE_HUB_SOURCES gate-hub/main.c gate-hub/admission.c gate-hub/metrics.c
   gate-hub/status.c gate-hub/reports.c)
 foreach(target gate-hub gate-hub-test)
   add_executable(${target} ${GATE_HUB_SOURCES})
-  target_link_libraries(${target} PRIVATE gate gate_security Threads::Threads)
+  target_link_libraries(${target} PRIVATE gate gate_security gate_ticket_signature Threads::Threads)
 endforeach()
 target_compile_definitions(gate-hub-test PRIVATE GATEPOST_TEST_BUILD=1)
 find_package(OpenSSL REQUIRED)

@@ -21,9 +21,22 @@ typedef struct {
     admission *admissions;
     int initialized;
 } report_store;
-/* Authenticate the full report identity before recording or de-duplicating it. */
-int reports_verify_mac(const char *directory, const char *id, const char *gate_id,
-                       const char *barcode, const char *hex);
+/* Shared request outcomes: callers emit diagnostics, never the verifiers. */
+typedef enum {
+    HUB_REQUEST_OK,
+    HUB_MAC_MISSING,
+    HUB_UNKNOWN_GATE,
+    HUB_MAC_INVALID,
+    HUB_INVALID_BARCODE,
+    HUB_INVALID_REPORT,
+    HUB_REPORT_CONFLICT,
+    HUB_STORAGE_FAILED,
+    HUB_MAC_REQUIRED
+} hub_refusal;
+/* Authenticate the full report identity before recording or de-duplicating it.
+   UNKNOWN_GATE includes an unreadable or malformed key file. */
+hub_refusal reports_verify_mac(const char *directory, const char *id, const char *gate_id,
+                               const char *barcode, const char *hex);
 int reports_init(report_store *reports, const char *path, gate_store *tickets,
                  admission *admissions);
 /* 1 new, 0 already recorded, -1 storage failure, -2 ID collision. */

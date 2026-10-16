@@ -8,6 +8,7 @@
 #include "report.h"
 #include "reports.h"
 #include "security.h"
+#include "ticket_signature.h"
 #include "tickets.h"
 #include <arpa/inet.h>
 #include <ctype.h>
@@ -54,20 +55,72 @@ static long long timestamp_us(clockid_t clock) {
     return (long long)value.tv_sec * 1000000 + value.tv_nsec / 1000;
 }
 
+/* A diagnostic view may name untrusted bytes; only the format helpers log them. */
+typedef struct {
+    char gate[64];
+    const char *barcode;
+    size_t length;
+} request_diagnostic;
+
+static const char *log_gate(const char *gate) {
+    return gate_ticket_field_length(gate) ? gate : "unknown";
+}
+
+static void diagnostic_gate(request_diagnostic *diagnostic, const char *gate, size_t length) {
+    if (!length || length >= sizeof diagnostic->gate)
+        return;
+    char field[64];
+    memcpy(field, gate, length);
+    field[length] = 0;
+    if (gate_ticket_field_length(field) == length)
+        memcpy(diagnostic->gate, field, length + 1);
+}
+
+static const char *refusal_name(hub_refusal reason) {
+    switch (reason) {
+    case HUB_MAC_MISSING:
+        return "mac_missing";
+    case HUB_UNKNOWN_GATE:
+        return "unknown_gate";
+    case HUB_MAC_INVALID:
+        return "mac_invalid";
+    case HUB_INVALID_BARCODE:
+        return "invalid_barcode";
+    case HUB_REPORT_CONFLICT:
+        return "report_conflict";
+    case HUB_STORAGE_FAILED:
+        return "storage_failed";
+    case HUB_INVALID_REPORT:
+        return "invalid_report";
+    case HUB_MAC_REQUIRED:
+        return "mac_required";
+    case HUB_REQUEST_OK:
+        break;
+    }
+    return "unknown";
+}
+
+static void log_refusal(const char *event, const request_diagnostic *diagnostic, hub_refusal reason,
+                        long long started) {
+    char field[80];
+    gate_ticket_log_field(field, sizeof field, diagnostic->barcode, diagnostic->length);
+    gate_log(reason == HUB_STORAGE_FAILED ? "ERROR" : "WARN", event,
+             "gate=%s %s result=ERROR reason=%s decision_us=%lld", log_gate(diagnostic->gate),
+             field, refusal_name(reason), timestamp_us(CLOCK_MONOTONIC) - started);
+}
+
 static void log_connection(const char *event, const char *gate, const char *peer) {
     flockfile(stderr);
     (void)fprintf(stderr, "time=%lld level=INFO event=%s gate=%s peer=%s\n",
-                  timestamp_us(CLOCK_REALTIME), event, gate, peer);
+                  timestamp_us(CLOCK_REALTIME), event, log_gate(gate), peer);
     funlockfile(stderr);
 }
 
 static void log_scan(const char *gate, const char *ticket, const char *result, long long started) {
-    flockfile(stderr);
-    (void)fprintf(stderr,
-                  "time=%lld level=INFO event=scan gate=%s ticket=%s result=%s decision_us=%lld\n",
-                  timestamp_us(CLOCK_REALTIME), gate, ticket, result,
-                  timestamp_us(CLOCK_MONOTONIC) - started);
-    funlockfile(stderr);
+    char field[80];
+    gate_ticket_log_field(field, sizeof field, ticket, strlen(ticket));
+    gate_log("INFO", "scan", "gate=%s %s result=%s decision_us=%lld", log_gate(gate), field, result,
+             timestamp_us(CLOCK_MONOTONIC) - started);
 }
 
 static int send_all(int fd, const char *message) {
@@ -151,23 +204,35 @@ static void serve_line(hub *owner, int fd) {
         } else if (strncmp(line, "SCAN ", 5) == 0) {
             long long started = timestamp_us(CLOCK_MONOTONIC);
             char *ticket = line + 5;
+            request_diagnostic diagnostic = {
+                .gate = "unknown", .barcode = ticket, .length = strlen(ticket)};
             char *space = strchr(ticket, ' ');
             if (space) {
                 *space = '\0';
-                if (!*ticket || strlen(ticket) >= sizeof gate)
+                diagnostic_gate(&diagnostic, ticket, strlen(ticket));
+                diagnostic.barcode = space + 1;
+                diagnostic.length = strlen(space + 1);
+                if (!*ticket || strlen(ticket) >= sizeof gate) {
+                    if (owner->mac_directory)
+                        log_refusal("scan", &diagnostic, HUB_MAC_REQUIRED, started);
                     break;
+                }
                 prometheus_connection(gate, -1);
                 memcpy(gate, ticket, strlen(ticket) + 1);
                 prometheus_connection(gate, 1);
                 ticket = space + 1;
             }
             if (!*ticket || strlen(ticket) > GATE_BARCODE_MAX) {
-                log_scan(gate, ticket, "ERROR", started);
+                if (owner->mac_directory)
+                    log_refusal("scan", &diagnostic, HUB_MAC_REQUIRED, started);
+                else
+                    log_scan(gate, ticket, "ERROR", started);
                 prometheus_scan(gate, "error",
                                 (double)(timestamp_us(CLOCK_MONOTONIC) - started) / 1000000.0);
                 break;
             }
             if (owner->mac_directory) {
+                log_refusal("scan", &diagnostic, HUB_MAC_REQUIRED, started);
                 prometheus_scan(gate, "error",
                                 (double)(timestamp_us(CLOCK_MONOTONIC) - started) / 1000000.0);
                 if (send_all(fd, "ERROR\n") != 0)
@@ -257,74 +322,125 @@ static int lowercase_hex(const char *text, size_t length) {
     return 1;
 }
 
-static int verify_scan_mac(const hub *owner, const char *gate_id, uint64_t sequence,
-                           const char *barcode, const char *hex) {
+static hub_refusal verify_scan_mac(const hub *owner, const char *gate_id, uint64_t sequence,
+                                   const char *barcode, const char *hex) {
     unsigned char key[crypto_auth_hmacsha256_KEYBYTES];
     unsigned char expected[crypto_auth_hmacsha256_BYTES], received[crypto_auth_hmacsha256_BYTES];
+    if (!*hex)
+        return HUB_MAC_MISSING;
     if (!lowercase_hex(hex, 64))
-        return -1;
-    int valid = gate_mac_key_load(owner->mac_directory, "hub", gate_id, key) == 0 &&
-                gate_scan_mac(gate_id, sequence, barcode, key, expected) == 0 &&
-                sodium_hex2bin(received, sizeof received, hex, 64, NULL, NULL, NULL) == 0 &&
-                sodium_memcmp(expected, received, sizeof expected) == 0;
+        return HUB_MAC_INVALID;
+    hub_refusal reason = HUB_REQUEST_OK;
+    if (gate_mac_key_load(owner->mac_directory, "hub", gate_id, key) != 0)
+        reason = HUB_UNKNOWN_GATE;
+    else if (gate_scan_mac(gate_id, sequence, barcode, key, expected) != 0 ||
+             sodium_hex2bin(received, sizeof received, hex, 64, NULL, NULL, NULL) != 0 ||
+             sodium_memcmp(expected, received, sizeof expected) != 0)
+        reason = HUB_MAC_INVALID;
     sodium_memzero(key, sizeof key);
     sodium_memzero(expected, sizeof expected);
     sodium_memzero(received, sizeof received);
-    return valid ? 0 : -1;
+    return reason;
 }
 
-static int scan_barcode(const hub *owner, const gate_message *request,
-                        char barcode[GATE_BARCODE_MAX + 1]) {
-    if (!request->length || memchr(request->payload, 0, request->length))
-        return -1;
+static hub_refusal scan_barcode(const hub *owner, const gate_message *request,
+                                char barcode[GATE_BARCODE_MAX + 1],
+                                request_diagnostic *diagnostic) {
     if (!owner->mac_directory || request->type == GATE_LOOKUP) {
-        if (request->length > GATE_BARCODE_MAX)
-            return -1;
+        if (!request->length || request->length > GATE_BARCODE_MAX ||
+            memchr(request->payload, 0, request->length))
+            return HUB_INVALID_BARCODE;
         memcpy(barcode, request->payload, request->length);
         barcode[request->length] = 0;
-        return 0;
+        return HUB_REQUEST_OK;
     }
     char text[GATE_WIRE_MAX + 1];
     memcpy(text, request->payload, request->length);
     text[request->length] = 0;
+    gate_ticket_fields parsed;
+    if (gate_ticket_parse(text, request->length, &parsed) == 0)
+        return HUB_MAC_MISSING; /* A bare signed barcode has no claimed gate. */
     char *sequence_text = strchr(text, '|');
     if (!sequence_text)
-        return -1;
+        return HUB_MAC_MISSING;
     *sequence_text++ = 0;
     char *hex = strchr(sequence_text, '|');
     if (!hex)
-        return -1;
+        return HUB_MAC_MISSING;
+    diagnostic_gate(diagnostic, text, strlen(text));
     *hex++ = 0;
+    /* A bare signed barcode in the MAC slot is a missing envelope field. */
+    if (strncmp(hex, "GP1|", 4) == 0) {
+        diagnostic->barcode = (const char *)request->payload + (hex - text);
+        diagnostic->length = request->length - (size_t)(hex - text);
+        return HUB_MAC_MISSING;
+    }
     char *ticket = strchr(hex, '|');
     if (!ticket)
-        return -1;
+        return HUB_MAC_MISSING;
     *ticket++ = 0;
+    diagnostic->barcode = (const char *)request->payload + (ticket - text);
+    diagnostic->length = request->length - (size_t)(ticket - text);
+    if (!*hex || !gate_ticket_field_length(text))
+        return HUB_MAC_MISSING;
     uint64_t sequence = 0;
     if (*sequence_text < '1' || *sequence_text > '9')
-        return -1;
+        return HUB_MAC_MISSING;
     for (const char *p = sequence_text; *p; ++p) {
         if (*p < '0' || *p > '9' || sequence > (UINT64_MAX - (unsigned)(*p - '0')) / 10)
-            return -1;
+            return HUB_MAC_MISSING;
         sequence = sequence * 10 + (unsigned)(*p - '0');
     }
-    if (verify_scan_mac(owner, text, sequence, ticket, hex) != 0)
-        return -1;
+    if (!diagnostic->length || diagnostic->length > GATE_BARCODE_MAX ||
+        memchr(ticket, 0, diagnostic->length))
+        return HUB_INVALID_BARCODE;
+    hub_refusal reason = verify_scan_mac(owner, text, sequence, ticket, hex);
+    if (reason != HUB_REQUEST_OK)
+        return reason;
     strcpy(barcode, ticket);
-    return 0;
+    return HUB_REQUEST_OK;
 }
 
-static int report_fields(const hub *owner, const char *text, char id[33], char gate_id[64],
-                         char barcode[GATE_BARCODE_MAX + 1]) {
+static hub_refusal report_fields(const hub *owner, const gate_message *request, char id[33],
+                                 char gate_id[64], char barcode[GATE_BARCODE_MAX + 1],
+                                 request_diagnostic *diagnostic) {
+    char text[GATE_WIRE_MAX + 1];
+    memcpy(text, request->payload, request->length);
+    text[request->length] = 0;
+    /* Read whole tokens for diagnostics; scanf widths must not truncate a gate claim. */
+    const char *space = " \t\r\n\v\f";
+    const char *token = text + strspn(text, space);
+    token += strcspn(token, space);
+    token += strspn(token, space);
+    size_t gate_length = strcspn(token, space);
+    diagnostic_gate(diagnostic, token, gate_length);
+    token += gate_length;
+    token += strspn(token, space);
+    if (*token) {
+        diagnostic->barcode = (const char *)request->payload + (token - text);
+        diagnostic->length = strcspn(token, space);
+    }
+    size_t limit = owner->mac_directory ? GATE_REPORT_LINE_SIZE - 1 : GATE_REPORT_STORED_LINE_SIZE;
+    if (!request->length || request->length >= limit ||
+        memchr(request->payload, 0, request->length))
+        return HUB_INVALID_REPORT;
     char extra;
     if (!owner->mac_directory)
-        return sscanf(text, GATE_REPORT_FIELDS, id, gate_id, barcode, &extra) == 3 ? 0 : -1;
+        return sscanf(text, GATE_REPORT_FIELDS, id, gate_id, barcode, &extra) == 3
+                   ? HUB_REQUEST_OK
+                   : HUB_INVALID_REPORT;
     char hex[65];
-    int id_end, gate_end, barcode_end;
-    if (sscanf(text, "%32s%n %63s%n %" GATE_REPORT_STRINGIFY(GATE_BARCODE_MAX) "s%n %64s %c", id,
-               &id_end, gate_id, &gate_end, barcode, &barcode_end, hex, &extra) != 4 ||
-        !isspace((unsigned char)text[id_end]) || !isspace((unsigned char)text[gate_end]) ||
-        !isspace((unsigned char)text[barcode_end]) || !lowercase_hex(id, 32))
-        return -1;
+    int id_end = 0, gate_end = 0, barcode_end = 0;
+    int count =
+        sscanf(text, "%32s%n %63s%n %" GATE_REPORT_STRINGIFY(GATE_BARCODE_MAX) "s%n %64s %c", id,
+               &id_end, gate_id, &gate_end, barcode, &barcode_end, hex, &extra);
+    if (count < 3 || count > 4 || !isspace((unsigned char)text[id_end]) ||
+        !isspace((unsigned char)text[gate_end]) ||
+        (text[barcode_end] && !isspace((unsigned char)text[barcode_end])) ||
+        !lowercase_hex(id, 32) || !gate_ticket_field_length(gate_id))
+        return HUB_INVALID_REPORT;
+    if (count == 3)
+        return HUB_MAC_MISSING;
     return reports_verify_mac(owner->mac_directory, id, gate_id, barcode, hex);
 }
 
@@ -355,11 +471,19 @@ static void serve_binary(hub *owner, int fd) {
                 reply = previous->reply;
         } else if (request.type == GATE_SCAN || request.type == GATE_LOOKUP) {
             char barcode[GATE_BARCODE_MAX + 1];
-            if (scan_barcode(owner, &request, barcode) != 0) {
+            request_diagnostic diagnostic = {.gate = "unknown",
+                                             .barcode = (const char *)request.payload,
+                                             .length = request.length};
+            if (!owner->mac_directory)
+                memcpy(diagnostic.gate, gate, sizeof gate);
+            hub_refusal reason = scan_barcode(owner, &request, barcode, &diagnostic);
+            if (reason != HUB_REQUEST_OK) {
                 reply_text(&reply, GATE_ERROR, "invalid barcode");
-                if (request.type == GATE_SCAN)
+                if (request.type == GATE_SCAN) {
+                    log_refusal("scan", &diagnostic, reason, started);
                     prometheus_scan(gate, "error",
                                     (double)(timestamp_us(CLOCK_MONOTONIC) - started) / 1000000.0);
+                }
             } else {
                 if (pthread_mutex_lock(&owner->metrics.store_lock) != 0)
                     break;
@@ -379,7 +503,7 @@ static void serve_binary(hub *owner, int fd) {
                                     : !found                       ? "reject_unknown"
                                                                    : "reject_used",
                                     (double)(timestamp_us(CLOCK_MONOTONIC) - started) / 1000000.0);
-                    log_scan(gate, barcode,
+                    log_scan(diagnostic.gate, barcode,
                              decision == ADMISSION_ERROR    ? "ERROR"
                              : decision == ADMISSION_ACCEPT ? "ACCEPT"
                                                             : "REJECT",
@@ -406,34 +530,31 @@ static void serve_binary(hub *owner, int fd) {
                 prometheus_stats(gate);
             }
         } else if (request.type == GATE_REPORT) {
-            /* Authenticated wire payloads omit the journal's LF and NUL. */
-            size_t limit =
-                owner->mac_directory ? GATE_REPORT_LINE_SIZE - 1 : GATE_REPORT_STORED_LINE_SIZE;
-            if (!request.length || request.length >= limit ||
-                memchr(request.payload, 0, request.length))
+            char id[33], gate_id[64], barcode[GATE_BARCODE_MAX + 1];
+            request_diagnostic diagnostic = {.gate = "unknown",
+                                             .barcode = (const char *)request.payload,
+                                             .length = request.length};
+            hub_refusal reason = report_fields(owner, &request, id, gate_id, barcode, &diagnostic);
+            if (reason != HUB_REQUEST_OK)
                 reply_text(&reply, GATE_ERROR, "invalid report");
             else {
-                char text[GATE_REPORT_LINE_SIZE], id[33], gate_id[64],
-                    barcode[GATE_BARCODE_MAX + 1];
-                memcpy(text, request.payload, request.length);
-                text[request.length] = 0;
-                if (report_fields(owner, text, id, gate_id, barcode) != 0)
-                    reply_text(&reply, GATE_ERROR, "invalid report");
-                else {
-                    /* Keep the stored record in its existing three-field format. */
-                    int recorded = reports_record(&owner->reports, id, gate_id, barcode);
-                    if (recorded < 0)
-                        reply_text(&reply, GATE_ERROR, "report rejected");
-                    else {
-                        if (recorded == 1) {
-                            extern void status_set_duplicates(unsigned count);
-                            status_set_duplicates(reports_duplicate_count(&owner->reports));
-                            (void)metrics_record(&owner->metrics, NULL);
-                        }
-                        reply_text(&reply, GATE_REPORT_REPLY, "RECORDED");
+                /* Keep the stored record in its existing three-field format. */
+                int recorded = reports_record(&owner->reports, id, gate_id, barcode);
+                if (recorded < 0) {
+                    reason = recorded == -2 ? HUB_REPORT_CONFLICT : HUB_STORAGE_FAILED;
+                    reply_text(&reply, GATE_ERROR, "report rejected");
+                } else {
+                    if (recorded == 1) {
+                        extern void status_set_duplicates(unsigned count);
+                        status_set_duplicates(reports_duplicate_count(&owner->reports));
+                        (void)metrics_record(&owner->metrics, NULL);
                     }
+                    /* Already counted: journal offset resets must not flood the log. */
+                    reply_text(&reply, GATE_REPORT_REPLY, "RECORDED");
                 }
             }
+            if (reason != HUB_REQUEST_OK)
+                log_refusal("report", &diagnostic, reason, started);
         } else if (request.type == GATE_HELLO) {
             if (!request.length || request.length > 63 ||
                 memchr(request.payload, 0, request.length))

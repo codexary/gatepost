@@ -84,6 +84,36 @@ as `ticket=<code>` with rejection reason `malformed`.
 Unsigned mode keeps `barcode=... result=...` in the decision LOG; its rejection
 reasons omit the signature and event checks.
 
+The hub writes one `event=scan` or `event=report` line for each refused scan
+or report, at WARN level (ERROR for storage failures), with `result=ERROR`
+and a `reason`:
+
+- `mac_missing`: a binary scan lacks its gate/sequence/MAC envelope, or a report
+  lacks its MAC field.
+- `unknown_gate`: no usable hub MAC key file exists for the claimed gate
+  (missing, unreadable or malformed).
+- `mac_invalid`: the supplied MAC has invalid encoding or does not match.
+- `invalid_barcode`: a binary scan has an empty, over-long or NUL-containing
+  barcode, with or without MAC keys configured.
+- `invalid_report`: report fields are invalid.
+- `report_conflict`: the report id is already stored with a different gate or barcode.
+- `storage_failed`: the hub could not store the report (ERROR level).
+- `mac_required`: a line-protocol `SCAN` is refused because gate MAC keys are
+  configured.
+
+The hub applies the scan-field rule above on every scan diagnostic and any report
+line naming a ticket, with or without MAC keys configured. If a malformed envelope
+provides no barcode boundary, the length is that of the payload. The hub holds no ticket signing keys and does not verify ticket
+signatures: the parsed id is unauthenticated. These diagnostics never contain a whole signed
+barcode, signature hex, MAC or key. A claimed gate is logged only if it has
+1–63 characters from `[A-Za-z0-9-]`; otherwise it is `unknown`.
+
+Wire replies and metrics are unchanged. Without MAC keys, accepted and rejected
+scans retain their INFO result and timing fields. An already recorded report id
+with the same gate and barcode still succeeds without a diagnostic: it is already
+counted. There is no `replay` reason or per-gate sequence tracking; after a gate's
+`offset_reset`, re-uploading the journal must not generate one line per report.
+
 ## Stand-in tool
 
 `ticket_sign` is a stand-in for the data centre's issuing system, used by the tests
@@ -91,7 +121,7 @@ and the lab. Build the `ticket_sign`, `test_ticket_signature` and `test_ticket_s
 targets, then run `ctest --test-dir build -R '^ticket_(signature|sign)$' --output-on-failure`
 when using `build` as the build directory. The build image pins
 `libsodium-dev=1.0.18-1+deb12u1`; only the signing and verification library, `gated`,
-the signing tool and their related tests link libsodium.
+the hub, the signing tool and their related tests link libsodium.
 
 ```sh
 ticket_sign keygen PUBLIC SECRET

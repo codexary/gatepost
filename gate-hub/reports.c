@@ -10,23 +10,29 @@
 #include <string.h>
 #include <unistd.h>
 
-int reports_verify_mac(const char *directory, const char *id, const char *gate_id,
-                       const char *barcode, const char *hex) {
-    if (!hex || strlen(hex) != 64)
-        return -1;
+hub_refusal reports_verify_mac(const char *directory, const char *id, const char *gate_id,
+                               const char *barcode, const char *hex) {
+    if (!hex || !*hex)
+        return HUB_MAC_MISSING;
+    if (strlen(hex) != 64)
+        return HUB_MAC_INVALID;
     for (size_t i = 0; i < 64; ++i)
         if (!((hex[i] >= '0' && hex[i] <= '9') || (hex[i] >= 'a' && hex[i] <= 'f')))
-            return -1;
+            return HUB_MAC_INVALID;
     unsigned char key[crypto_auth_hmacsha256_KEYBYTES];
     unsigned char expected[crypto_auth_hmacsha256_BYTES], received[crypto_auth_hmacsha256_BYTES];
-    int valid = gate_mac_key_load(directory, "hub", gate_id, key) == 0 &&
-                gate_report_mac(gate_id, id, barcode, key, expected) == 0 &&
-                sodium_hex2bin(received, sizeof received, hex, 64, NULL, NULL, NULL) == 0 &&
-                sodium_memcmp(expected, received, sizeof expected) == 0;
+    hub_refusal reason = HUB_REQUEST_OK;
+    if (gate_mac_key_load(directory, "hub", gate_id, key) != 0)
+        reason = HUB_UNKNOWN_GATE;
+    else if (gate_report_mac(gate_id, id, barcode, key, expected) != 0)
+        reason = HUB_INVALID_REPORT;
+    else if (sodium_hex2bin(received, sizeof received, hex, 64, NULL, NULL, NULL) != 0 ||
+             sodium_memcmp(expected, received, sizeof expected) != 0)
+        reason = HUB_MAC_INVALID;
     sodium_memzero(key, sizeof key);
     sodium_memzero(expected, sizeof expected);
     sodium_memzero(received, sizeof received);
-    return valid ? 0 : -1;
+    return reason;
 }
 
 static int valid_id(const char *id) {
