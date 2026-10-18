@@ -8,6 +8,8 @@ Run `sh lab/two-gate-scan.sh` to prepare the keys, start the venue, scan the sam
 
 For a packet capture, run `sh lab/keys.sh`, `docker compose -f lab/compose.yaml up -d --build`, `sh lab/socket-exchange.sh`, and `docker compose -f lab/compose.yaml down -v`. The capture contains the TCP connection that carried the scan of the third barcode in the signed list, from SYN to FIN, decoded with times relative to its first packet, and the Linux kernel release. Each exchange uses its own short connection, so the capture window also holds the gate's periodic link checks; the script keeps the connection whose gate-to-hub payload carries the ticket and stops if none does. Read the saved capture with `tcpdump -nn -ttttt -A -r lab/captures/socket-exchange/connection.pcap`. The gate's periodic framed `HELLO` and `CONFIG` requests check reachability and drives `LED NET`; scans use the same hub endpoint. A hub that does not answer is abandoned within the 300 ms scan deadline, and local admission continues.
 
+With the lab running, `sh lab/device-tls.sh` checks that the staff laptop cannot read the ticket list over plaintext HTTP and that a capture of a gate scan does not reveal the gate id or ticket id. Both checks fail until the gate connection and the ticket list are protected.
+
 ```mermaid
 flowchart LR
   gate1[gate1 10.77.10.11] --> router[router 10.77.10.2 / 10.77.20.2] --> hub[hub 10.77.20.10:7000]

@@ -8,6 +8,8 @@
 
 抓包时先运行 `sh lab/keys.sh`，再运行 `docker compose -f lab/compose.yaml up -d --build`、`sh lab/socket-exchange.sh`，最后运行 `docker compose -f lab/compose.yaml down -v`。脚本扫描签名票单中的第三个条码，抓包保存承载这次扫码的 TCP 连接，从 SYN 到 FIN，以首个包为零点解码，并附 Linux 内核版本。每次交换各用一条短连接，抓包时间窗里还有闸机周期性的链路检查；脚本只保留闸机发往 hub 的负载中带这张票的那条连接，找不到就报错退出。读取已保存的抓包可用 `tcpdump -nn -ttttt -A -r lab/captures/socket-exchange/connection.pcap`。闸机周期性发送有 frame 的 `HELLO` 和 `CONFIG` 检查 hub 链路并驱动 `LED NET`；扫描使用同一个 hub 地址。若 hub 不应答，闸机在 300 ms 扫描期限内放弃等待，继续本地判断。
 
+实验环境启动后，运行 `sh lab/device-tls.sh`，检查工作人员笔记本能否通过明文 HTTP 读取票单，以及闸机扫码的抓包中是否可见闸机编号和票号。在闸机连接和票单得到保护之前，两项检查都会失败。
+
 ```mermaid
 flowchart LR
   gate1[gate1 10.77.10.11] --> router[router 10.77.10.2 / 10.77.20.2] --> hub[hub 10.77.20.10:7000]
