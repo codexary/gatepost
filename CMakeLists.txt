@@ -62,7 +62,7 @@ endif()
 find_package(Threads REQUIRED)
 set(GATE_HUB_SOURCES gate-hub/main.c gate-hub/admission.c gate-hub/metrics.c
   gate-hub/prometheus.c gate-hub/dc_probe.c gate-hub/alert.c gate-hub/sync.c
-  gate-hub/status.c gate-hub/reports.c)
+  gate-hub/status.c gate-hub/reports.c gate-hub/tls.c)
 foreach(target gate-hub gate-hub-test)
   add_executable(${target} ${GATE_HUB_SOURCES})
   target_link_libraries(${target} PRIVATE gate gate_security gate_ticket_signature Threads::Threads)
@@ -74,7 +74,7 @@ foreach(target gated gated-test)
   target_link_libraries(${target} PRIVATE ${OPENSSL_CRYPTO_LIBRARY})
 endforeach()
 foreach(target gate-hub gate-hub-test)
-  target_link_libraries(${target} PRIVATE CURL::libcurl ${OPENSSL_CRYPTO_LIBRARY})
+  target_link_libraries(${target} PRIVATE CURL::libcurl OpenSSL::SSL OpenSSL::Crypto)
 endforeach()
 add_executable(hub-sync gate-hub/sync_cli.c gate-hub/sync.c gate-hub/prometheus.c)
 target_include_directories(hub-sync PRIVATE gate-hub libgate)
@@ -139,6 +139,9 @@ target_link_libraries(test_arp_watch PRIVATE unity)
 add_test(NAME arp_watch COMMAND test_arp_watch)
 
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME hub_tls COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/tests/test_hub_tls.py $<TARGET_FILE:gate-hub>)
+set_tests_properties(hub_tls PROPERTIES TIMEOUT 40)
 add_test(NAME hub_mac COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_hub_mac.py $<TARGET_FILE:gate-hub>)
 set_tests_properties(hub_mac PROPERTIES TIMEOUT 40)

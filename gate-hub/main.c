@@ -10,6 +10,7 @@
 #include "security.h"
 #include "ticket_signature.h"
 #include "tickets.h"
+#include "tls.h"
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
@@ -41,6 +42,7 @@ typedef struct {
     gate_watch watch;
     report_store reports;
     const char *mac_directory;
+    SSL_CTX *tls_context;
     queue work;
 } hub;
 typedef struct {
@@ -92,6 +94,8 @@ static const char *refusal_name(hub_refusal reason) {
         return "storage_failed";
     case HUB_INVALID_REPORT:
         return "invalid_report";
+    case HUB_GATE_MISMATCH:
+        return "gate_mismatch";
     case HUB_MAC_REQUIRED:
         return "mac_required";
     case HUB_REQUEST_OK:
@@ -444,7 +448,57 @@ static hub_refusal report_fields(const hub *owner, const gate_message *request, 
     return reports_verify_mac(owner->mac_directory, id, gate_id, barcode, hex);
 }
 
-static void serve_binary(hub *owner, int fd) {
+/* Inspect identity before reply caching or MAC verification. The diagnostic keeps
+   only the barcode slice, never the MAC envelope, for gate_ticket_log_field. */
+static int tls_gate_matches(const gate_message *request, const char *peer_gate,
+                            request_diagnostic *diagnostic) {
+    const char *payload = (const char *)request->payload;
+    const char *claim = NULL;
+    size_t claim_length = 0;
+    if (request->type == GATE_SCAN) {
+        gate_ticket_fields parsed;
+        if (gate_ticket_parse(payload, request->length, &parsed) == 0)
+            return 1; /* A bare signed barcode makes no gate claim. */
+        const char *end = payload + request->length;
+        const char *separator = memchr(payload, '|', request->length);
+        if (!separator)
+            return 1;
+        claim = payload;
+        claim_length = (size_t)(separator - payload);
+        for (int i = 0; i < 2; ++i) {
+            ++separator;
+            separator = memchr(separator, '|', (size_t)(end - separator));
+            if (!separator)
+                return 1; /* No complete MAC envelope. */
+        }
+        diagnostic->barcode = separator + 1;
+        diagnostic->length = (size_t)(end - diagnostic->barcode);
+    } else if (request->type == GATE_REPORT) {
+        size_t offset = 0;
+        while (offset < request->length && isspace((unsigned char)payload[offset]))
+            ++offset;
+        while (offset < request->length && !isspace((unsigned char)payload[offset]))
+            ++offset;
+        while (offset < request->length && isspace((unsigned char)payload[offset]))
+            ++offset;
+        claim = payload + offset;
+        while (offset < request->length && !isspace((unsigned char)payload[offset]))
+            ++offset;
+        claim_length = (size_t)(payload + offset - claim);
+        if (!claim_length)
+            return 1;
+        while (offset < request->length && isspace((unsigned char)payload[offset]))
+            ++offset;
+        diagnostic->barcode = payload + offset;
+        while (offset < request->length && !isspace((unsigned char)payload[offset]))
+            ++offset;
+        diagnostic->length = (size_t)(payload + offset - diagnostic->barcode);
+    } else
+        return 1;
+    return claim_length == strlen(peer_gate) && memcmp(claim, peer_gate, claim_length) == 0;
+}
+
+static void serve_binary(hub *owner, int fd, SSL *tls, const char *peer_gate) {
     gate_frame_reader reader = {0};
     cached_reply cache[8] = {0};
     size_t next_cache = 0;
@@ -454,9 +508,35 @@ static void serve_binary(hub *owner, int fd) {
     peer_name(fd, peer, sizeof peer);
     log_connection("connection_open", gate, peer);
     prometheus_connection(gate, 1);
-    while (gate_recv_message(fd, &reader, &request, 10000) == 0) {
+    bool identity_checked = peer_gate == NULL;
+    while ((tls ? hub_tls_receive(tls, &reader, &request)
+                : gate_recv_message(fd, &reader, &request, 10000)) == 0) {
+        if (!identity_checked) {
+            if (request.type != GATE_HELLO || request.length != strlen(peer_gate) ||
+                memcmp(request.payload, peer_gate, request.length) != 0) {
+                gate_log("WARN", "tls_identity", "state=hello_mismatch gate=%s", peer_gate);
+                break;
+            }
+            identity_checked = true;
+        }
         long long started = timestamp_us(CLOCK_MONOTONIC);
         reply = (gate_message){.version = request.version, .request_id = request.request_id};
+        if (peer_gate) {
+            request_diagnostic diagnostic = {.barcode = (const char *)request.payload,
+                                             .length = request.length};
+            strcpy(diagnostic.gate, peer_gate);
+            if (!tls_gate_matches(&request, peer_gate, &diagnostic)) {
+                reply_text(&reply, GATE_ERROR, "gate mismatch");
+                log_refusal(request.type == GATE_SCAN ? "scan" : "report", &diagnostic,
+                            HUB_GATE_MISMATCH, started);
+                if (request.type == GATE_SCAN)
+                    prometheus_scan(peer_gate, "error",
+                                    (double)(timestamp_us(CLOCK_MONOTONIC) - started) / 1000000.0);
+                if (hub_tls_send(tls, &reply) != 0)
+                    break;
+                continue;
+            }
+        }
         cached_reply *previous = NULL;
         for (size_t i = 0; i < 8; ++i)
             if (cache[i].valid && cache[i].id == request.request_id) {
@@ -570,7 +650,7 @@ static void serve_binary(hub *owner, int fd) {
             }
         } else
             reply_text(&reply, GATE_ERROR, "unknown message type");
-        if (gate_send_message(fd, &reply, 1000) != 0)
+        if ((tls ? hub_tls_send(tls, &reply) : gate_send_message(fd, &reply, 1000)) != 0)
             break;
         if (!previous) {
             cached_reply *entry = &cache[next_cache++ % 8];
@@ -584,11 +664,21 @@ static void serve_binary(hub *owner, int fd) {
     }
     log_connection("connection_close", gate, peer);
     prometheus_connection(gate, -1);
+    SSL_free(tls);
     if (close(fd) != 0)
         gate_log_errno("close_client");
 }
 
 static void serve(hub *owner, int fd) {
+    if (owner->tls_context) {
+        char peer_gate[64];
+        SSL *tls = hub_tls_accept(owner->tls_context, fd, peer_gate);
+        if (tls)
+            serve_binary(owner, fd, tls, peer_gate);
+        else
+            (void)close(fd);
+        return;
+    }
     enum { PROBE_DEADLINE_US = 100000 };
     unsigned char first[4];
     long long until = timestamp_us(CLOCK_MONOTONIC) + PROBE_DEADLINE_US;
@@ -615,7 +705,7 @@ static void serve(hub *owner, int fd) {
         return;
     }
     if (memcmp(first, "GTP1", 4) == 0)
-        serve_binary(owner, fd);
+        serve_binary(owner, fd, NULL, NULL);
     else {
         extern void status_note_legacy(int fd);
         status_note_legacy(fd);
@@ -710,12 +800,17 @@ int main(int argc, char **argv) {
     if (errno || !end || *end || port < 1 || port > 65535)
         return 2;
     hub owner = {0};
+    const char *tls_error = hub_tls_configure(&owner.tls_context);
+    if (tls_error) {
+        gate_log("ERROR", "startup", "state=failed reason=%s", tls_error);
+        return 1;
+    }
     owner.admission_mode = ADMISSION_MUTEX;
     owner.mac_directory = getenv("GATEPOST_MAC_KEY_DIR");
     int listener = -1;
     if (gate_store_load(&owner.store, argv[1]) != 0) {
         gate_log_errno("tickets");
-        return 1;
+        goto finish;
     }
     owner.entries = calloc(owner.store.count ? owner.store.count : 1, sizeof *owner.entries);
     if (!owner.entries) {
@@ -805,6 +900,7 @@ int main(int argc, char **argv) {
         gate_log_errno("bind_listen");
         goto finish;
     }
+    gate_log("INFO", "gate_listener", owner.tls_context ? "state=tls" : "state=plaintext");
     printf("listening=%s:%ld mode=%s workers=%d queue=%d\n",
            getenv("GATEPOST_LISTEN_ALL") ? "0.0.0.0" : "127.0.0.1", port, argv[3],
            pooled ? WORKERS : 0, pooled ? QUEUE_SIZE : 0);
@@ -849,6 +945,7 @@ int main(int argc, char **argv) {
         }
     }
 finish:
+    SSL_CTX_free(owner.tls_context);
     if (listener >= 0)
         (void)close(listener);
     /* Keep worker-owned state live until process exit. */

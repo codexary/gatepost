@@ -4,6 +4,8 @@
 
 所有整数为无符号、网络字节序。每条 TCP 连接承载零个或多个 frame。16-byte header 后紧跟 `length` 个 payload byte，payload 上限 4096 byte。接收端累积字节，直到 header 和 payload 完整。短读取是正常情况；未收全时连接关闭表示截断。
 
+配置 `GATEPOST_TLS_CA`、`GATEPOST_TLS_CERT` 和 `GATEPOST_TLS_KEY` 后，hub 的闸机端口只在 TLS 1.3 内传输帧协议，并要求客户端提供闸机证书。证书的 URI SAN `urn:elsworne:gatepost:gate:<id>` 指定闸机身份；首帧必须是携带相同 id 的 HELLO，扫描 MAC 信封和报告中的闸机字段也必须与之相符。三个变量全部未设置时，端口保留明文模式；只设置其中一部分会拒绝启动。
+
 | 偏移 | 大小 | 字段 |
 |---|---:|---|
 | 0 | 4 | ASCII `GTP1` magic |
@@ -17,6 +19,6 @@
 
 连接状态：connect → 读取 header → 校验长度和版本 → 读取 payload → 执行 → 发送匹配响应 → 重复；EOF 后关闭。闸机对每次扫描 RPC 使用总计 300 ms 的截止时间。hub 为每条连接缓存最近八个请求及响应。同一 ID 与相同类型、payload 的重试得到缓存响应；相同 ID 携带不同内容时收到 ERROR。重连会清空缓存。离线报告使用独立且持久的 scan ID。
 
-当前版本中，Hub 根据连接的前四个字节选择协议：`GTP1` 使用帧格式，其他字节使用旧的文本行协议。探测期限为 100 毫秒；只发送不到四个字节的客户端会被关闭，并留下 `event=protocol_probe state=incomplete` 日志，因此无法无限期占用线程池。帧格式闸机在 SCAN 前发送 HELLO，让 Hub 能按闸机归属扫描和连接指标。运营方升级旧闸机后，下一个主版本移除文本行协议。在兼容期，Hub 为旧协议连接记录对端地址，并在 `/status` 中统计此类连接，让工作人员找到尚未升级的闸机。version 1 的帧也在同一兼容期内被接受；version 3 及以上被拒绝。
+明文模式下，Hub 根据连接的前四个字节选择协议：`GTP1` 使用帧格式，其他字节使用旧的文本行协议。探测期限为 100 毫秒；只发送不到四个字节的客户端会被关闭，并留下 `event=protocol_probe state=incomplete` 日志，因此无法无限期占用线程池。帧格式闸机在 SCAN 前发送 HELLO，让 Hub 能按闸机归属扫描和连接指标。运营方升级旧闸机后，下一个主版本移除文本行协议。在兼容期，Hub 为旧协议连接记录对端地址，并在 `/status` 中统计此类连接，让工作人员找到尚未升级的闸机。version 1 的帧也在同一兼容期内被接受；version 3 及以上被拒绝。
 
 通过 `GATEPOST_MAC_KEY_DIR` 配置闸机密钥后，文本行协议的 `SCAN` 会回复 `ERROR`，闸机必须改用携带 MAC 的二进制协议。

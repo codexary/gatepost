@@ -31,7 +31,8 @@ typedef enum {
     HUB_INVALID_REPORT,
     HUB_REPORT_CONFLICT,
     HUB_STORAGE_FAILED,
-    HUB_MAC_REQUIRED
+    HUB_MAC_REQUIRED,
+    HUB_GATE_MISMATCH
 } hub_refusal;
 /* Authenticate the full report identity before recording or de-duplicating it.
    UNKNOWN_GATE includes an unreadable or malformed key file. */

@@ -4,6 +4,8 @@ English | [简体中文](gate-protocol.zh-CN.md)
 
 All integers are unsigned and network byte order. Each TCP connection carries zero or more frames. The 16-byte header is followed by exactly `length` payload bytes; maximum payload is 4096 bytes. A receiver accumulates bytes until the header and payload are complete. A short read is ordinary, while a closed connection with a partial frame is truncated.
 
+With `GATEPOST_TLS_CA`, `GATEPOST_TLS_CERT` and `GATEPOST_TLS_KEY` configured, the hub gate port carries only the framed protocol inside TLS 1.3 and requires a gate client certificate. Its URI SAN `urn:elsworne:gatepost:gate:<id>` names the gate; the first frame must be HELLO with that same id, and scan MAC envelopes and report gate fields must match it. With none of the three variables set, the port stays plaintext; a partial configuration refuses to start.
+
 | Offset | Size | Field |
 |---|---:|---|
 | 0 | 4 | ASCII `GTP1` magic |
@@ -17,6 +19,6 @@ Types: `1 LOOKUP` → `2 LOOKUP_REPLY`, `3 SCAN` → `4 SCAN_REPLY`, `5 CONFIG` 
 
 Connection state: connect → read header → validate length/version → read payload → dispatch → send matching response → repeat; EOF closes. The gate applies a 300 ms overall deadline to each scan RPC. The hub caches the last eight requests and replies per connection. A retry with the same ID and identical type and payload gets its cached reply; reusing an ID with different content gets ERROR. Reconnecting starts a new cache. Durable offline reports use their own scan IDs.
 
-For the current release, the hub detects the first four bytes of each connection: `GTP1` selects frames, while other bytes select the older text-line protocol. The probe has a 100 ms deadline. A client that sends fewer than four bytes is closed and logged as `event=protocol_probe state=incomplete`; it cannot occupy a pool worker indefinitely. A framed gate sends HELLO before SCAN so the hub can attribute scans and connection metrics to the gate. The text-line protocol is removed in the next major release after operators have upgraded their gates. While it remains, the hub logs legacy use with the peer address and counts these connections in `/status` so staff can identify remaining old gates. Version 1 framed requests are accepted for the same window; version 3 and higher are rejected.
+In plaintext mode, the hub detects the first four bytes of each connection: `GTP1` selects frames, while other bytes select the older text-line protocol. The probe has a 100 ms deadline. A client that sends fewer than four bytes is closed and logged as `event=protocol_probe state=incomplete`; it cannot occupy a pool worker indefinitely. A framed gate sends HELLO before SCAN so the hub can attribute scans and connection metrics to the gate. The text-line protocol is removed in the next major release after operators have upgraded their gates. While it remains, the hub logs legacy use with the peer address and counts these connections in `/status` so staff can identify remaining old gates. Version 1 framed requests are accepted for the same window; version 3 and higher are rejected.
 
 Once gate keys are configured with `GATEPOST_MAC_KEY_DIR`, the text-line protocol's `SCAN` replies `ERROR`, and gates must use the binary protocol with a MAC.
