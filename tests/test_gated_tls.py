@@ -8,6 +8,7 @@ from pathlib import Path
 import select
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import tempfile
@@ -351,6 +352,64 @@ class GatedTLS(unittest.TestCase):
         self.assertTrue(self.reports.exists())
         for secret in (str(self.certs), self.mac.hex(), mac, *self.barcodes):
             self.assertNotIn(secret.encode(), gate_logs)
+
+    def test_tls_close_notify(self):
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(str(self.certs / 'hub/chain.pem'),
+                                str(self.certs / 'hub/key.pem'))
+        context.load_verify_locations(str(self.certs / 'hub/ca.pem'))
+        context.verify_mode = ssl.CERT_REQUIRED
+        header = struct.Struct('!4sBBHII')
+        closed = set()
+        deadline = time.monotonic() + 5
+
+        def receive(tls, size):
+            data = b''
+            while len(data) < size:
+                remaining = deadline - time.monotonic()
+                self.assertGreater(remaining, 0, 'TLS server receive deadline')
+                tls.settimeout(remaining)
+                part = tls.recv(size - len(data))
+                self.assertTrue(part, 'truncated request')
+                data += part
+            return data
+
+        with socket.socket() as listener:
+            listener.bind(('127.0.0.1', 0))
+            listener.listen(8)
+            gate = self.start_gate(listener.getsockname()[1])
+            gate.process.stdin.write((self.barcodes[0] + '\n').encode())
+            while closed != {3, 5}:
+                remaining = deadline - time.monotonic()
+                self.assertGreater(remaining, 0, 'missing clean scan or link-check close')
+                listener.settimeout(remaining)
+                peer, _ = listener.accept()
+                with peer:
+                    peer.settimeout(remaining)
+                    with context.wrap_socket(peer, server_side=True,
+                                             suppress_ragged_eofs=False) as tls:
+                        for expected in ({7}, {3, 5}):
+                            magic, version, kind, flags, length, request = header.unpack(
+                                receive(tls, header.size))
+                            self.assertEqual((magic, version, flags), (b'GTP1', 2, 0))
+                            self.assertIn(kind, expected)
+                            self.assertLessEqual(length, 4096)
+                            payload = receive(tls, length)
+                            if kind == 7:
+                                self.assertEqual(payload, b'gate1')
+                            elif kind == 5:
+                                self.assertEqual(payload, b'')
+                            reply = {7: b'OK', 3: b'ACCEPT', 5: b'scans=0'}[kind]
+                            tls.sendall(header.pack(b'GTP1', 2, kind + 1, 0,
+                                                    len(reply), request) + reply)
+                        remaining = deadline - time.monotonic()
+                        self.assertGreater(remaining, 0, 'TLS close deadline')
+                        tls.settimeout(remaining)
+                        # Without close_notify this raises SSLEOFError, not b''.
+                        self.assertEqual(tls.recv(1), b'')
+                        closed.add(kind)
+            self.assertEqual(gate.output_line(), b'ACCEPT\n')
+            gate.stop()
 
     def test_plaintext(self):
         hub, port = self.start_hub(tls=False)

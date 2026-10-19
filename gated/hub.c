@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <inttypes.h>
 #include <netdb.h>
+#include <netinet/tcp.h>
 #include <openssl/err.h>
 #include <poll.h>
 #include <signal.h>
@@ -232,8 +233,11 @@ static int connect_one(const struct sockaddr_storage *address, socklen_t length,
             }
         }
     }
-    if (connected == 0)
+    if (connected == 0) {
+        int enabled = 1;
+        (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &enabled, sizeof enabled);
         return fd;
+    }
     close(fd);
     return -1;
 }
@@ -284,7 +288,11 @@ static int tls_retry(SSL *tls, int result, long long deadline) {
 }
 
 static void connection_close(hub_connection *connection) {
-    /* Closing must not start another exchange beyond the RPC deadline. */
+    /* Closing must not start another exchange beyond the RPC deadline.
+       One non-blocking shutdown attempts close_notify without retrying or
+       waiting for the hub's close_notify. */
+    if (connection->tls)
+        (void)SSL_shutdown(connection->tls);
     SSL_free(connection->tls);
     close(connection->fd);
 }
