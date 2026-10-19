@@ -23,6 +23,35 @@ umask 077
 pending=$(mktemp -d /keys/.prepare.XXXXXX)
 trap 'rm -r "$pending"' 0
 trap 'exit 1' HUP INT TERM
+# Check complete sets before preparing any replacement credentials.
+tls_files='offline/root.key offline/root.crt issuer/venue.key issuer/venue.crt'
+for service in hub gate1 gate2 dc dc2; do
+  tls_files="$tls_files $service/key.pem $service/chain.pem $service/ca.pem"
+done
+tls_present=0
+tls_complete=1
+for file in $tls_files; do
+  if [ -e "/keys/tls/$file" ] || [ -L "/keys/tls/$file" ]; then
+    tls_present=1
+  fi
+  if [ ! -f "/keys/tls/$file" ] || [ ! -s "/keys/tls/$file" ]; then
+    tls_complete=0
+  fi
+done
+if [ "$1" -ne 1 ]; then
+  if [ "$tls_present" -eq 1 ] && [ "$tls_complete" -ne 1 ]; then
+    printf 'Incomplete device certificate set in lab/keys/generated/tls/; restore it or use --rotate.\n' >&2
+    exit 1
+  fi
+  if { [ -e /keys/signing-public.hex ] || [ -e /keys/signing-secret.hex ]; } &&
+      { [ ! -s /keys/signing-public.hex ] || [ ! -s /keys/signing-secret.hex ]; }; then
+    printf 'Incomplete signing key pair in lab/keys/generated/; restore it or use --rotate.\n' >&2
+    exit 1
+  fi
+fi
+if [ "$1" -eq 1 ] || [ "$tls_present" -eq 0 ]; then
+  sh /src/lab/device-certs.sh "$pending/tls" >/dev/null
+fi
 if ! cmake -S /src -B /tmp/ticket-sign-build -G Ninja -DCMAKE_BUILD_TYPE=Debug \
     > "$pending/build.log" 2>&1 ||
     ! cmake --build /tmp/ticket-sign-build --target ticket_sign >> "$pending/build.log" 2>&1; then
@@ -73,6 +102,14 @@ awk '{ printf "event7,%s,seat-%d\n", $0, NR - 1 }' "$pending/unsigned.txt" > "$p
 "$signer" sign "$key_dir/signing-secret.hex" season1 "$pending/tickets.csv" > "$pending/tickets.txt"
 count=$(awk 'END { print NR }' "$pending/tickets.txt")
 test "$count" -eq 100
+if [ -d "$pending/tls" ]; then
+  if [ -e /keys/tls ]; then mv /keys/tls "$pending/previous-tls"; fi
+  mv "$pending/tls" /keys/tls
+fi
+chmod 600 /keys/tls/offline/root.key /keys/tls/issuer/venue.key
+for service in hub gate1 gate2 dc dc2; do
+  chmod 600 "/keys/tls/$service/key.pem"
+done
 if [ "$key_dir" = "$pending" ]; then
   mv "$pending/signing-public.hex" /keys/signing-public.hex
   mv "$pending/signing-secret.hex" /keys/signing-secret.hex
@@ -91,5 +128,8 @@ printf 'lab/keys/generated/signing-public.hex\nlab/keys/generated/signing-secret
 printf 'lab/keys/generated/tickets-public.txt\nlab/keys/generated/tickets.txt\n'
 for gate in gate1 gate2; do
   printf 'lab/keys/generated/hub/%s.hex\nlab/keys/generated/gate/%s.hex\n' "$gate" "$gate"
+done
+for file in $tls_files; do
+  printf 'lab/keys/generated/tls/%s\n' "$file"
 done
 SH

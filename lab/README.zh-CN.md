@@ -4,6 +4,8 @@
 
 在仓库根目录运行 `./scripts/dev.sh build-image`，启动实验前必须先运行 `sh lab/keys.sh`。它在 `gatepost-build:current` 镜像中构建并运行 `ticket_sign`，将测试密钥对、`season1` 公钥文件和 `event7` 的 100 张签名票组成的票单写入 `lab/keys/generated/`，文件权限均为 `0600`。重复运行保留原密钥对；需要轮换时运行 `sh lab/keys.sh --rotate`。重新生成前先停止实验，完成后重新创建容器。Git 和镜像构建均排除该目录。真实条码由数据中心签发，这些密钥仅用于实验。签名所需的文件中，闸机挂载公钥文件和签名票单，hub 挂载票单。`keys.sh` 还为每台闸机生成独立的 32 字节 MAC 密钥，在生成目录的 `hub/<gate>.hex` 和 `gate/<gate>.hex` 各存一份（权限 0600，除非指定 `--rotate`，否则保留已有密钥）；hub 以只读方式挂载全部闸机密钥，每台闸机只挂载自己的密钥。
 
+`keys.sh` 还会在 `lab/keys/generated/tls/` 下生成仅供实验使用的 Ed25519 根 CA、场馆中间 CA 和设备证书；已有完整证书集会保留，除非指定 `--rotate`，缺少部分文件则报错退出。根私钥留在 `offline/`，永不挂载到服务，`issuer/` 也不挂载；各服务目录（`hub/`、`gate1/`、`gate2/`、`dc/`、`dc2/`）仅存放该服务的私钥、证书链及作为信任锚的根证书。
+
 运行 `sh lab/two-gate-scan.sh`，脚本会准备密钥并启动场馆，让两个闸机扫描同一张签名票，再让 Gate 2 扫描另一张票，检查 `ACCEPT`、`REJECT`、`ACCEPT`，最后执行 `down -v`。
 
 抓包时先运行 `sh lab/keys.sh`，再运行 `docker compose -f lab/compose.yaml up -d --build`、`sh lab/socket-exchange.sh`，最后运行 `docker compose -f lab/compose.yaml down -v`。脚本扫描签名票单中的第三个条码，抓包保存承载这次扫码的 TCP 连接，从 SYN 到 FIN，以首个包为零点解码，并附 Linux 内核版本。每次交换各用一条短连接，抓包时间窗里还有闸机周期性的链路检查；脚本只保留闸机发往 hub 的负载中带这张票的那条连接，找不到就报错退出。读取已保存的抓包可用 `tcpdump -nn -ttttt -A -r lab/captures/socket-exchange/connection.pcap`。闸机周期性发送有 frame 的 `HELLO` 和 `CONFIG` 检查 hub 链路并驱动 `LED NET`；扫描使用同一个 hub 地址。若 hub 不应答，闸机在 300 ms 扫描期限内放弃等待，继续本地判断。
