@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <inttypes.h>
 #include <netdb.h>
+#include <openssl/err.h>
 #include <poll.h>
 #include <signal.h>
 #include <stddef.h>
@@ -152,6 +153,8 @@ int hub_start(hub_endpoint *endpoint) {
     if (child == 0) {
         close(channel[0]);
         sodium_memzero(endpoint->mac_key, sizeof endpoint->mac_key);
+        SSL_CTX_free(endpoint->tls_context);
+        endpoint->tls_context = NULL;
         resolve_loop(endpoint, channel[1]);
         _exit(0);
     }
@@ -164,6 +167,8 @@ int hub_start(hub_endpoint *endpoint) {
 void hub_stop(hub_endpoint *endpoint) {
     sodium_memzero(endpoint->mac_key, sizeof endpoint->mac_key);
     endpoint->mac_enabled = 0;
+    SSL_CTX_free(endpoint->tls_context);
+    endpoint->tls_context = NULL;
     if (endpoint->resolver_fd >= 0)
         (void)close(endpoint->resolver_fd);
     if (endpoint->resolver_pid > 0) {
@@ -172,6 +177,22 @@ void hub_stop(hub_endpoint *endpoint) {
         while (waitpid(endpoint->resolver_pid, &status, 0) < 0 && errno == EINTR) {
         }
     }
+}
+
+void hub_log_link(hub_endpoint *endpoint, int connected) {
+    int state = connected ? 1 : -1;
+    const char *reason = connected ? NULL : endpoint->last_reason;
+    if (!connected && !reason)
+        reason = "timeout";
+    if (endpoint->link_state == state &&
+        (connected || (endpoint->logged_reason && !strcmp(endpoint->logged_reason, reason))))
+        return;
+    if (connected)
+        gate_log("INFO", "hub_link", "gate=%s state=online", endpoint->gate_id);
+    else
+        gate_log("WARN", "hub_link", "gate=%s state=offline reason=%s", endpoint->gate_id, reason);
+    endpoint->link_state = state;
+    endpoint->logged_reason = reason;
 }
 
 static int wait_fd(int fd, short events, long long deadline) {
@@ -237,8 +258,107 @@ static int hub_connect(hub_endpoint *endpoint, long long deadline) {
     return fd;
 }
 
-static int one_rpc(int fd, gate_frame_reader *reader, const gate_message *request,
+typedef struct {
+    int fd;
+    SSL *tls;
+} hub_connection;
+
+/* Gates check the hub certificate against this fixed service name. */
+static const char HUB_SERVICE_NAME[] = "hub.venue.lan";
+
+static int before_deadline(long long deadline) {
+    if (now_ms() < deadline)
+        return 1;
+    errno = ETIMEDOUT;
+    return 0;
+}
+
+static int tls_retry(SSL *tls, int result, long long deadline) {
+    int error = SSL_get_error(tls, result);
+    if (!before_deadline(deadline))
+        return -1;
+    if (error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE)
+        return wait_fd(SSL_get_fd(tls), error == SSL_ERROR_WANT_READ ? POLLIN : POLLOUT, deadline);
+    errno = EIO;
+    return -1;
+}
+
+static void connection_close(hub_connection *connection) {
+    /* Closing must not start another exchange beyond the RPC deadline. */
+    SSL_free(connection->tls);
+    close(connection->fd);
+}
+
+static int connection_open(hub_endpoint *endpoint, hub_connection *connection, long long deadline) {
+    *connection = (hub_connection){.fd = hub_connect(endpoint, deadline)};
+    if (connection->fd < 0)
+        return -1;
+    if (!endpoint->tls_context)
+        return 0;
+    errno = EIO;
+    connection->tls = SSL_new(endpoint->tls_context);
+    if (!connection->tls || SSL_set_fd(connection->tls, connection->fd) != 1 ||
+        SSL_set_tlsext_host_name(connection->tls, HUB_SERVICE_NAME) != 1 ||
+        SSL_set1_host(connection->tls, HUB_SERVICE_NAME) != 1)
+        goto fail;
+    while (before_deadline(deadline)) {
+        ERR_clear_error();
+        int result = SSL_connect(connection->tls);
+        if (result == 1 && before_deadline(deadline))
+            return 0;
+        if (tls_retry(connection->tls, result, deadline) != 0)
+            break;
+    }
+fail:
+    endpoint->last_reason = errno == ETIMEDOUT ? "timeout" : "tls_handshake";
+    connection_close(connection);
+    ERR_clear_error();
+    return -1;
+}
+
+static int tls_transfer(SSL *tls, unsigned char *bytes, int length, int writing,
+                        long long deadline) {
+    while (before_deadline(deadline)) {
+        ERR_clear_error();
+        int result = writing ? SSL_write(tls, bytes, length) : SSL_read(tls, bytes, length);
+        if (result > 0)
+            return before_deadline(deadline) ? result : -1;
+        if (tls_retry(tls, result, deadline) != 0)
+            break;
+    }
+    return -1;
+}
+
+static int tls_rpc(SSL *tls, gate_frame_reader *reader, const gate_message *request,
                    gate_message *reply, long long deadline) {
+    unsigned char wire[GATE_WIRE_HEADER + GATE_WIRE_MAX];
+    size_t length = 0;
+    if (gate_frame_encode(request, wire, sizeof wire, &length) != 0)
+        return -1;
+    for (size_t sent = 0; sent < length;) {
+        int count = tls_transfer(tls, wire + sent, (int)(length - sent), 1, deadline);
+        if (count < 0)
+            return -1;
+        sent += (size_t)count;
+    }
+    for (;;) {
+        unsigned char byte;
+        if (tls_transfer(tls, &byte, 1, 0, deadline) != 1)
+            return -1;
+        size_t consumed = 0;
+        int result = gate_frame_feed(reader, &byte, 1, &consumed, reply);
+        if (result < 0)
+            return -1;
+        if (result == 1)
+            return reply->request_id == request->request_id ? 0 : -1;
+    }
+}
+
+static int one_rpc(const hub_connection *connection, gate_frame_reader *reader,
+                   const gate_message *request, gate_message *reply, long long deadline) {
+    if (connection->tls)
+        return tls_rpc(connection->tls, reader, request, reply, deadline);
+    int fd = connection->fd;
     long long remaining = deadline - now_ms();
     if (remaining <= 0 || gate_send_message(fd, request, (int)remaining) != 0)
         return -1;
@@ -278,13 +398,13 @@ int hub_scan(hub_endpoint *endpoint, const char *barcode) {
     if (length <= 0)
         return -1;
     long long deadline = now_ms() + HUB_SCAN_DEADLINE_MS;
-    int fd = hub_connect(endpoint, deadline);
-    if (fd < 0)
+    hub_connection connection;
+    if (connection_open(endpoint, &connection, deadline) != 0)
         return -1;
     gate_frame_reader reader = {0};
     size_t gate_length = strlen(endpoint->gate_id);
     if (!gate_length || gate_length > 63) {
-        close(fd);
+        connection_close(&connection);
         return -1;
     }
     gate_message hello = {.version = GATE_WIRE_VERSION,
@@ -293,8 +413,9 @@ int hub_scan(hub_endpoint *endpoint, const char *barcode) {
                           .length = (uint16_t)gate_length};
     memcpy(hello.payload, endpoint->gate_id, gate_length);
     gate_message reply;
-    if (one_rpc(fd, &reader, &hello, &reply, deadline) != 0 || reply.type != GATE_HELLO_REPLY) {
-        close(fd);
+    if (one_rpc(&connection, &reader, &hello, &reply, deadline) != 0 ||
+        reply.type != GATE_HELLO_REPLY) {
+        connection_close(&connection);
         return -1;
     }
     gate_message request = {.version = GATE_WIRE_VERSION,
@@ -302,8 +423,8 @@ int hub_scan(hub_endpoint *endpoint, const char *barcode) {
                             .request_id = 2,
                             .length = (uint16_t)length};
     memcpy(request.payload, payload, (size_t)length);
-    int result = one_rpc(fd, &reader, &request, &reply, deadline);
-    close(fd);
+    int result = one_rpc(&connection, &reader, &request, &reply, deadline);
+    connection_close(&connection);
     if (result != 0 || reply.type != GATE_SCAN_REPLY)
         return -1;
     if (reply.length == 6 && memcmp(reply.payload, "ACCEPT", 6) == 0)
@@ -318,8 +439,8 @@ int hub_link_check(hub_endpoint *endpoint, const char *gate_id) {
     if (!length || length > 63)
         return 0;
     long long deadline = now_ms() + HUB_SCAN_DEADLINE_MS;
-    int fd = hub_connect(endpoint, deadline);
-    if (fd < 0)
+    hub_connection connection;
+    if (connection_open(endpoint, &connection, deadline) != 0)
         return 0;
     gate_frame_reader reader = {0};
     gate_message hello = {.version = GATE_WIRE_VERSION,
@@ -328,15 +449,15 @@ int hub_link_check(hub_endpoint *endpoint, const char *gate_id) {
                           .length = (uint16_t)length};
     memcpy(hello.payload, gate_id, length);
     gate_message reply;
-    int okay =
-        one_rpc(fd, &reader, &hello, &reply, deadline) == 0 && reply.type == GATE_HELLO_REPLY;
+    int okay = one_rpc(&connection, &reader, &hello, &reply, deadline) == 0 &&
+               reply.type == GATE_HELLO_REPLY;
     if (okay) {
         gate_message config = {.version = GATE_WIRE_VERSION, .type = GATE_CONFIG, .request_id = 2};
-        okay = one_rpc(fd, &reader, &config, &reply, deadline) == 0 &&
+        okay = one_rpc(&connection, &reader, &config, &reply, deadline) == 0 &&
                reply.type == GATE_CONFIG_REPLY && reply.length >= 6 &&
                memcmp(reply.payload, "scans=", 6) == 0;
     }
-    close(fd);
+    connection_close(&connection);
     return okay;
 }
 
@@ -350,18 +471,32 @@ int hub_report(hub_endpoint *endpoint, const char *scan_id, const char *gate_id,
     if (length <= 0 || (size_t)length >= sizeof payload)
         return -1;
     long long deadline = now_ms() + HUB_SCAN_DEADLINE_MS;
-    int fd = hub_connect(endpoint, deadline);
-    if (fd < 0)
+    hub_connection connection;
+    if (connection_open(endpoint, &connection, deadline) != 0)
         return -1;
     gate_frame_reader reader = {0};
+    if (connection.tls) {
+        size_t gate_length = strlen(endpoint->gate_id);
+        gate_message hello = {.version = GATE_WIRE_VERSION,
+                              .type = GATE_HELLO,
+                              .request_id = 0,
+                              .length = (uint16_t)gate_length};
+        memcpy(hello.payload, endpoint->gate_id, gate_length);
+        gate_message reply;
+        if (one_rpc(&connection, &reader, &hello, &reply, deadline) != 0 ||
+            reply.type != GATE_HELLO_REPLY) {
+            connection_close(&connection);
+            return -1;
+        }
+    }
     gate_message request = {.version = GATE_WIRE_VERSION,
                             .type = GATE_REPORT,
                             .request_id = 1,
                             .length = (uint16_t)length};
     memcpy(request.payload, payload, (size_t)length);
     gate_message reply;
-    int result = one_rpc(fd, &reader, &request, &reply, deadline);
-    close(fd);
+    int result = one_rpc(&connection, &reader, &request, &reply, deadline);
+    connection_close(&connection);
     if (result == 0 && reply.type == GATE_ERROR)
         return HUB_REPORT_REFUSED;
     return result == 0 && reply.type == GATE_REPORT_REPLY && reply.length == 8 &&

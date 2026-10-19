@@ -2,6 +2,7 @@
 #define GATEPOST_HUB_H
 
 #include "security.h"
+#include <openssl/ssl.h>
 #include <stdint.h>
 #include <sys/socket.h>
 #include <sys/types.h>
@@ -14,6 +15,8 @@ typedef struct {
     unsigned char mac_key[crypto_auth_hmacsha256_KEYBYTES];
     const char *last_reason;
     int link_state;
+    const char *logged_reason;
+    SSL_CTX *tls_context;
     uint16_t port;
     struct sockaddr_storage addresses[HUB_ADDR_MAX];
     socklen_t lengths[HUB_ADDR_MAX];
@@ -25,6 +28,7 @@ typedef struct {
 int hub_parse(const char *text, hub_endpoint *endpoint);
 int hub_start(hub_endpoint *endpoint);
 void hub_stop(hub_endpoint *endpoint);
+void hub_log_link(hub_endpoint *endpoint, int connected);
 /* 1 ACCEPT, 0 REJECT, -1 unavailable or invalid response. */
 int hub_scan(hub_endpoint *endpoint, const char *barcode);
 int hub_link_check(hub_endpoint *endpoint, const char *gate_id);

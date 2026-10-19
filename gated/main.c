@@ -8,6 +8,7 @@
 #include "offline.h"
 #include "ticket_sync.h"
 #include "tickets.h"
+#include "tls.h"
 #include "verify.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -261,10 +262,7 @@ static int process_record(int fd, gate_store *store, gate_mapped *mapped, FILE *
         if (hub) {
             int remote = hub_scan(hub, barcode);
             if (remote >= 0) {
-                if (hub->link_state != 1) {
-                    gate_log("INFO", "hub_link", "gate=%s state=online", hub->gate_id);
-                    hub->link_state = 1;
-                }
+                hub_log_link(hub, 1);
                 if (device_outputs_network(outputs, 1) != 0)
                     return -1;
                 accepted = remote;
@@ -274,11 +272,7 @@ static int process_record(int fd, gate_store *store, gate_mapped *mapped, FILE *
                 else
                     ticket->used = true;
             } else {
-                if (hub->link_state != -1) {
-                    gate_log("WARN", "hub_link", "gate=%s state=offline reason=%s", hub->gate_id,
-                             hub->last_reason);
-                    hub->link_state = -1;
-                }
+                hub_log_link(hub, 0);
                 if (device_outputs_network(outputs, 0) != 0)
                     return -1;
                 accepted =
@@ -373,6 +367,11 @@ static hub_endpoint hub;
 
 /* Run on normal shutdown and on any startup error after loading the key. */
 static void clear_mac_key(void) { sodium_memzero(hub.mac_key, sizeof hub.mac_key); }
+
+static void clear_tls_context(void) {
+    SSL_CTX_free(hub.tls_context);
+    hub.tls_context = NULL;
+}
 
 int main(int argc, char **argv) {
     if (argc == 4 && strcmp(argv[1], "--reader") == 0)
@@ -476,6 +475,19 @@ int main(int argc, char **argv) {
             return 1;
         }
         hub.mac_enabled = 1;
+    }
+    if (hub_text) {
+        const char *reason = gated_tls_configure(&hub.tls_context, gate_id);
+        if (reason) {
+            gate_log("ERROR", "startup", "state=failed reason=%s", reason);
+            return 1;
+        }
+        if (atexit(clear_tls_context) != 0) {
+            clear_tls_context();
+            return 1;
+        }
+        gate_log("INFO", "hub_transport", "gate=%s state=%s", gate_id,
+                 hub.tls_context ? "tls" : "plaintext");
     }
     char ticket_url[512];
     char offline_path[512];

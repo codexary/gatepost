@@ -27,9 +27,9 @@ if(GPIOD_FOUND)
     target_compile_definitions(gate_device PRIVATE HAVE_GPIOD)
     target_link_libraries(gate_device PRIVATE PkgConfig::GPIOD)
 endif()
-add_library(gate_hub_client STATIC gated/hub.c)
+add_library(gate_hub_client STATIC gated/hub.c gated/tls.c)
 target_include_directories(gate_hub_client PUBLIC gated libgate)
-target_link_libraries(gate_hub_client PUBLIC gate gate_security)
+target_link_libraries(gate_hub_client PUBLIC gate gate_security gate_ticket_signature OpenSSL::SSL)
 find_package(CURL REQUIRED)
 set(GATED_SOURCES gated/main.c gated/ticket_sync.c gated/offline.c gated/arp_watch.c
   gated/verify.c)
@@ -139,6 +139,9 @@ target_link_libraries(test_arp_watch PRIVATE unity)
 add_test(NAME arp_watch COMMAND test_arp_watch)
 
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME gated_tls COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/tests/test_gated_tls.py $<TARGET_FILE:gated> $<TARGET_FILE:gate-hub> $<TARGET_FILE:ticket_sign>)
+set_tests_properties(gated_tls PROPERTIES TIMEOUT 60)
 add_test(NAME hub_tls COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_hub_tls.py $<TARGET_FILE:gate-hub>)
 set_tests_properties(hub_tls PROPERTIES TIMEOUT 40)
