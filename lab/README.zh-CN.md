@@ -39,7 +39,7 @@ after connection duration ms: 3.6
 flowchart LR
   gate1[gate1 10.77.10.11] --> router[router 10.77.10.2 / 10.77.20.2] --> hub[hub 10.77.20.10:7000]
   gate2[gate2 10.77.10.12] --> router
-  router --> dc[datacentre 10.77.30.10:8080]
+  router --> dc[datacentre 10.77.30.10:8080/8443]
   hub --> backup[backup-router 10.77.20.3 / 10.77.30.3] --> dc
 ```
 
@@ -70,7 +70,8 @@ hub 在后台启动 `lab/uplink-watch.sh`，默认按一秒周期运行 `ping -m
 ## 运营商路由实验
 
 `lab/bgp.yaml` 是独立的 YAML Compose 项目，名为 `gatepost-bgp`，主实验的
-`lab/compose.yaml` 不加载它。先准备好 `gatepost-venue:local` 镜像；如需构建，运行
+`lab/compose.yaml` 不加载它。先运行 `sh lab/keys.sh`，供 API 替身加载数据中心证书；
+再准备好 `gatepost-venue:local` 镜像。如需构建，运行
 `./scripts/dev.sh build-image`，再运行 `docker compose -f lab/compose.yaml build hub`。
 然后在仓库根目录执行：
 
@@ -131,7 +132,7 @@ hub 从有 frame 的 `HELLO` 消息获取闸机身份，不依靠来源 IP。若
 
 ## HTTP 票单分发
 
-数据中心替身提供带 `ETag` 和字节范围的二进制票单。hub 使用保存的 ETag 续传，检查 `Content-Range` 的起点是否等于部分文件长度，用 ETag 中的 SHA-256 摘要验证整个文件，最后才重命名安装。在场馆实验环境中运行 `sh lab/http-sync-cut.sh`、`sh lab/http-sync-verify.sh` 和 `sh lab/http-sync-chunked.sh`。
+数据中心替身在明文 8080 端口和 TLS 1.3 的 8443 端口提供带 `ETag` 和字节范围的二进制票单。两个端口使用相同的来源地址白名单；8443 还要求客户端出示由场馆 CA 签发、URI 身份为 `hub01` 的 hub 设备证书。配置设备 TLS 后，hub 使用该证书从 `https://api.elsworne.example:8443/tickets.gpb` 同步，并验证 API 名称；未配置时继续使用 8080 上的 HTTP。hub 使用保存的 ETag 续传，检查 `Content-Range` 的起点是否等于部分文件长度，用 ETag 中的 SHA-256 摘要验证整个文件，最后才重命名安装。在场馆实验环境中运行 `sh lab/http-sync-cut.sh`、`sh lab/http-sync-verify.sh` 和 `sh lab/http-sync-chunked.sh`；断线及分块演练走 TLS。
 
 未配置设备 TLS 时，hub 的 C HTTP 服务在 8081 端口提供 `/status`、`/metrics` 和 `/tickets`。配置设备 TLS 后，8081 提供 `/status` 和 `/metrics`，但对 `GET /tickets` 返回 404；8444 端口通过 TLS 向持有场馆 CA 签发的闸机证书的客户端提供票单和其他接口。`GATEPOST_STATUS_HOSTS` 是允许的 Host 值列表，以逗号分隔；默认包含场馆名称和本机回环地址。`/tickets` 支持 `ETag`、`If-None-Match` 返回 304，以及单个开放式字节范围。闸机在启动时及此后每 20 秒获取票单，通过 `fsync` 和 `rename` 安装，并在重载时保留已用票状态。实验刚启动时，hub 可能还没开始应答，闸机第一轮取票会超时，记下 `event=ticket_fetch state=failed`；20 秒后的下一轮取票成功，记下 `state=recovered`。运行 `sh lab/http-status.sh` 检查请求校验。实验环境的闸机使用 `--hub 10.77.20.10:7000`，所以 `lab/compose.yaml` 在 hub 的 `GATEPOST_STATUS_HOSTS` 里，除默认名字外还加上 `10.77.20.10:8081`。实验环境启动后运行 `sh lab/http-sync-install.sh`：它从 gate1 通过 8444 上的 TLS 读取 hub 发出的 ETag，等待两台闸机都持有该 ETag，任何一台没有就以失败退出。
 

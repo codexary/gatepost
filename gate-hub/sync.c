@@ -135,7 +135,10 @@ static size_t read_header(char *buffer, size_t size, size_t count, void *context
     }
     return length;
 }
-int hub_sync_once(const char *url, const char *output) {
+int hub_sync_tls_files_set(void) {
+    return getenv("GATEPOST_TLS_CA") && getenv("GATEPOST_TLS_CERT") && getenv("GATEPOST_TLS_KEY");
+}
+int hub_sync_once(const char *url, const char *output, const char *connect_to) {
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK)
         return -1;
     CURL *curl = curl_easy_init();
@@ -161,6 +164,25 @@ int hub_sync_once(const char *url, const char *output) {
     curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, read_header);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 8L);
     curl_easy_setopt(curl, CURLOPT_VERBOSE, getenv("GATEPOST_HTTP_VERBOSE") ? 1L : 0L);
+    struct curl_slist *connections = NULL;
+    if (connect_to) {
+        connections = curl_slist_append(NULL, connect_to);
+        if (!connections || curl_easy_setopt(curl, CURLOPT_CONNECT_TO, connections) != CURLE_OK ||
+            curl_easy_setopt(curl, CURLOPT_NOPROXY, "*") != CURLE_OK)
+            goto configure_failed;
+    }
+    if (strncmp(url, "https://", 8) == 0 && hub_sync_tls_files_set()) {
+        if (curl_easy_setopt(curl, CURLOPT_CAINFO, getenv("GATEPOST_TLS_CA")) != CURLE_OK ||
+            curl_easy_setopt(curl, CURLOPT_CAPATH, NULL) != CURLE_OK ||
+            curl_easy_setopt(curl, CURLOPT_SSLCERT, getenv("GATEPOST_TLS_CERT")) != CURLE_OK ||
+            curl_easy_setopt(curl, CURLOPT_SSLKEY, getenv("GATEPOST_TLS_KEY")) != CURLE_OK ||
+            curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L) != CURLE_OK ||
+            curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L) != CURLE_OK ||
+            curl_easy_setopt(curl, CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSv1_3) != CURLE_OK ||
+            curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https") != CURLE_OK ||
+            curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L) != CURLE_OK)
+            goto configure_failed;
+    }
     int result = -1;
     long last_status = -1;
     curl_off_t last_offset = -1;
@@ -257,16 +279,23 @@ int hub_sync_once(const char *url, const char *output) {
             curl_slist_free_all(headers);
         }
     }
+    curl_slist_free_all(connections);
     curl_easy_cleanup(curl);
     curl_global_cleanup();
     return result;
+configure_failed:
+    curl_slist_free_all(connections);
+    curl_easy_cleanup(curl);
+    curl_global_cleanup();
+    return -1;
 }
 static void *sync_loop(void *unused) {
     (void)unused;
     int last_result = -2;
     for (;;) {
-        int result = hub_sync_once("http://api.elsworne.example:8080/tickets.gpb",
-                                   "/tmp/gatepost-tickets.gpb");
+        const char *url = hub_sync_tls_files_set() ? "https://api.elsworne.example:8443/tickets.gpb"
+                                                   : "http://api.elsworne.example:8080/tickets.gpb";
+        int result = hub_sync_once(url, "/tmp/gatepost-tickets.gpb", NULL);
         prometheus_sync(result == 0);
         if (result != last_result) {
             gate_log(result == 0 ? "INFO" : "ERROR", "dc_sync", "state=%s",

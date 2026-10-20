@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "../libgate/log.h"
 #include "dc_dns.h"
+#include "sync.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netdb.h>
@@ -72,7 +73,7 @@ static int resolve_dc(struct sockaddr_in **addresses, size_t *count) {
             return -1;
         }
         memcpy(dns.host, host, strlen(host) + 1);
-        memcpy(dns.port, "8080", 5);
+        memcpy(dns.port, hub_sync_tls_files_set() ? "8443" : "8080", 5);
         dns.busy = true;
         pthread_t thread;
         int rc = pthread_create(&thread, NULL, resolve_worker, NULL);

@@ -358,6 +358,26 @@ class HubTLS(unittest.TestCase):
         modes = self.diagnostics('gate_listener')
         self.assertEqual([line['state'] for line in modes], ['plaintext'])
 
+    def test_dc_probe_uses_tls_sync_port(self):
+        for tls, listening_port, expected in ((True, 8443, b'connected'),
+                                              (True, 8080, b'failed'),
+                                              (False, 8080, b'connected')):
+            with self.subTest(tls=tls, listening_port=listening_port):
+                self.logs = b''
+                with socket.socket() as listener:
+                    listener.bind(('127.0.0.1', listening_port))
+                    listener.listen(8)
+                    env = self.environment(tls=tls)
+                    env.update(GATEPOST_DC_PROBE='1', GATEPOST_DC_HOST='127.0.0.1')
+                    try:
+                        self.launch(env)
+                        self.assertTrue(select.select([self.hub.stdout], [], [], 5)[0],
+                                        'hub startup timed out')
+                        self.assertTrue(self.hub.stdout.readline().startswith(b'listening='))
+                        self.wait_for_log(b'event=dc_link state=' + expected, timeout=5)
+                    finally:
+                        self.stop()
+
 
 if __name__ == '__main__':
     unittest.main()

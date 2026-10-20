@@ -109,7 +109,7 @@ services:
         set -e;
         ip route replace default via 203.0.113.2;
         exec python3 /stub/stub.py
-    volumes: ["./stub.py:/stub/stub.py:ro"]
+    volumes: ["./stub.py:/stub/stub.py:ro", "./keys/generated/tls/dc:/etc/gatepost/tls:ro"]
     networks:
       dc_host: {ipv4_address: 203.0.113.10}
 # Not internal: Docker drops forwarded traffic on internal networks, and every router here forwards.

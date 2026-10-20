@@ -6,7 +6,7 @@ docker compose exec -T hub uname -srm > captures/http-sync/kernel.txt
 docker compose exec -T hub rm -f /tmp/http-sync.gpb /tmp/http-sync.gpb.part /tmp/http-sync.gpb.etag
 docker compose exec -T hub sh -c \
     'GATEPOST_HTTP_VERBOSE=1 /src/build/debug/hub-sync \
-     http://api.elsworne.example:8080/tickets.gpb /tmp/http-sync.gpb' \
+     https://api.elsworne.example:8443/tickets.gpb /tmp/http-sync.gpb' \
     > captures/http-sync/sync.txt 2>&1 &
 transfer=$!
 sleep 1

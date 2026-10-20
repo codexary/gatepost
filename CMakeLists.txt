@@ -221,5 +221,5 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 add_test(NAME status_deadline COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_status_deadline.py $<TARGET_FILE:gate-hub>)
-set_tests_properties(gated_tls http_distribution offline_reports protocol_compat status_deadline
+set_tests_properties(gated_tls hub_tls http_distribution offline_reports protocol_compat status_deadline
   PROPERTIES RESOURCE_LOCK status_ports)

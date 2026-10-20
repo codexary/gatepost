@@ -1,32 +1,46 @@
-*   Trying 10.77.30.10:8080...
-* Connected to api.elsworne.example (10.77.30.10) port 8080 (#0)
+*   Trying 10.77.30.10:8443...
+* Connected to api.elsworne.example (10.77.30.10) port 8443 (#0)
+* ALPN: offers h2,http/1.1
+*  CAfile: /etc/gatepost/tls/ca.pem
+*  CApath: none
+* SSL connection using TLSv1.3 / TLS_AES_256_GCM_SHA384
+* ALPN: server did not agree on a protocol. Uses default.
+* Server certificate:
+*  subject: CN=Gatepost TEST ONLY dc
+*  start date: Oct 20 05:30:04 2026 GMT
+*  expire date: Jan 18 05:30:04 2027 GMT
+*  subjectAltName: host "api.elsworne.example" matched cert's "api.elsworne.example"
+*  issuer: CN=Gatepost TEST ONLY Venue Intermediate
+*  SSL certificate verify ok.
+* using HTTP/1.x
 > GET /tickets-chunked.gpb HTTP/1.1
-Host: api.elsworne.example:8080
+Host: api.elsworne.example:8443
 Accept: */*
 
+* old SSL session ID is stale, removing
 < HTTP/1.1 200 OK
 < Server: BaseHTTP/0.6 Python/3.11.2
-< Date: Thu, 06 Aug 2026 04:00:08 GMT
+< Date: Tue, 20 Oct 2026 05:30:10 GMT
 < Content-Type: application/octet-stream
 < ETag: "647e32da0b2757e6ddf4b69b9d51398779cd68de2f657e3a74010bffac1aeff2"
 < Accept-Ranges: bytes
 < Transfer-Encoding: chunked
 < 
 * Connection #0 to host api.elsworne.example left intact
-time=1785988814920108 level=INFO event=dc_sync_attempt attempt=1 offset=0 status=200 curl=0 restart=0
-* Found bundle for host: 0xc8ed59acc780 [serially]
+time=1792474216794089 level=INFO event=dc_sync_attempt attempt=1 offset=0 status=200 curl=0 restart=0
+* Found bundle for host: 0xb043d0764780 [serially]
 * Can not multiplex, even if we wanted to
 * Re-using existing connection #0 with host api.elsworne.example
 > GET /tickets-chunked.gpb HTTP/1.1
-Host: api.elsworne.example:8080
+Host: api.elsworne.example:8443
 Accept: */*
 If-None-Match: "647e32da0b2757e6ddf4b69b9d51398779cd68de2f657e3a74010bffac1aeff2"
 
 < HTTP/1.1 304 Not Modified
 < Server: BaseHTTP/0.6 Python/3.11.2
-< Date: Thu, 06 Aug 2026 04:00:14 GMT
+< Date: Tue, 20 Oct 2026 05:30:16 GMT
 < ETag: "647e32da0b2757e6ddf4b69b9d51398779cd68de2f657e3a74010bffac1aeff2"
 < Content-Length: 0
 < 
 * Connection #0 to host api.elsworne.example left intact
-time=1785988814969744 level=INFO event=dc_sync_conditional status=304 curl=0 new_connections=0
+time=1792474216839703 level=INFO event=dc_sync_conditional status=304 curl=0 new_connections=0

@@ -235,6 +235,9 @@ services:
         iptables -A INPUT -p tcp --dport 8080 -s 10.77.30.2 -j ACCEPT;
         iptables -A INPUT -p tcp --dport 8080 -s 10.77.30.3 -j ACCEPT;
         iptables -A INPUT -p tcp --dport 8080 -j REJECT --reject-with tcp-reset;
+        iptables -A INPUT -p tcp --dport 8443 -s 10.77.30.2 -j ACCEPT;
+        iptables -A INPUT -p tcp --dport 8443 -s 10.77.30.3 -j ACCEPT;
+        iptables -A INPUT -p tcp --dport 8443 -j REJECT --reject-with tcp-reset;
         exec python3 /stub/stub.py
     healthcheck:
       test:
@@ -242,12 +245,17 @@ services:
         - >-
           iptables -C INPUT -p tcp --dport 8080 -s 10.77.30.2 -j ACCEPT &&
           iptables -C INPUT -p tcp --dport 8080 -s 10.77.30.3 -j ACCEPT &&
-          iptables -C INPUT -p tcp --dport 8080 -j REJECT --reject-with tcp-reset
+          iptables -C INPUT -p tcp --dport 8080 -j REJECT --reject-with tcp-reset &&
+          iptables -C INPUT -p tcp --dport 8443 -s 10.77.30.2 -j ACCEPT &&
+          iptables -C INPUT -p tcp --dport 8443 -s 10.77.30.3 -j ACCEPT &&
+          iptables -C INPUT -p tcp --dport 8443 -j REJECT --reject-with tcp-reset &&
+          ss -ltn '( sport = :8080 )' | grep -q ':8080' &&
+          ss -ltn '( sport = :8443 )' | grep -q ':8443'
       interval: 1s
       timeout: 1s
       retries: 30
     working_dir: /data
-    volumes: ["./stub.py:/stub/stub.py:ro"]
+    volumes: ["./stub.py:/stub/stub.py:ro", "./keys/generated/tls/dc2:/etc/gatepost/tls:ro"]
     networks:
       datacentre: {ipv4_address: 10.77.30.11}
   dc:
@@ -262,6 +270,9 @@ services:
         iptables -A INPUT -p tcp --dport 8080 -s 10.77.30.2 -j ACCEPT;
         iptables -A INPUT -p tcp --dport 8080 -s 10.77.30.3 -j ACCEPT;
         iptables -A INPUT -p tcp --dport 8080 -j REJECT --reject-with tcp-reset;
+        iptables -A INPUT -p tcp --dport 8443 -s 10.77.30.2 -j ACCEPT;
+        iptables -A INPUT -p tcp --dport 8443 -s 10.77.30.3 -j ACCEPT;
+        iptables -A INPUT -p tcp --dport 8443 -j REJECT --reject-with tcp-reset;
         exec python3 /stub/stub.py
     healthcheck:
       test:
@@ -269,12 +280,17 @@ services:
         - >-
           iptables -C INPUT -p tcp --dport 8080 -s 10.77.30.2 -j ACCEPT &&
           iptables -C INPUT -p tcp --dport 8080 -s 10.77.30.3 -j ACCEPT &&
-          iptables -C INPUT -p tcp --dport 8080 -j REJECT --reject-with tcp-reset
+          iptables -C INPUT -p tcp --dport 8080 -j REJECT --reject-with tcp-reset &&
+          iptables -C INPUT -p tcp --dport 8443 -s 10.77.30.2 -j ACCEPT &&
+          iptables -C INPUT -p tcp --dport 8443 -s 10.77.30.3 -j ACCEPT &&
+          iptables -C INPUT -p tcp --dport 8443 -j REJECT --reject-with tcp-reset &&
+          ss -ltn '( sport = :8080 )' | grep -q ':8080' &&
+          ss -ltn '( sport = :8443 )' | grep -q ':8443'
       interval: 1s
       timeout: 1s
       retries: 30
     working_dir: /data
-    volumes: ["./stub.py:/stub/stub.py:ro"]
+    volumes: ["./stub.py:/stub/stub.py:ro", "./keys/generated/tls/dc:/etc/gatepost/tls:ro"]
     networks:
       datacentre: {ipv4_address: 10.77.30.10}
 networks:

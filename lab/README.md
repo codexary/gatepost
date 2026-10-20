@@ -39,7 +39,7 @@ Run `sh lab/status-stall.sh` to stall gate2's ticket download over TLS on port 8
 flowchart LR
   gate1[gate1 10.77.10.11] --> router[router 10.77.10.2 / 10.77.20.2] --> hub[hub 10.77.20.10:7000]
   gate2[gate2 10.77.10.12] --> router
-  router --> dc[datacentre 10.77.30.10:8080]
+  router --> dc[datacentre 10.77.30.10:8080/8443]
   hub --> backup[backup-router 10.77.20.3 / 10.77.30.3] --> dc
 ```
 
@@ -70,7 +70,8 @@ With the lab running, `sh lab/uplink-reset.sh` opens a connection and receives 3
 ## Provider routing lab
 
 `lab/bgp.yaml` is a separate YAML Compose project, `gatepost-bgp`; the main
-`lab/compose.yaml` does not load it. With `gatepost-venue:local` already built (use
+`lab/compose.yaml` does not load it. Run `sh lab/keys.sh` so its API stub can
+load the data-centre certificate. With `gatepost-venue:local` already built (use
 `./scripts/dev.sh build-image`, then `docker compose -f lab/compose.yaml build hub`
 if needed), start it from the repository root:
 
@@ -139,7 +140,7 @@ The lab uses [hub.conf](hub.conf). For a deployment, copy [config/hub.conf.examp
 
 ## HTTP ticket distribution
 
-The data-centre stub exposes a binary list with `ETag` and byte ranges. The hub resumes a partial transfer using its saved ETag, checks the `Content-Range` start against the part-file length, verifies the full SHA-256 digest against the ETag, and only then renames the file into place. Run `sh lab/http-sync-cut.sh`, `sh lab/http-sync-verify.sh`, and `sh lab/http-sync-chunked.sh` in the venue lab.
+The data-centre stub serves a binary list with `ETag` and byte ranges on plaintext port 8080 and TLS 1.3 port 8443. Both ports use the same source-address allowlist; 8443 also requires the hub's CA-signed device certificate with the `hub01` URI identity. With device TLS configured, the hub syncs from `https://api.elsworne.example:8443/tickets.gpb` using that certificate and verifies the API name; without it, the hub uses HTTP on 8080. The hub resumes a partial transfer using its saved ETag, checks the `Content-Range` start against the part-file length, verifies the full SHA-256 digest against the ETag, and only then renames the file into place. Run `sh lab/http-sync-cut.sh`, `sh lab/http-sync-verify.sh`, and `sh lab/http-sync-chunked.sh` in the venue lab; the cut and chunked drills use TLS.
 
 Without device TLS, the hub's C HTTP listener on port 8081 serves `/status`, `/metrics` and `/tickets`. With device TLS configured, port 8081 serves `/status` and `/metrics` but answers `GET /tickets` with 404; port 8444 serves the list and the other paths over TLS to venue CA-signed gate certificates. `GATEPOST_STATUS_HOSTS` is a comma-separated list of accepted Host values; the default includes the venue name and local loopback addresses. `/tickets` supports `ETag`, `If-None-Match` with 304, and single open-ended byte ranges. Gates fetch the list on startup and every 20 seconds, install it with `fsync` and `rename`, and carry used-ticket state across a reload. Right after the lab starts, the hub may not be answering yet, so a gate's first fetch can time out and log `event=ticket_fetch state=failed`; the next fetch, 20 seconds later, succeeds and logs `state=recovered`. Run `sh lab/http-status.sh` for request validation. The lab's gates use `--hub 10.77.20.10:7000`, so `lab/compose.yaml` adds `10.77.20.10:8081` to the hub's `GATEPOST_STATUS_HOSTS` next to the default names. After the lab starts, run `sh lab/http-sync-install.sh`: it reads the served ETag from gate1 over TLS on port 8444, waits until both gates hold that ETag, and fails if either does not.
 
