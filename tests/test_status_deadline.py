@@ -11,7 +11,9 @@ then reads the whole list must still get all of it: the deadlines must not cut a
 import os
 from pathlib import Path
 import re
+import select
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -37,6 +39,7 @@ def status_reply(timeout):
 
 def small_window_client():
     peer = socket.socket()
+    peer.settimeout(15)
     peer.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
     peer.connect(('127.0.0.1', 8081))
     return peer
@@ -62,12 +65,14 @@ with tempfile.TemporaryDirectory() as directory:
     environment = os.environ.copy()
     environment['GATEPOST_STATUS'] = '1'
     with socket.socket() as reserved:
+        reserved.settimeout(5)
         reserved.bind(('127.0.0.1', 0))
         port = reserved.getsockname()[1]
     hub = subprocess.Popen([HUB, str(tickets), str(port), 'pool'], env=environment,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     failures = []
     try:
+        assert select.select([hub.stdout], [], [], 5)[0], 'hub startup timed out'
         assert hub.stdout.readline().startswith(b'listening=')
         for _ in range(100):
             line, _ = status_reply(1)
@@ -76,7 +81,7 @@ with tempfile.TemporaryDirectory() as directory:
             time.sleep(.05)
         assert line == 'HTTP/1.1 200 OK', line
 
-        silent = socket.create_connection(('127.0.0.1', 8081))
+        silent = socket.create_connection(('127.0.0.1', 8081), timeout=15)
         time.sleep(.2)
         line, waited = status_reply(5)
         print(f'silent_client status={line} waited_s={waited:.1f}')
@@ -96,6 +101,7 @@ with tempfile.TemporaryDirectory() as directory:
         stalled.close()
 
         slow = socket.socket()
+        slow.settimeout(15)
         # A fixed buffer keeps the window, and so what each round can take, the same on every kernel.
         slow.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 131072)
         slow.connect(('127.0.0.1', 8081))
@@ -135,3 +141,160 @@ with tempfile.TemporaryDirectory() as directory:
     if len(held) != 3 or not 9.5 <= held[-1] / 1000 <= 10.5:
         failures.append(f'expected 3 status_client timeouts, the last at 10 s, saw {held}')
     assert not failures, failures
+
+
+def tls_context(certs, device='gate1'):
+    context = ssl.create_default_context(ssl.Purpose.SERVER_AUTH,
+                                         cafile=str(certs / 'hub/ca.pem'))
+    if device:
+        context.load_cert_chain(str(certs / device / 'chain.pem'),
+                                str(certs / device / 'key.pem'))
+    return context
+
+
+def tls_client(context, timeout=15, window=None):
+    peer = socket.socket()
+    peer.settimeout(timeout)
+    if window:
+        peer.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, window)
+    peer.connect(('127.0.0.1', 8444))
+    try:
+        return context.wrap_socket(peer, server_hostname='hub.venue.lan')
+    except BaseException:
+        peer.close()
+        raise
+
+
+def tls_request(context, request, timeout=15):
+    with tls_client(context, timeout) as peer:
+        peer.sendall(request)
+        response = bytearray()
+        while block := peer.recv(1 << 20):
+            response.extend(block)
+    return bytes(response).partition(b'\r\n\r\n')
+
+
+def tls_status(context, timeout):
+    started = time.monotonic()
+    try:
+        head, _, _ = tls_request(context, STATUS, timeout)
+    except (socket.timeout, TimeoutError):
+        return None, time.monotonic() - started
+    return head.split(b'\r\n')[0].decode(), time.monotonic() - started
+
+
+def read_slowly_tls(peer, stop):
+    peer.settimeout(.1)
+    while not stop.wait(1.5):
+        taken = 0
+        while taken < 1 << 20:
+            try:
+                block = peer.recv(65536)
+                if not block:
+                    return
+                taken += len(block)
+            except socket.timeout:
+                break
+            except (OSError, ssl.SSLError):
+                return
+
+
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    certs = root / 'certs'
+    subprocess.run(['sh', str(Path(__file__).resolve().parents[1] / 'lab/device-certs.sh'),
+                    str(certs)], check=True, capture_output=True)
+    tickets = root / 'tickets.txt'
+    tickets.write_text(''.join(f'GP-{number:012d}\n' for number in range(1, 1_000_001)))
+    environment = {name: value for name, value in os.environ.items()
+                   if not name.startswith('GATEPOST_')}
+    environment.update(GATEPOST_STATUS='1', GATEPOST_STATUS_HOSTS='10.77.20.10:8444',
+                       GATEPOST_TLS_CA=str(certs / 'hub/ca.pem'),
+                       GATEPOST_TLS_CERT=str(certs / 'hub/chain.pem'),
+                       GATEPOST_TLS_KEY=str(certs / 'hub/key.pem'))
+    with socket.socket() as reserved:
+        reserved.settimeout(5)
+        reserved.bind(('127.0.0.1', 0))
+        port = reserved.getsockname()[1]
+    hub = subprocess.Popen([HUB, str(tickets), str(port), 'pool'], env=environment,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    gate = tls_context(certs)
+    try:
+        assert select.select([hub.stdout], [], [], 5)[0], 'TLS hub startup timed out'
+        assert hub.stdout.readline().startswith(b'listening=')
+        for _ in range(100):
+            try:
+                line, _ = tls_status(gate, 1)
+            except (ConnectionRefusedError, OSError):
+                line = None
+            if line:
+                break
+            time.sleep(.05)
+        assert line == 'HTTP/1.1 200 OK', line
+
+        head, _, body = tls_request(gate, TICKETS)
+        assert head.startswith(b'HTTP/1.1 200 OK') and body == tickets.read_bytes()
+        etag = re.search(rb'ETag: ("[a-f0-9]+")', head).group(1)
+        head, _, body = tls_request(gate, b'GET /metrics HTTP/1.1\r\n'
+                                          b'Host: hub.venue.lan:8444\r\n\r\n')
+        assert head.startswith(b'HTTP/1.1 200 OK') and b'gatepost_' in body
+        head, _, body = tls_request(gate, TICKETS[:-4] + b'\r\nIf-None-Match: ' + etag + b'\r\n\r\n')
+        assert head.startswith(b'HTTP/1.1 304 Not Modified') and not body
+        head, _, body = tls_request(gate, TICKETS[:-4] + b'\r\nRange: bytes=10-\r\n\r\n')
+        assert head.startswith(b'HTTP/1.1 206 Partial Content') and body == tickets.read_bytes()[10:]
+        head, _, _ = tls_request(gate, b'GET /tickets HTTP/1.1\r\n'
+                                      b'Host: 10.77.20.10:8444\r\n\r\n')
+        assert head.startswith(b'HTTP/1.1 400 Bad Request')
+
+        silent = socket.create_connection(('127.0.0.1', 8444), timeout=15)
+        time.sleep(.2)
+        line, waited = tls_status(gate, 5)
+        print(f'tls_silent_client status={line} waited_s={waited:.1f}')
+        assert line == 'HTTP/1.1 200 OK' and waited <= 3
+        silent.close()
+
+        stalled = tls_client(gate, window=4096)
+        stalled.sendall(TICKETS)
+        time.sleep(.5)
+        line, waited = tls_status(gate, 12)
+        print(f'tls_stalled_reader status={line} waited_s={waited:.1f}')
+        # Once reading stops, buffer sizes determine how long the kernel still takes bytes.
+        # Only require the listener to recover before the connection deadline.
+        assert line == 'HTTP/1.1 200 OK' and waited < 9
+        stalled.close()
+
+        slow = tls_client(gate, window=262144)
+        slow.sendall(TICKETS)
+        stop = threading.Event()
+        reader = threading.Thread(target=read_slowly_tls, args=(slow, stop))
+        reader.start()
+        time.sleep(.5)
+        line, waited = tls_status(gate, 15)
+        print(f'tls_slow_reader status={line} waited_s={waited:.1f}')
+        assert line == 'HTTP/1.1 200 OK' and 8 <= waited <= 11
+        stop.set()
+        reader.join(timeout=2)
+        slow.close()
+
+        for device in (None, 'dc'):
+            try:
+                with tls_client(tls_context(certs, device), timeout=5) as peer:
+                    peer.sendall(TICKETS)
+                    reply = peer.recv(64)
+            except (OSError, ssl.SSLError):
+                reply = b''
+            assert not reply.startswith(b'HTTP/'), (device, reply)
+    finally:
+        hub.terminate()
+        _, log = hub.communicate(timeout=5)
+    held = [int(ms) for ms in re.findall(rb'event=status_client state=timeout .*held_ms=(\d+)', log)]
+    failed = re.findall(rb'level=WARN event=status_client state=handshake_failed peer=[^\s]+', log)
+    listener = re.findall(rb'level=INFO event=ticket_listener port=8444 state=tls', log)
+    print(f'tls_timeout_events={len(held)} tls_held_s=' +
+          ','.join(f'{ms / 1000:.1f}' for ms in held) +
+          f' tls_handshake_failures={len(failed)}')
+    assert (len(held) == 3 and held[0] <= 3000 and held[1] < 9000 and
+            9500 <= held[2] <= 10500), held
+    # The silent client timed out before its handshake: that is a timeout, not a refusal.
+    assert len(failed) == 2, failed
+    assert len(listener) == 1, listener

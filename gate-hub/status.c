@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "log.h"
 #include "prometheus.h"
+#include "tls.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <openssl/evp.h>
@@ -21,15 +22,19 @@
 
 enum { STATUS_STEP_MS = 2000, STATUS_CONNECTION_MS = 10000 };
 static const char *ticket_path;
-/* The status thread serves one connection at a time; this is that connection's deadline. */
+/* Each status thread serves one connection at a time; this is its connection's deadline. */
 static _Thread_local long long connection_deadline_ms;
 static _Thread_local bool connection_timed_out;
+static _Thread_local bool connection_tls_fatal;
+static _Thread_local bool connection_reply_complete;
 static long long now_ms(void) {
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
     return (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
-/* Before every recv and send: wait at most one step, and never past the connection deadline. */
+/* A step is two seconds without a byte taken or delivered by the kernel. A partial
+ * write is progress, so the next call restarts the step. The whole connection,
+ * including a TLS handshake or a client trickling bytes, is capped at ten seconds. */
 static int arm_deadline(int fd) {
     long long remaining = connection_deadline_ms - now_ms();
     if (remaining <= 0) {
@@ -49,6 +54,25 @@ static bool timed_out(void) {
     if (errno == EAGAIN || errno == EWOULDBLOCK)
         connection_timed_out = true;
     return connection_timed_out;
+}
+/* Re-arm before every TLS BIO read or write, including during the handshake. */
+static long deadline_io(BIO *bio, int operation, const char *argp, size_t length, int argi,
+                        long argl, int ret, size_t *processed) {
+    (void)argp;
+    (void)length;
+    (void)argi;
+    (void)argl;
+    (void)processed;
+    if (operation == BIO_CB_READ || operation == BIO_CB_WRITE) {
+        errno = 0;
+        if (arm_deadline(BIO_get_fd(bio, NULL)) != 0)
+            return -1;
+    }
+    if ((operation == (BIO_CB_READ | BIO_CB_RETURN) ||
+         operation == (BIO_CB_WRITE | BIO_CB_RETURN)) &&
+        ret <= 0)
+        (void)timed_out();
+    return ret;
 }
 static atomic_uint legacy_connections;
 static atomic_uint offline_duplicates;
@@ -77,15 +101,25 @@ static bool host_allowed(const char *value) {
     }
     return false;
 }
-static int write_full(int fd, const void *data, size_t length) {
+static int write_full(int fd, SSL *tls, const void *data, size_t length) {
     const char *cursor = data;
     while (length) {
         if (arm_deadline(fd) != 0)
             return -1;
-        ssize_t count = send(fd, cursor, length, MSG_NOSIGNAL);
-        if (count < 0 && errno == EINTR)
+        ssize_t count =
+            tls ? SSL_write(tls, cursor, (int)length) : send(fd, cursor, length, MSG_NOSIGNAL);
+        if (tls && count <= 0) {
+            int error = SSL_get_error(tls, (int)count);
+            bool expired = timed_out();
+            if (!expired && (error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE))
+                continue;
+            if (!expired && error != SSL_ERROR_ZERO_RETURN)
+                connection_tls_fatal = true;
+            return -1;
+        }
+        if (!tls && count < 0 && errno == EINTR)
             continue;
-        if (count < 0)
+        if (!tls && count < 0)
             (void)timed_out();
         if (count <= 0)
             return -1;
@@ -94,7 +128,7 @@ static int write_full(int fd, const void *data, size_t length) {
     }
     return 0;
 }
-static int send_reply(int fd, const char *status, const char *type, const char *extra,
+static int send_reply(int fd, SSL *tls, const char *status, const char *type, const char *extra,
                       const void *body, size_t length) {
     char header[512], date[80];
     time_t now = time(NULL);
@@ -106,10 +140,14 @@ static int send_reply(int fd, const char *status, const char *type, const char *
                      "HTTP/1.1 %s\r\nDate: %s\r\nContent-Type: %s\r\nContent-Length: "
                      "%zu\r\n%sConnection: close\r\n\r\n",
                      status, date, type, length, extra);
-    return n > 0 && (size_t)n < sizeof header && write_full(fd, header, (size_t)n) == 0 &&
-                   (!length || write_full(fd, body, length) == 0)
-               ? 0
-               : -1;
+    int result = n > 0 && (size_t)n < sizeof header &&
+                         write_full(fd, tls, header, (size_t)n) == 0 &&
+                         (!length || write_full(fd, tls, body, length) == 0)
+                     ? 0
+                     : -1;
+    if (result == 0)
+        connection_reply_complete = true;
+    return result;
 }
 static int file_etag(FILE *file, char etag[68]) {
     EVP_MD_CTX *hash = EVP_MD_CTX_new();
@@ -140,10 +178,10 @@ static int file_etag(FILE *file, char etag[68]) {
     etag[66] = 0;
     return 0;
 }
-static void serve_tickets(int fd, const char *matching, const char *range) {
+static void serve_tickets(int fd, SSL *tls, const char *matching, const char *range) {
     FILE *file = fopen(ticket_path, "rb");
     if (!file) {
-        (void)send_reply(fd, "503 Service Unavailable", "text/plain", "", "unavailable\n", 12);
+        (void)send_reply(fd, tls, "503 Service Unavailable", "text/plain", "", "unavailable\n", 12);
         prometheus_http("tickets", 503);
         return;
     }
@@ -156,7 +194,7 @@ static void serve_tickets(int fd, const char *matching, const char *range) {
     }
     if (matching && strcmp(matching, etag) == 0) {
         snprintf(extra, sizeof extra, "ETag: %s\r\nAccept-Ranges: bytes\r\n", etag);
-        (void)send_reply(fd, "304 Not Modified", "application/octet-stream", extra, NULL, 0);
+        (void)send_reply(fd, tls, "304 Not Modified", "application/octet-stream", extra, NULL, 0);
         prometheus_http("tickets", 304);
         fclose(file);
         return;
@@ -166,14 +204,14 @@ static void serve_tickets(int fd, const char *matching, const char *range) {
         long long requested = -1;
         char tail;
         if (sscanf(range, "bytes=%lld-%c", &requested, &tail) != 1 || requested < 0) {
-            (void)send_reply(fd, "400 Bad Request", "text/plain", "", "bad range\n", 10);
+            (void)send_reply(fd, tls, "400 Bad Request", "text/plain", "", "bad range\n", 10);
             prometheus_http("tickets", 400);
             fclose(file);
             return;
         }
         if (requested >= st.st_size) {
             snprintf(extra, sizeof extra, "Content-Range: bytes */%lld\r\n", (long long)st.st_size);
-            (void)send_reply(fd, "416 Range Not Satisfiable", "text/plain", extra, NULL, 0);
+            (void)send_reply(fd, tls, "416 Range Not Satisfiable", "text/plain", extra, NULL, 0);
             prometheus_http("tickets", 416);
             fclose(file);
             return;
@@ -204,7 +242,7 @@ static void serve_tickets(int fd, const char *matching, const char *range) {
         "HTTP/1.1 %s\r\nDate: %s\r\nContent-Type: application/octet-stream\r\nContent-Length: "
         "%lld\r\n%sConnection: close\r\n\r\n",
         range ? "206 Partial Content" : "200 OK", date, (long long)(st.st_size - start), extra);
-    if (n <= 0 || (size_t)n >= sizeof header || write_full(fd, header, (size_t)n) != 0 ||
+    if (n <= 0 || (size_t)n >= sizeof header || write_full(fd, tls, header, (size_t)n) != 0 ||
         fseeko(file, start, SEEK_SET) != 0) {
         fclose(file);
         return;
@@ -212,8 +250,10 @@ static void serve_tickets(int fd, const char *matching, const char *range) {
     char block[8192];
     size_t count;
     while ((count = fread(block, 1, sizeof block, file)) > 0)
-        if (write_full(fd, block, count) != 0)
+        if (write_full(fd, tls, block, count) != 0)
             break;
+    if (count == 0 && !ferror(file))
+        connection_reply_complete = true;
     prometheus_http("tickets", range ? 206 : 200);
     fclose(file);
 }
@@ -232,9 +272,9 @@ static bool metrics_peer_allowed(int fd) {
     return inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof ip) &&
            strncmp(ip, prefix, strlen(prefix)) == 0;
 }
-static void serve_metrics(int fd) {
+static void serve_metrics(int fd, SSL *tls) {
     if (!metrics_peer_allowed(fd)) {
-        (void)send_reply(fd, "403 Forbidden", "text/plain", "", "forbidden\n", 10);
+        (void)send_reply(fd, tls, "403 Forbidden", "text/plain", "", "forbidden\n", 10);
         return;
     }
     FILE *file = fopen(ticket_path, "rb");
@@ -243,7 +283,7 @@ static void serve_metrics(int fd) {
     if (!file || fstat(fileno(file), &st) != 0 || file_etag(file, version) != 0) {
         if (file)
             fclose(file);
-        (void)send_reply(fd, "503 Service Unavailable", "text/plain", "", "unavailable\n", 12);
+        (void)send_reply(fd, tls, "503 Service Unavailable", "text/plain", "", "unavailable\n", 12);
         return;
     }
     fclose(file);
@@ -253,21 +293,31 @@ static void serve_metrics(int fd) {
     char *body = NULL;
     size_t length = 0;
     if (prometheus_render(version + 1, age, &body, &length) == 0) {
-        (void)send_reply(fd, "200 OK", "text/plain; version=0.0.4; charset=utf-8", "", body,
+        (void)send_reply(fd, tls, "200 OK", "text/plain; version=0.0.4; charset=utf-8", "", body,
                          length);
         free(body);
     }
 }
-static void serve_status(int fd) {
+static void serve_status(int fd, SSL *tls) {
     char request[2048] = {0};
     size_t used = 0;
     while (used + 1 < sizeof request) {
         if (arm_deadline(fd) != 0)
             return;
-        ssize_t n = recv(fd, request + used, sizeof request - used - 1, 0);
-        if (n < 0 && errno == EINTR)
+        ssize_t n = tls ? SSL_read(tls, request + used, (int)(sizeof request - used - 1))
+                        : recv(fd, request + used, sizeof request - used - 1, 0);
+        if (tls && n <= 0) {
+            int error = SSL_get_error(tls, (int)n);
+            bool expired = timed_out();
+            if (!expired && (error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE))
+                continue;
+            if (!expired && error != SSL_ERROR_ZERO_RETURN)
+                connection_tls_fatal = true;
+            return;
+        }
+        if (!tls && n < 0 && errno == EINTR)
             continue;
-        if (n < 0)
+        if (!tls && n < 0)
             (void)timed_out();
         if (n <= 0)
             return;
@@ -295,7 +345,9 @@ static void serve_status(int fd) {
             while (*value == ' ' || *value == '\t')
                 ++value;
             ++hosts;
-            valid_host = host_allowed(value);
+            valid_host = tls ? (strcmp(value, "hub.venue.lan") == 0 ||
+                                strcmp(value, "hub.venue.lan:8444") == 0)
+                             : host_allowed(value);
         } else if (strncasecmp(p, "If-None-Match:", 14) == 0) {
             matching = p + 14;
             while (*matching == ' ')
@@ -308,10 +360,10 @@ static void serve_status(int fd) {
         p = end + 2;
     }
     if (hosts != 1 || !valid_host) {
-        (void)send_reply(fd, "400 Bad Request", "text/plain", "", "bad request\n", 12);
+        (void)send_reply(fd, tls, "400 Bad Request", "text/plain", "", "bad request\n", 12);
         prometheus_http("other", 400);
     } else if (strcmp(request, "GET /metrics HTTP/1.1") == 0)
-        serve_metrics(fd);
+        serve_metrics(fd, tls);
     else if (strcmp(request, "GET /status HTTP/1.1") == 0) {
         char body[128];
         int n =
@@ -319,42 +371,52 @@ static void serve_status(int fd) {
                      "{\"status\":\"ok\",\"legacy_connections\":%u,\"offline_duplicates\":%u}\n",
                      atomic_load(&legacy_connections), atomic_load(&offline_duplicates));
         if (n > 0 && (size_t)n < sizeof body)
-            (void)send_reply(fd, "200 OK", "application/json", "", body, (size_t)n);
+            (void)send_reply(fd, tls, "200 OK", "application/json", "", body, (size_t)n);
         prometheus_http("health", 200);
     } else if (strcmp(request, "GET /tickets HTTP/1.1") == 0)
-        serve_tickets(fd, matching, range);
+        serve_tickets(fd, tls, matching, range);
     else if (strncmp(request, "GET ", 4) == 0) {
-        (void)send_reply(fd, "404 Not Found", "text/plain", "", "not found\n", 10);
+        (void)send_reply(fd, tls, "404 Not Found", "text/plain", "", "not found\n", 10);
         prometheus_http("other", 404);
     } else {
-        (void)send_reply(fd, "405 Method Not Allowed", "text/plain", "", "method not allowed\n",
-                         19);
+        (void)send_reply(fd, tls, "405 Method Not Allowed", "text/plain", "",
+                         "method not allowed\n", 19);
         prometheus_http("other", 405);
     }
 }
-static void *status_loop(void *unused) {
-    (void)unused;
+typedef struct {
+    SSL_CTX *context;
+    unsigned short port;
+} status_listener;
+static status_listener plain_listener = {.port = 8081};
+static status_listener tls_listener = {.port = 8444};
+
+static void *status_loop(void *argument) {
+    status_listener *settings = argument;
+    SSL_CTX *context = settings->context;
     int listener = socket(AF_INET, SOCK_STREAM, 0);
     if (listener < 0)
-        return NULL;
+        goto done;
     int reuse = 1;
     if (setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof reuse) != 0) {
         close(listener);
-        return NULL;
+        goto done;
     }
-    struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons(8081)};
+    struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons(settings->port)};
     const char *bind_ip = getenv("GATEPOST_STATUS_BIND");
     if (bind_ip && inet_pton(AF_INET, bind_ip, &address.sin_addr) != 1) {
         close(listener);
-        return NULL;
+        goto done;
     }
     if (!bind_ip)
         address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (bind(listener, (struct sockaddr *)&address, sizeof address) != 0 ||
         listen(listener, 16) != 0) {
         close(listener);
-        return NULL;
+        goto done;
     }
+    if (context)
+        gate_log("INFO", "ticket_listener", "port=8444 state=tls");
     for (;;) {
         int fd = accept(listener, NULL, NULL);
         if (fd < 0) {
@@ -365,8 +427,28 @@ static void *status_loop(void *unused) {
         long long started = now_ms();
         connection_deadline_ms = started + STATUS_CONNECTION_MS;
         connection_timed_out = false;
-        serve_status(fd);
-        if (connection_timed_out) {
+        connection_tls_fatal = false;
+        connection_reply_complete = false;
+        char gate_id[64];
+        SSL *tls = context ? hub_tls_accept(context, fd, gate_id, deadline_io, 0) : NULL;
+        if (context && !tls) {
+            struct sockaddr_in peer = {0};
+            socklen_t length = sizeof peer;
+            char address[INET_ADDRSTRLEN] = "unknown";
+            if (getpeername(fd, (struct sockaddr *)&peer, &length) == 0)
+                (void)inet_ntop(AF_INET, &peer.sin_addr, address, sizeof address);
+            /* A handshake that ran out of time is logged once below, as a timeout. */
+            if (!connection_timed_out)
+                gate_log("WARN", "status_client", "state=handshake_failed peer=%s", address);
+        } else {
+            serve_status(fd, tls);
+        }
+        bool timed_out_before_close = connection_timed_out;
+        if (tls && connection_reply_complete && !timed_out_before_close && !connection_tls_fatal) {
+            /* A failed close_notify cannot turn a complete reply into a timeout. */
+            (void)SSL_shutdown(tls);
+        }
+        if (timed_out_before_close) {
             struct sockaddr_in peer = {0};
             socklen_t length = sizeof peer;
             char address[INET_ADDRSTRLEN] = "unknown";
@@ -375,18 +457,23 @@ static void *status_loop(void *unused) {
             gate_log("WARN", "status_client", "state=timeout peer=%s held_ms=%lld", address,
                      now_ms() - started);
         }
+        SSL_free(tls);
         if (close(fd) != 0)
             gate_log_errno("status_close");
     }
     if (close(listener) != 0)
         gate_log_errno("status_listener_close");
+done:
+    SSL_CTX_free(context);
     return NULL;
 }
-int status_start(const char *path) {
-    ticket_path = path;
+static int start_listener(status_listener *settings) {
+    if (settings->context && SSL_CTX_up_ref(settings->context) != 1)
+        return -1;
     pthread_t thread;
-    int rc = pthread_create(&thread, NULL, status_loop, NULL);
+    int rc = pthread_create(&thread, NULL, status_loop, settings);
     if (rc) {
+        SSL_CTX_free(settings->context);
         errno = rc;
         return -1;
     }
@@ -394,6 +481,17 @@ int status_start(const char *path) {
     if (rc) {
         errno = rc;
         return -1;
+    }
+    return 0;
+}
+int status_start(const char *path, SSL_CTX *context) {
+    ticket_path = path;
+    if (start_listener(&plain_listener) != 0)
+        return -1;
+    if (context) {
+        tls_listener.context = context;
+        if (start_listener(&tls_listener) != 0)
+            return -1;
     }
     return 0;
 }

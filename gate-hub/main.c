@@ -678,7 +678,7 @@ static void serve_binary(hub *owner, int fd, SSL *tls, const char *peer_gate) {
 static void serve(hub *owner, int fd) {
     if (owner->tls_context) {
         char peer_gate[64];
-        SSL *tls = hub_tls_accept(owner->tls_context, fd, peer_gate);
+        SSL *tls = hub_tls_accept(owner->tls_context, fd, peer_gate, NULL, 1);
         if (tls)
             serve_binary(owner, fd, tls, peer_gate);
         else
@@ -791,7 +791,7 @@ static void *pool_worker(void *argument) {
 }
 
 int dc_probe_start(void);
-int status_start(const char *path);
+int status_start(const char *path, SSL_CTX *context);
 int hub_sync_start(void);
 void status_set_duplicates(unsigned count);
 
@@ -851,7 +851,7 @@ int main(int argc, char **argv) {
         gate_log_errno("gate_watch_start");
         goto finish;
     }
-    if (getenv("GATEPOST_STATUS") && status_start(argv[1]) != 0) {
+    if (getenv("GATEPOST_STATUS") && status_start(argv[1], owner.tls_context) != 0) {
         gate_log_errno("status_start");
         goto finish;
     }

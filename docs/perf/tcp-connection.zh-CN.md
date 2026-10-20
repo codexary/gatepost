@@ -6,7 +6,7 @@
 
 ## 下载途中消失的闸机
 
-`lab/status-stall.sh` 在 hub 上发布一份 20 万张票的票单，让 gate2 用 64 KiB 的接收缓冲开始下载，然后用 `iptables` 把 gate2 在这条连接上的收发都丢掉，就像断电一样。之后每五秒在 hub 本机上问一次 `/status`；结束时打印 hub 的发送队列，以及切断以来 gate1 的 `ticket_fetch` 日志和 hub 的 `status_client` 日志。hub 给每条状态连接的每次读写两秒、整条连接十秒（ADR 0015），所以切断后大约两秒内，监听端口就会重新回应。`WATCH=<秒数>` 设定观察多久，默认 30 秒。
+`lab/status-stall.sh` 在 hub 上发布一份 20 万张票的票单，让 gate2 用 64 KiB 的接收缓冲开始下载，然后用 `iptables` 把 gate2 在这条连接上的收发都丢掉，就像断电一样。之后每五秒在 hub 本机上问一次 `/status`；结束时打印 hub 的发送队列，以及切断以来 gate1 的 `ticket_fetch` 日志和 hub 的 `status_client` 日志。hub 的状态连接在一次读写中连续两秒没有任何字节进展时会被切断，整条连接最多十秒（ADR 0015），所以切断后大约两秒内，监听端口就会重新回应。`WATCH=<秒数>` 设定观察多久，默认 30 秒。
 
 ## 重启与 TIME_WAIT
 

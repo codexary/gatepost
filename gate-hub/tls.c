@@ -129,11 +129,15 @@ finish:
     return reason;
 }
 
-SSL *hub_tls_accept(SSL_CTX *context, int fd, char gate_id[64]) {
+SSL *hub_tls_accept(SSL_CTX *context, int fd, char gate_id[64], BIO_callback_fn_ex callback,
+                    int log_failure) {
     SSL *tls = SSL_new(context);
     X509 *cert = NULL;
-    if (!tls || SSL_set_fd(tls, fd) != 1 || SSL_accept(tls) != 1 ||
-        SSL_get_verify_result(tls) != X509_V_OK)
+    if (!tls || SSL_set_fd(tls, fd) != 1)
+        goto fail;
+    if (callback)
+        BIO_set_callback_ex(SSL_get_rbio(tls), callback);
+    if (SSL_accept(tls) != 1 || SSL_get_verify_result(tls) != X509_V_OK)
         goto fail;
     cert = SSL_get1_peer_certificate(tls);
     if (!cert || certificate_gate_id(cert, gate_id) != 0)
@@ -144,7 +148,8 @@ fail:
     X509_free(cert);
     SSL_free(tls);
     ERR_clear_error();
-    gate_log("WARN", "tls_handshake", "state=failed");
+    if (log_failure)
+        gate_log("WARN", "tls_handshake", "state=failed");
     return NULL;
 }
 

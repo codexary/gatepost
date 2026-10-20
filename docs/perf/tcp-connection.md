@@ -6,7 +6,7 @@ The raw captures in `lab/captures/tcp-network/` were recorded in an Ubuntu 24.04
 
 ## A gate that vanishes during a download
 
-`lab/status-stall.sh` publishes a 200,000-ticket list on the hub and lets gate2 start downloading it with a 64 KiB receive buffer. Then it drops gate2's packets on that connection in both directions with `iptables`, as a power loss would. Every five seconds it asks the hub's `/status` from the hub itself; at the end it prints the hub's send queue and the `ticket_fetch` lines of gate1 and the `status_client` lines of the hub since the cut. The hub gives every status connection two seconds for each read or write and ten seconds in all (ADR 0015), so the listener answers again within about two seconds of the cut. `WATCH=<seconds>` sets how long the drill watches; the default is 30.
+`lab/status-stall.sh` publishes a 200,000-ticket list on the hub and lets gate2 start downloading it with a 64 KiB receive buffer. Then it drops gate2's packets on that connection in both directions with `iptables`, as a power loss would. Every five seconds it asks the hub's `/status` from the hub itself; at the end it prints the hub's send queue and the `ticket_fetch` lines of gate1 and the `status_client` lines of the hub since the cut. The hub cuts a status connection after two seconds without any byte of progress on a read or write, and after ten seconds in all (ADR 0015), so the listener answers again within about two seconds of the cut. `WATCH=<seconds>` sets how long the drill watches; the default is 30.
 
 ## Restart and TIME_WAIT
 
