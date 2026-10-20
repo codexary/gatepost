@@ -174,6 +174,15 @@ def tls_request(context, request, timeout=15):
     return bytes(response).partition(b'\r\n\r\n')
 
 
+def plain_request(request):
+    with socket.create_connection(('127.0.0.1', 8081), timeout=5) as peer:
+        peer.sendall(request)
+        response = bytearray()
+        while block := peer.recv(1 << 20):
+            response.extend(block)
+    return bytes(response).partition(b'\r\n\r\n')
+
+
 def tls_status(context, timeout):
     started = time.monotonic()
     try:
@@ -208,7 +217,8 @@ with tempfile.TemporaryDirectory() as directory:
     tickets.write_text(''.join(f'GP-{number:012d}\n' for number in range(1, 1_000_001)))
     environment = {name: value for name, value in os.environ.items()
                    if not name.startswith('GATEPOST_')}
-    environment.update(GATEPOST_STATUS='1', GATEPOST_STATUS_HOSTS='10.77.20.10:8444',
+    environment.update(GATEPOST_STATUS='1',
+                       GATEPOST_STATUS_HOSTS='hub.venue.lan,127.0.0.1:8081,10.77.20.10:8444',
                        GATEPOST_TLS_CA=str(certs / 'hub/ca.pem'),
                        GATEPOST_TLS_CERT=str(certs / 'hub/chain.pem'),
                        GATEPOST_TLS_KEY=str(certs / 'hub/key.pem'))
@@ -231,6 +241,16 @@ with tempfile.TemporaryDirectory() as directory:
                 break
             time.sleep(.05)
         assert line == 'HTTP/1.1 200 OK', line
+
+        head, _, body = plain_request(TICKETS)
+        assert head.startswith(b'HTTP/1.1 404 Not Found') and body == b'not found\n'
+        assert b'GP-' not in body
+        head, _, _ = plain_request(STATUS)
+        assert head.startswith(b'HTTP/1.1 200 OK')
+        head, _, body = plain_request(b'GET /metrics HTTP/1.1\r\n'
+                                      b'Host: 127.0.0.1:8081\r\n\r\n')
+        assert head.startswith(b'HTTP/1.1 200 OK')
+        assert b'gatepost_http_requests_total{route="tickets",status="404"} 1' in body
 
         head, _, body = tls_request(gate, TICKETS)
         assert head.startswith(b'HTTP/1.1 200 OK') and body == tickets.read_bytes()

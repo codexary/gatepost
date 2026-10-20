@@ -13,6 +13,13 @@ status() {  # Fatima's check: the hub's own /status, five seconds at most
     $compose exec -T hub curl -s -o /dev/null -w 'HTTP %{http_code} in %{time_total} s' --max-time 5 \
         -H 'Host: hub.venue.lan' http://10.77.20.10:8081/status || echo ' (no reply within 5 s)'
 }
+tls_status() {  # Gate1 asks the held TLS listener with its own certificate.
+    $compose exec -T gate1 curl -s --noproxy '*' -o /dev/null -w 'HTTP %{http_code} in %{time_total} s' --max-time 5 \
+        --cacert /etc/gatepost/tls/ca.pem \
+        --cert /etc/gatepost/tls/chain.pem --key /etc/gatepost/tls/key.pem \
+        --connect-to hub.venue.lan:8444:10.77.20.10:8444 \
+        https://hub.venue.lan:8444/status || echo ' (no reply within 5 s)'
+}
 cleanup() {
     $compose exec -T gate2 sh -c 'p=$(cat /tmp/stall-port 2>/dev/null)
         if [ -n "$p" ]; then iptables -D OUTPUT -p tcp --sport "$p" -j DROP
@@ -44,15 +51,19 @@ docker run --rm --user "$(id -u):$(id -g)" \
 changed=1
 cat "$backup/large.txt" > "$tickets"
 printf 'hub signed list: 200000 tickets\n'
-echo "status before: $(status)"
+echo "status before (8081): $(status)"
+echo "status before (8444): $(tls_status)"
 since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 # gate2 starts a download with a 64 KiB receive buffer, reads one block, then stops reading.
 $compose exec -T -d gate2 python3 -c "
-import os, socket, time
+import os, socket, ssl, time
 open('/tmp/stall-pid', 'w').write(str(os.getpid()))
 s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
-s.connect(('10.77.20.10', 8081))
-s.sendall(b'GET /tickets HTTP/1.1\r\nHost: hub.venue.lan\r\n\r\n'); s.recv(65536)
+s.connect(('10.77.20.10', 8444))
+context = ssl.create_default_context(cafile='/etc/gatepost/tls/ca.pem')
+context.load_cert_chain('/etc/gatepost/tls/chain.pem', '/etc/gatepost/tls/key.pem')
+s = context.wrap_socket(s, server_hostname='hub.venue.lan')
+s.sendall(b'GET /tickets HTTP/1.1\r\nHost: hub.venue.lan:8444\r\n\r\n'); s.recv(65536)
 open('/tmp/stall-port', 'w').write(str(s.getsockname()[1])); time.sleep(3600)"
 for _ in $(seq 1 50); do port=$($compose exec -T gate2 cat /tmp/stall-port 2>/dev/null || :); [ -n "$port" ] && break; sleep .1; done
 [ -n "$port" ]
@@ -62,11 +73,12 @@ $compose exec -T gate2 iptables -I INPUT -p tcp --dport "$port" -j DROP
 echo "gate2 download from port $port cut at $(date -u +%H:%M:%S)"
 started=$(date +%s)
 while [ $(( $(date +%s) - started )) -lt "$watch" ]; do
-    echo "after $(( $(date +%s) - started )) s: status $(status)"
+    echo "after $(( $(date +%s) - started )) s: 8081 status $(status)"
+    echo "after $(( $(date +%s) - started )) s: 8444 status $(tls_status)"
     sleep 5
 done
 echo '## hub send queue towards gate2 (ss -tn on the hub)'
-$compose exec -T hub ss -tn state established '( sport = :8081 )' || true
+$compose exec -T hub ss -tn state established '( sport = :8444 )' || true
 echo '## gate1 ticket_fetch log lines since the drill started (time= removed)'
 $compose logs --no-log-prefix --since "$since" gate1 2>/dev/null | grep -a 'event=ticket_fetch' | sed 's/^time=[0-9]* //' || echo 'none'
 echo '## hub status_client log lines since the drill started (time= removed)'

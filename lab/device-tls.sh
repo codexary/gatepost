@@ -84,32 +84,59 @@ staff_tmp=$(run staff-laptop mktemp -d /tmp/device-tls.XXXXXX)
 gate_tmp=$(run gate1 mktemp -d /tmp/device-tls.XXXXXX)
 printf 'readiness: ok\n'
 
-stage='1: the staff laptop cannot read the ticket list over plaintext HTTP'
+stage='1: the staff laptop cannot read the ticket list on either listener'
+# 0 bytes on 8444 alone would also pass if nothing listened there: the hub must log the refusal.
+staff_ip=$(run staff-laptop ip -4 -o addr show dev eth0 | awk '{ split($4, a, "/"); print a[1]; exit }')
+test -n "$staff_ip"
+read_logs
+first=$(printf '%s\n' "$logs" | awk 'END { print NR + 0 }')
 http_result=$(run staff-laptop sh -s -- "$staff_tmp" "$original_hash" <<'SH'
 set -eu
 umask 077
 command -v curl >/dev/null
-body=$1/body
-: > "$body"
+plain_body=$1/plain-body
+tls_body=$1/tls-body
+: > "$plain_body"
+: > "$tls_body"
 curl_status=0
 http_status=$(curl --silent --noproxy '*' --connect-timeout 3 --max-time 10 \
-  -H 'Host: hub.venue.lan' -o "$body" -w '%{http_code}' \
+  -H 'Host: hub.venue.lan' -o "$plain_body" -w '%{http_code}' \
   http://10.77.20.10:8081/tickets) || curl_status=$?
-if [ "$curl_status" -eq 0 ]; then
-  printf 'HTTP status: %s\n' "$http_status"
+printf 'plaintext HTTP status: %s\n' "$http_status"
+printf 'plaintext curl exit status: %s\n' "$curl_status"
+actual=$(sha256sum "$plain_body")
+if [ "${actual%% *}" = "$2" ]; then
+  printf 'plaintext list returned: yes\n'
 else
-  printf 'curl exit status: %s\n' "$curl_status"
+  printf 'plaintext list returned: no\n'
 fi
-printf 'lines received: %s\n' "$(awk 'END { print NR + 0 }' "$body")"
-actual=$(sha256sum "$body")
-matches=no
-if [ "${actual%% *}" = "$2" ]; then matches=yes; fi
-printf 'SHA-256 equals hub list: %s\n' "$matches"
+tls_status=0
+curl --silent --noproxy '*' --insecure --connect-timeout 3 --max-time 10 \
+  --connect-to hub.venue.lan:8444:10.77.20.10:8444 \
+  -o "$tls_body" https://hub.venue.lan:8444/tickets || tls_status=$?
+printf 'TLS curl exit status: %s\n' "$tls_status"
+printf 'TLS bytes received: %s\n' "$(wc -c < "$tls_body" | tr -d ' ')"
 SH
 )
 printf '%s\n' "$http_result"
+refused=no
+attempt=0
+while [ "$attempt" -lt 30 ]; do
+  read_logs
+  if printf '%s\n' "$logs" | awk -v first="$first" -v peer="peer=$staff_ip" '
+    NR > first && $3 == "event=status_client" && $4 == "state=handshake_failed" &&
+    $5 == peer { found = 1 }
+    END { exit !found }'; then refused=yes; break; fi
+  sleep 0.1
+  attempt=$((attempt + 1))
+done
+printf 'hub logged handshake_failed for the staff laptop (%s): %s\n' "$staff_ip" "$refused"
 check_ok=1
-if printf '%s\n' "$http_result" | grep -Fxq 'SHA-256 equals hub list: yes'; then check_ok=0; fi
+if ! printf '%s\n' "$http_result" | grep -Fxq 'plaintext HTTP status: 404' ||
+   ! printf '%s\n' "$http_result" | grep -Fxq 'plaintext curl exit status: 0' ||
+   ! printf '%s\n' "$http_result" | grep -Fxq 'plaintext list returned: no' ||
+   ! printf '%s\n' "$http_result" | grep -Fxq 'TLS bytes received: 0' ||
+   [ "$refused" != yes ]; then check_ok=0; fi
 report "$check_ok"
 
 stage='2: a capture of the gate port does not show the gate id or the ticket id'

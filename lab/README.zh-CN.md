@@ -31,7 +31,9 @@ after connection duration ms: 3.6
 
 闸机周期性发送有 frame 的 `HELLO` 和 `CONFIG` 检查 hub 链路并驱动 `LED NET`；扫描使用同一个 hub 地址。若 hub 不应答，闸机在 300 ms 扫描期限内放弃等待，继续本地判断。
 
-实验环境启动后，运行 `sh lab/device-tls.sh`，检查工作人员笔记本能否通过明文 HTTP 读取票单，以及闸机扫码的抓包中是否可见闸机编号和票号。在闸机连接和票单得到保护之前，两项检查都会失败。检查 2 要求同一条 TCP 流的两个方向都有负载，且至少出现一个 FIN 或 RST。
+实验环境启动后，运行 `sh lab/device-tls.sh`，检查工作人员笔记本无法从明文 8081 或不带客户端证书的 TLS 8444 读取票单，以及闸机扫码的抓包中看不到闸机编号和票号。现在两项检查都应通过。检查 2 要求同一条 TCP 流的两个方向都有负载，且至少出现一个 FIN 或 RST。
+
+运行 `sh lab/status-stall.sh`，让 gate2 通过 8444 上的 TLS 下载票单时停住。脚本每五秒由 hub 本机询问 8081 的 `/status`，并由 gate1 持证书询问 8444 的 `/status`，随后报告 hub 的发送队列和相关日志。`WATCH` 设置观察时长；脚本退出时恢复签名票单和网络规则。
 
 ```mermaid
 flowchart LR
@@ -131,7 +133,7 @@ hub 从有 frame 的 `HELLO` 消息获取闸机身份，不依靠来源 IP。若
 
 数据中心替身提供带 `ETag` 和字节范围的二进制票单。hub 使用保存的 ETag 续传，检查 `Content-Range` 的起点是否等于部分文件长度，用 ETag 中的 SHA-256 摘要验证整个文件，最后才重命名安装。在场馆实验环境中运行 `sh lab/http-sync-cut.sh`、`sh lab/http-sync-verify.sh` 和 `sh lab/http-sync-chunked.sh`。
 
-hub 的 C HTTP 服务在 8081 端口提供 `/status`、`/metrics` 和 `/tickets`；配置设备 TLS 后，8444 端口通过 TLS 向持有场馆 CA 签发的闸机证书的客户端提供相同接口。`GATEPOST_STATUS_HOSTS` 是允许的 Host 值列表，以逗号分隔；默认包含场馆名称和本机回环地址。`/tickets` 支持 `ETag`、`If-None-Match` 返回 304，以及单个开放式字节范围。闸机在启动时及此后每 20 秒获取票单，通过 `fsync` 和 `rename` 安装，并在重载时保留已用票状态。实验刚启动时，hub 可能还没开始应答，闸机第一轮取票会超时，记下 `event=ticket_fetch state=failed`；20 秒后的下一轮取票成功，记下 `state=recovered`。运行 `sh lab/http-status.sh` 检查请求校验。实验环境的闸机使用 `--hub 10.77.20.10:7000`，所以 `lab/compose.yaml` 在 hub 的 `GATEPOST_STATUS_HOSTS` 里，除默认名字外还加上 `10.77.20.10:8081`。实验环境启动后运行 `sh lab/http-sync-install.sh`：它等到两台闸机都持有 hub 在 `/tickets` 上所发票单的 ETag，任何一台没有就以失败退出。
+未配置设备 TLS 时，hub 的 C HTTP 服务在 8081 端口提供 `/status`、`/metrics` 和 `/tickets`。配置设备 TLS 后，8081 提供 `/status` 和 `/metrics`，但对 `GET /tickets` 返回 404；8444 端口通过 TLS 向持有场馆 CA 签发的闸机证书的客户端提供票单和其他接口。`GATEPOST_STATUS_HOSTS` 是允许的 Host 值列表，以逗号分隔；默认包含场馆名称和本机回环地址。`/tickets` 支持 `ETag`、`If-None-Match` 返回 304，以及单个开放式字节范围。闸机在启动时及此后每 20 秒获取票单，通过 `fsync` 和 `rename` 安装，并在重载时保留已用票状态。实验刚启动时，hub 可能还没开始应答，闸机第一轮取票会超时，记下 `event=ticket_fetch state=failed`；20 秒后的下一轮取票成功，记下 `state=recovered`。运行 `sh lab/http-status.sh` 检查请求校验。实验环境的闸机使用 `--hub 10.77.20.10:7000`，所以 `lab/compose.yaml` 在 hub 的 `GATEPOST_STATUS_HOSTS` 里，除默认名字外还加上 `10.77.20.10:8081`。实验环境启动后运行 `sh lab/http-sync-install.sh`：它从 gate1 通过 8444 上的 TLS 读取 hub 发出的 ETag，等待两台闸机都持有该 ETag，任何一台没有就以失败退出。
 
 闸机取票开始失败、或失败期间原因有变化时记录 `ticket_fetch` 日志，成功获取票单后记录 `state=recovered`。值班时结合 `http` 和 `curl` 字段判断：
 
@@ -143,7 +145,7 @@ hub 的 C HTTP 服务在 8081 端口提供 `/status`、`/metrics` 和 `/tickets`
 | `tls_handshake` | 对照两端日志检查 TLS 版本和握手错误。 |
 | `tls_config` | 检查闸机的 TLS 文件路径和证书配置。 |
 | `connection` | 检查连接重置及两端日志。hub 拒绝闸机证书时，闸机记录 `reason=connection curl=56`，同时 hub 记录 `status_client state=handshake_failed peer=<闸机地址>`；应对照查看。 |
-| `http` | 根据 HTTP 状态码检查 hub 的票单接口。 |
+| `http` | 根据 HTTP 状态码检查 hub 的票单接口。闸机记 `http=404` 时，通常是 hub 已启用设备 TLS，而这台闸机还在走 8081。 |
 | `install` | 检查下载的票单、摘要和本地写入路径。 |
 | `other` | 根据 curl 错误码调查未分类的传输错误。 |
 

@@ -298,7 +298,7 @@ static void serve_metrics(int fd, SSL *tls) {
         free(body);
     }
 }
-static void serve_status(int fd, SSL *tls) {
+static void serve_status(int fd, SSL *tls, bool tickets_tls_only) {
     char request[2048] = {0};
     size_t used = 0;
     while (used + 1 < sizeof request) {
@@ -373,9 +373,13 @@ static void serve_status(int fd, SSL *tls) {
         if (n > 0 && (size_t)n < sizeof body)
             (void)send_reply(fd, tls, "200 OK", "application/json", "", body, (size_t)n);
         prometheus_http("health", 200);
-    } else if (strcmp(request, "GET /tickets HTTP/1.1") == 0)
-        serve_tickets(fd, tls, matching, range);
-    else if (strncmp(request, "GET ", 4) == 0) {
+    } else if (strcmp(request, "GET /tickets HTTP/1.1") == 0) {
+        if (tickets_tls_only) {
+            (void)send_reply(fd, tls, "404 Not Found", "text/plain", "", "not found\n", 10);
+            prometheus_http("tickets", 404);
+        } else
+            serve_tickets(fd, tls, matching, range);
+    } else if (strncmp(request, "GET ", 4) == 0) {
         (void)send_reply(fd, tls, "404 Not Found", "text/plain", "", "not found\n", 10);
         prometheus_http("other", 404);
     } else {
@@ -387,6 +391,7 @@ static void serve_status(int fd, SSL *tls) {
 typedef struct {
     SSL_CTX *context;
     unsigned short port;
+    bool tickets_tls_only;
 } status_listener;
 static status_listener plain_listener = {.port = 8081};
 static status_listener tls_listener = {.port = 8444};
@@ -441,7 +446,7 @@ static void *status_loop(void *argument) {
             if (!connection_timed_out)
                 gate_log("WARN", "status_client", "state=handshake_failed peer=%s", address);
         } else {
-            serve_status(fd, tls);
+            serve_status(fd, tls, settings->tickets_tls_only);
         }
         bool timed_out_before_close = connection_timed_out;
         if (tls && connection_reply_complete && !timed_out_before_close && !connection_tls_fatal) {
@@ -486,6 +491,7 @@ static int start_listener(status_listener *settings) {
 }
 int status_start(const char *path, SSL_CTX *context) {
     ticket_path = path;
+    plain_listener.tickets_tls_only = context != NULL;
     if (start_listener(&plain_listener) != 0)
         return -1;
     if (context) {

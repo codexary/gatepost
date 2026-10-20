@@ -31,7 +31,9 @@ after connection duration ms: 3.6
 
 The gate's periodic framed `HELLO` and `CONFIG` requests check reachability and drive `LED NET`; scans use the same hub endpoint. A hub that does not answer is abandoned within the 300 ms scan deadline, and local admission continues.
 
-With the lab running, `sh lab/device-tls.sh` checks that the staff laptop cannot read the ticket list over plaintext HTTP and that a capture of a gate scan does not reveal the gate id or ticket id. Both checks fail until the gate connection and the ticket list are protected. Check 2 requires payload in both directions and at least one FIN or RST in the same TCP stream.
+With the lab running, `sh lab/device-tls.sh` checks that the staff laptop receives no ticket list from plaintext port 8081 or from TLS port 8444 without a client certificate, and that a capture of a gate scan does not reveal the gate id or ticket id. Both checks now pass. Check 2 requires payload in both directions and at least one FIN or RST in the same TCP stream.
+
+Run `sh lab/status-stall.sh` to stall gate2's ticket download over TLS on port 8444. Every five seconds it asks `/status` on port 8081 from the hub and on port 8444 from gate1 with its certificate, then reports the hub's send queue and relevant logs. `WATCH` sets the observation time; the script restores the signed list and its network rules on exit.
 
 ```mermaid
 flowchart LR
@@ -139,7 +141,7 @@ The lab uses [hub.conf](hub.conf). For a deployment, copy [config/hub.conf.examp
 
 The data-centre stub exposes a binary list with `ETag` and byte ranges. The hub resumes a partial transfer using its saved ETag, checks the `Content-Range` start against the part-file length, verifies the full SHA-256 digest against the ETag, and only then renames the file into place. Run `sh lab/http-sync-cut.sh`, `sh lab/http-sync-verify.sh`, and `sh lab/http-sync-chunked.sh` in the venue lab.
 
-The hub's C HTTP listener on port 8081 serves `/status`, `/metrics` and `/tickets`; with device TLS configured, port 8444 serves the same paths over TLS to venue CA-signed gate certificates. `GATEPOST_STATUS_HOSTS` is a comma-separated list of accepted Host values; the default includes the venue name and local loopback addresses. `/tickets` supports `ETag`, `If-None-Match` with 304, and single open-ended byte ranges. Gates fetch the list on startup and every 20 seconds, install it with `fsync` and `rename`, and carry used-ticket state across a reload. Right after the lab starts, the hub may not be answering yet, so a gate's first fetch can time out and log `event=ticket_fetch state=failed`; the next fetch, 20 seconds later, succeeds and logs `state=recovered`. Run `sh lab/http-status.sh` for request validation. The lab's gates use `--hub 10.77.20.10:7000`, so `lab/compose.yaml` adds `10.77.20.10:8081` to the hub's `GATEPOST_STATUS_HOSTS` next to the default names. After the lab starts, run `sh lab/http-sync-install.sh`: it waits until both gates hold the ETag of the list the hub serves on `/tickets` and fails if either does not.
+Without device TLS, the hub's C HTTP listener on port 8081 serves `/status`, `/metrics` and `/tickets`. With device TLS configured, port 8081 serves `/status` and `/metrics` but answers `GET /tickets` with 404; port 8444 serves the list and the other paths over TLS to venue CA-signed gate certificates. `GATEPOST_STATUS_HOSTS` is a comma-separated list of accepted Host values; the default includes the venue name and local loopback addresses. `/tickets` supports `ETag`, `If-None-Match` with 304, and single open-ended byte ranges. Gates fetch the list on startup and every 20 seconds, install it with `fsync` and `rename`, and carry used-ticket state across a reload. Right after the lab starts, the hub may not be answering yet, so a gate's first fetch can time out and log `event=ticket_fetch state=failed`; the next fetch, 20 seconds later, succeeds and logs `state=recovered`. Run `sh lab/http-status.sh` for request validation. The lab's gates use `--hub 10.77.20.10:7000`, so `lab/compose.yaml` adds `10.77.20.10:8081` to the hub's `GATEPOST_STATUS_HOSTS` next to the default names. After the lab starts, run `sh lab/http-sync-install.sh`: it reads the served ETag from gate1 over TLS on port 8444, waits until both gates hold that ETag, and fails if either does not.
 
 The gate logs a `ticket_fetch` failure when fetching starts failing or the reason changes, and logs `state=recovered` after a successful fetch. Read `http` and `curl` alongside the reason:
 
@@ -151,7 +153,7 @@ The gate logs a `ticket_fetch` failure when fetching starts failing or the reaso
 | `tls_handshake` | Check TLS version and handshake errors on both sides. |
 | `tls_config` | Check the gate's TLS file paths and certificate setup. |
 | `connection` | Check resets and both logs. If the hub rejects the gate certificate, the gate logs `reason=connection curl=56` while the hub logs `status_client state=handshake_failed peer=<gate address>`; read them together. |
-| `http` | Check the HTTP status and hub ticket endpoint. |
+| `http` | Check the HTTP status and hub ticket endpoint. `http=404` usually means the hub has device TLS and this gate still fetches from 8081. |
 | `install` | Check the downloaded list, digest and local write path. |
 | `other` | Use the curl code to investigate an unclassified transfer error. |
 

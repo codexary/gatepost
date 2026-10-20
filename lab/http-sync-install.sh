@@ -3,8 +3,11 @@ set -eu
 cd "$(dirname "$0")"
 # Waits until both gates hold the list the hub serves on /tickets: each gate's ETag must equal the hub's.
 served() {
-  docker compose exec -T hub curl -sS -o /dev/null -D - -H 'Host: hub.venue.lan' \
-      http://10.77.20.10:8081/tickets 2>/dev/null | tr -d '\r' | sed -n 's/^ETag: //p'
+  docker compose exec -T gate1 curl -sS --noproxy '*' -o /dev/null -D - \
+      --cacert /etc/gatepost/tls/ca.pem \
+      --cert /etc/gatepost/tls/chain.pem --key /etc/gatepost/tls/key.pem \
+      --connect-to hub.venue.lan:8444:10.77.20.10:8444 \
+      https://hub.venue.lan:8444/tickets 2>/dev/null | tr -d '\r' | sed -n 's/^ETag: //p'
 }
 etag() { docker compose exec -T "$1" cat /var/lib/gatepost/tickets.txt.etag 2>/dev/null || :; }
 for attempt in $(seq 1 90); do
