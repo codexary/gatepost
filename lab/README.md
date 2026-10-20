@@ -158,7 +158,7 @@ The gate logs a `ticket_fetch` failure when fetching starts failing or the reaso
 | `install` | Check the downloaded list, digest and local write path. |
 | `other` | Use the curl code to investigate an unclassified transfer error. |
 
-With device TLS configured, an `http://` `GATEPOST_TICKETS_URL` override also logs `event=ticket_source state=plaintext reason=url_override` at startup.
+Production builds accept only `https://` and `file://` `GATEPOST_TICKETS_URL` overrides. In test builds with device TLS configured, an `http://` override logs `event=ticket_source state=plaintext reason=url_override` at startup.
 
 ## UDP measurement and offline admissions
 

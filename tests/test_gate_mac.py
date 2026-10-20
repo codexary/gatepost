@@ -15,7 +15,7 @@ import tempfile
 import threading
 import unittest
 
-GATED, SIGN = map(os.path.abspath, sys.argv[1:])
+GATED, GATED_TEST, SIGN = map(os.path.abspath, sys.argv[1:])
 sys.argv[1:] = []
 HEADER = struct.Struct('!4sBBHII')
 GATE = 'gate-7'
@@ -133,7 +133,7 @@ class GateMac(unittest.TestCase):
     def start_gate(self, hub):
         path = self.root / f'gate{len(self.gate_logs)}.stderr'
         with path.open('wb') as errors:
-            gate = subprocess.Popen([GATED, '--gate-id', GATE, '--hub', hub.endpoint,
+            gate = subprocess.Popen([GATED_TEST, '--gate-id', GATE, '--hub', hub.endpoint,
                                      str(self.tickets)], env=self.env, stdin=subprocess.PIPE,
                                     stdout=subprocess.PIPE, stderr=errors, bufsize=0)
         self.gate_logs[gate] = (path, hub)

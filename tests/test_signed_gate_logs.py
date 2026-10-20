@@ -11,7 +11,7 @@ import tempfile
 import threading
 import unittest
 
-GATED, SIGN = map(os.path.abspath, sys.argv[1:])
+GATED, GATED_TEST, SIGN = map(os.path.abspath, sys.argv[1:])
 sys.argv[1:] = []
 GATE = 'gate-logs'
 HEADER = struct.Struct('!4sBBHII')
@@ -122,7 +122,8 @@ class RejectionLogs(unittest.TestCase):
                    GATEPOST_MAC_KEY_DIR=str(self.root / 'keys'))
         if signed:
             env.update(GATEPOST_PUBLIC_KEYS=str(self.keyring), GATEPOST_EVENT_ID='event7')
-        args = [GATED, '--gate-id', GATE]
+        # A plaintext --hub needs the test build; stand-alone runs use the production binary.
+        args = [GATED_TEST if endpoint else GATED, '--gate-id', GATE]
         if endpoint:
             args += ['--hub', endpoint]
         result = subprocess.run(args + [str(tickets), str(log)], env=env,

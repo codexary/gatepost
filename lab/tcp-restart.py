@@ -19,7 +19,7 @@ def start():
     # leaves out the container's device TLS settings.
     env = {key: value for key, value in os.environ.items()
            if not key.startswith('GATEPOST_TLS_')}
-    process = subprocess.Popen(['/src/build/debug/gate-hub', '/tickets/tickets.txt',
+    process = subprocess.Popen(['/src/build/debug/gate-hub-test', '/tickets/tickets.txt',
                                 str(port), 'pool'], stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, env=env)
     line = process.stdout.readline().decode().strip()

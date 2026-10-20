@@ -20,7 +20,7 @@ import tempfile
 import threading
 import time
 
-HUB = sys.argv[1]
+HUB_TEST, HUB = sys.argv[1:]
 STATUS = b'GET /status HTTP/1.1\r\nHost: hub.venue.lan\r\n\r\n'
 TICKETS = b'GET /tickets HTTP/1.1\r\nHost: hub.venue.lan\r\n\r\n'
 
@@ -68,7 +68,7 @@ with tempfile.TemporaryDirectory() as directory:
         reserved.settimeout(5)
         reserved.bind(('127.0.0.1', 0))
         port = reserved.getsockname()[1]
-    hub = subprocess.Popen([HUB, str(tickets), str(port), 'pool'], env=environment,
+    hub = subprocess.Popen([HUB_TEST, str(tickets), str(port), 'pool'], env=environment,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     failures = []
     try:

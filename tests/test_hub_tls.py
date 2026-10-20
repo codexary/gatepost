@@ -15,7 +15,7 @@ import tempfile
 import time
 import unittest
 
-HUB = os.path.abspath(sys.argv[1])
+HUB, HUB_TEST = map(os.path.abspath, sys.argv[1:])
 sys.argv[1:] = []
 SOURCE = Path(__file__).resolve().parents[1]
 HEADER = struct.Struct('!4sBBHII')
@@ -108,15 +108,15 @@ class HubTLS(unittest.TestCase):
                                       for name in ('ca.pem', 'chain.pem', 'key.pem'))))
         return env
 
-    def launch(self, env, mode='pool'):
+    def launch(self, env, mode='pool', binary=HUB):
         with socket.socket() as listener:
             listener.bind(('127.0.0.1', 0))
             self.port = listener.getsockname()[1]
-        self.hub = subprocess.Popen([HUB, str(self.tickets), str(self.port), mode], env=env,
+        self.hub = subprocess.Popen([binary, str(self.tickets), str(self.port), mode], env=env,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
     def start(self, tls=True, mac=True, mode='pool'):
-        self.launch(self.environment(tls, mac), mode)
+        self.launch(self.environment(tls, mac), mode, HUB if tls else HUB_TEST)
         self.assertTrue(select.select([self.hub.stdout], [], [], 5)[0], 'hub startup timed out')
         self.assertTrue(self.hub.stdout.readline().startswith(b'listening='))
 
@@ -358,6 +358,16 @@ class HubTLS(unittest.TestCase):
         modes = self.diagnostics('gate_listener')
         self.assertEqual([line['state'] for line in modes], ['plaintext'])
 
+    def test_production_requires_credentials(self):
+        self.assert_startup_failure(self.environment(tls=False), 'tls_required')
+
+    def test_test_build_starts_plaintext(self):
+        self.start(tls=False, mac=False)
+        self.assertIsNone(self.hub.poll())
+        self.stop()
+        self.assertEqual([line['state'] for line in self.diagnostics('gate_listener')],
+                         ['plaintext'])
+
     def test_dc_probe_uses_tls_sync_port(self):
         for tls, listening_port, expected in ((True, 8443, b'connected'),
                                               (True, 8080, b'failed'),
@@ -370,7 +380,7 @@ class HubTLS(unittest.TestCase):
                     env = self.environment(tls=tls)
                     env.update(GATEPOST_DC_PROBE='1', GATEPOST_DC_HOST='127.0.0.1')
                     try:
-                        self.launch(env)
+                        self.launch(env, binary=HUB if tls else HUB_TEST)
                         self.assertTrue(select.select([self.hub.stdout], [], [], 5)[0],
                                         'hub startup timed out')
                         self.assertTrue(self.hub.stdout.readline().startswith(b'listening='))

@@ -17,7 +17,7 @@ import threading
 import time
 import unittest
 
-GATED, HUB, SIGN = map(os.path.abspath, sys.argv[1:])
+GATED, GATED_TEST, HUB, HUB_TEST, SIGN = map(os.path.abspath, sys.argv[1:])
 sys.argv[1:] = []
 SOURCE = Path(__file__).resolve().parents[1]
 VARIABLES = ('GATEPOST_TLS_CA', 'GATEPOST_TLS_CERT', 'GATEPOST_TLS_KEY')
@@ -220,14 +220,17 @@ class GatedTLS(unittest.TestCase):
                                       for name in ('ca.pem', 'chain.pem', 'key.pem'))))
         return env
 
-    def gate_command(self, port=1, gate_id='gate1'):
-        return [GATED, '--gate-id', gate_id, '--hold-ms', '1', '--hub',
+    def gate_command(self, port=1, gate_id='gate1', binary=GATED):
+        return [binary, '--gate-id', gate_id, '--hold-ms', '1', '--hub',
                 f'127.0.0.1:{port}', str(self.tickets)]
 
-    def start_gate(self, port, env=None, gate_id='gate1'):
-        gate = Daemon(self.gate_command(port, gate_id), env or self.environment())
+    def start_gate(self, port, env=None, gate_id='gate1', binary=None):
+        env = env or self.environment()
+        if binary is None:
+            binary = GATED if 'GATEPOST_TLS_CA' in env else GATED_TEST
+        gate = Daemon(self.gate_command(port, gate_id, binary), env)
         self.addCleanup(gate.stop)
-        state = b'tls' if 'GATEPOST_TLS_CA' in (env or self.environment()) else b'plaintext'
+        state = b'tls' if 'GATEPOST_TLS_CA' in env else b'plaintext'
         gate.wait_for_log(b'event=hub_transport gate=' + gate_id.encode() + b' state=' + state + b'\n')
         return gate
 
@@ -235,7 +238,7 @@ class GatedTLS(unittest.TestCase):
         with socket.socket() as listener:
             listener.bind(('127.0.0.1', 0))
             port = listener.getsockname()[1]
-        hub = Daemon([HUB, str(self.tickets), str(port), 'pool'],
+        hub = Daemon([HUB if tls else HUB_TEST, str(self.tickets), str(port), 'pool'],
                      environment or self.environment('hub', tls))
         self.addCleanup(hub.stop)
         self.assertTrue(hub.output_line().startswith(b'listening='))
@@ -368,11 +371,41 @@ class GatedTLS(unittest.TestCase):
     def test_ticket_http_override_warns_with_tls(self):
         env = self.environment()
         env['GATEPOST_TICKETS_URL'] = 'http://127.0.0.1:1/tickets'
-        gate = self.start_gate(1, env)
+        gate = self.start_gate(1, env, binary=GATED_TEST)
         warning = b'event=ticket_source state=plaintext reason=url_override\n'
         gate.wait_for_log(warning)
         self.assertIsNone(gate.process.poll())
         self.assertEqual(gate.stop().count(warning), 1)
+
+    def test_production_ticket_http_override_refuses_startup(self):
+        failure = b'level=ERROR event=startup state=failed reason=ticket_url_plaintext\n'
+        for scheme in ('http', 'HTTP'):
+            with self.subTest(scheme=scheme):
+                env = self.environment()
+                env['GATEPOST_TICKETS_URL'] = f'{scheme}://127.0.0.1:1/tickets'
+                process = subprocess.Popen(self.gate_command(), env=env,
+                                           stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                           stderr=subprocess.PIPE)
+                try:
+                    process.wait(timeout=3)
+                    output, errors = process.communicate(timeout=3)
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                        process.communicate(timeout=3)
+                self.assertEqual(process.returncode, 1)
+                self.assertEqual(output, b'')
+                self.assertEqual(errors.count(failure), 1, errors)
+                self.assertNotIn(b'event=ticket_fetch', errors)
+
+    def test_production_ticket_file_override_starts(self):
+        source = self.root / 'source.txt'
+        source.write_bytes(self.tickets.read_bytes())
+        env = self.environment()
+        env['GATEPOST_TICKETS_URL'] = source.as_uri()
+        gate = self.start_gate(1, env)
+        self.assertIsNone(gate.process.poll())
+        self.scan(gate)
 
     def scan(self, gate, barcode=None, expected=b'ACCEPT\n', timeout=5):
         start = time.monotonic()
@@ -451,6 +484,21 @@ class GatedTLS(unittest.TestCase):
                                 capture_output=True, timeout=5)
         self.assertEqual((result.returncode, result.stdout), (0, 'ACCEPT\n'))
         self.assertNotIn('hub_transport', result.stderr)
+
+    def test_no_hub_without_credentials(self):
+        env = self.environment(tls=False)
+        result = subprocess.run([GATED, '--gate-id', 'gate1', str(self.tickets)], env=env,
+                                input=self.barcodes[0] + '\n', text=True,
+                                capture_output=True, timeout=5)
+        self.assertEqual((result.returncode, result.stdout), (0, 'ACCEPT\n'))
+
+    def test_production_requires_credentials(self):
+        self.assert_startup_failure(self.environment(tls=False), 'tls_required')
+
+    def test_test_build_starts_plaintext(self):
+        gate = self.start_gate(1, self.environment(tls=False))
+        self.assertIsNone(gate.process.poll())
+        self.assertIn(b'event=hub_transport gate=gate1 state=plaintext\n', gate.stop())
 
     def signed_tickets(self):
         public, secret = self.root / 'public', self.root / 'secret'

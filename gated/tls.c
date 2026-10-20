@@ -70,8 +70,13 @@ const char *gated_tls_configure(SSL_CTX **context, const char *gate_id, gated_tl
     const char *key = getenv("GATEPOST_TLS_KEY");
     *context = NULL;
     *files = (gated_tls_files){0};
-    if (!ca && !cert && !key)
+    if (!ca && !cert && !key) {
+#ifdef GATEPOST_TEST_BUILD
         return NULL;
+#else
+        return "tls_required";
+#endif
+    }
     if (!ca || !cert || !key)
         return "tls_incomplete";
     if (!readable(ca) || !readable(cert) || !readable(key))

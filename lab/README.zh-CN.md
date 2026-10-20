@@ -150,7 +150,7 @@ hub 从有 frame 的 `HELLO` 消息获取闸机身份，不依靠来源 IP。若
 | `install` | 检查下载的票单、摘要和本地写入路径。 |
 | `other` | 根据 curl 错误码调查未分类的传输错误。 |
 
-配置设备 TLS 时，若将 `GATEPOST_TICKETS_URL` 覆盖为 `http://` 地址，闸机启动时还会记录 `event=ticket_source state=plaintext reason=url_override`。
+生产构建的 `GATEPOST_TICKETS_URL` 覆盖地址只接受 `https://` 和 `file://`。测试构建配置设备 TLS 时，若覆盖为 `http://` 地址，闸机启动时会记录 `event=ticket_source state=plaintext reason=url_override`。
 
 ## UDP 测量与离线放行
 

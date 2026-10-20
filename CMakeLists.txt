@@ -27,12 +27,12 @@ if(GPIOD_FOUND)
     target_compile_definitions(gate_device PRIVATE HAVE_GPIOD)
     target_link_libraries(gate_device PRIVATE PkgConfig::GPIOD)
 endif()
-add_library(gate_hub_client STATIC gated/hub.c gated/tls.c)
+add_library(gate_hub_client STATIC gated/hub.c)
 target_include_directories(gate_hub_client PUBLIC gated libgate)
 target_link_libraries(gate_hub_client PUBLIC gate gate_security gate_ticket_signature OpenSSL::SSL)
 find_package(CURL REQUIRED)
 set(GATED_SOURCES gated/main.c gated/ticket_sync.c gated/offline.c gated/arp_watch.c
-  gated/verify.c)
+  gated/verify.c gated/tls.c)
 foreach(target gated gated-test)
   add_executable(${target} ${GATED_SOURCES})
   target_link_libraries(${target} PRIVATE gate_device gate_hub_client gate_ticket_signature CURL::libcurl)
@@ -140,23 +140,25 @@ add_test(NAME arp_watch COMMAND test_arp_watch)
 
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(NAME gated_tls COMMAND ${Python3_EXECUTABLE}
-  ${CMAKE_SOURCE_DIR}/tests/test_gated_tls.py $<TARGET_FILE:gated> $<TARGET_FILE:gate-hub> $<TARGET_FILE:ticket_sign>)
+  ${CMAKE_SOURCE_DIR}/tests/test_gated_tls.py $<TARGET_FILE:gated> $<TARGET_FILE:gated-test>
+  $<TARGET_FILE:gate-hub> $<TARGET_FILE:gate-hub-test> $<TARGET_FILE:ticket_sign>)
 # The ticket-fetch reason test waits for two 20-second refetches.
 set_tests_properties(gated_tls PROPERTIES TIMEOUT 120)
 add_test(NAME hub_tls COMMAND ${Python3_EXECUTABLE}
-  ${CMAKE_SOURCE_DIR}/tests/test_hub_tls.py $<TARGET_FILE:gate-hub>)
+  ${CMAKE_SOURCE_DIR}/tests/test_hub_tls.py $<TARGET_FILE:gate-hub> $<TARGET_FILE:gate-hub-test>)
 set_tests_properties(hub_tls PROPERTIES TIMEOUT 40)
 add_test(NAME hub_mac COMMAND ${Python3_EXECUTABLE}
-  ${CMAKE_SOURCE_DIR}/tests/test_hub_mac.py $<TARGET_FILE:gate-hub>)
+  ${CMAKE_SOURCE_DIR}/tests/test_hub_mac.py $<TARGET_FILE:gate-hub-test>)
 set_tests_properties(hub_mac PROPERTIES TIMEOUT 40)
 add_test(NAME gate_mac COMMAND ${Python3_EXECUTABLE}
-  ${CMAKE_SOURCE_DIR}/tests/test_gate_mac.py $<TARGET_FILE:gated> $<TARGET_FILE:ticket_sign>)
+  ${CMAKE_SOURCE_DIR}/tests/test_gate_mac.py $<TARGET_FILE:gated> $<TARGET_FILE:gated-test> $<TARGET_FILE:ticket_sign>)
 set_tests_properties(gate_mac PROPERTIES TIMEOUT 40)
 add_test(NAME signed_gate COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_signed_gate.py $<TARGET_FILE:gated> $<TARGET_FILE:ticket_sign>)
 set_tests_properties(signed_gate PROPERTIES TIMEOUT 40)
 add_test(NAME signed_gate_logs COMMAND ${Python3_EXECUTABLE}
-  ${CMAKE_SOURCE_DIR}/tests/test_signed_gate_logs.py $<TARGET_FILE:gated> $<TARGET_FILE:ticket_sign>)
+  ${CMAKE_SOURCE_DIR}/tests/test_signed_gate_logs.py $<TARGET_FILE:gated> $<TARGET_FILE:gated-test>
+    $<TARGET_FILE:ticket_sign>)
 set_tests_properties(signed_gate_logs PROPERTIES TIMEOUT 40)
 add_test(NAME device COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_device.py $<TARGET_FILE:gated>)
 add_test(NAME logging COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_logging.py $<TARGET_FILE:gated>)
@@ -165,15 +167,15 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     ${CMAKE_SOURCE_DIR}/tests/test_supervisor.py $<TARGET_FILE:gated>)
 endif()
 add_test(NAME hub_integration COMMAND ${Python3_EXECUTABLE}
-  ${CMAKE_SOURCE_DIR}/tests/test_hub_integration.py $<TARGET_FILE:gated> $<TARGET_FILE:gate-hub>)
+  ${CMAKE_SOURCE_DIR}/tests/test_hub_integration.py $<TARGET_FILE:gated-test> $<TARGET_FILE:gate-hub-test>)
 add_test(NAME operator_logs COMMAND ${Python3_EXECUTABLE}
-  ${CMAKE_SOURCE_DIR}/scripts/quick-start.py $<TARGET_FILE:gated> $<TARGET_FILE:gate-hub>)
+  ${CMAKE_SOURCE_DIR}/scripts/quick-start.py $<TARGET_FILE:gated-test> $<TARGET_FILE:gate-hub-test>)
 add_test(NAME hub_link_logs COMMAND ${Python3_EXECUTABLE}
-  ${CMAKE_SOURCE_DIR}/tests/test_hub_link_logs.py $<TARGET_FILE:gated>)
+  ${CMAKE_SOURCE_DIR}/tests/test_hub_link_logs.py $<TARGET_FILE:gated-test>)
 add_test(NAME metrics_failure COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_metrics_failure.py $<TARGET_FILE:gate-hub-test>)
 add_test(NAME hub_shutdown COMMAND ${Python3_EXECUTABLE}
-  ${CMAKE_SOURCE_DIR}/tests/test_hub_shutdown.py $<TARGET_FILE:gate-hub>)
+  ${CMAKE_SOURCE_DIR}/tests/test_hub_shutdown.py $<TARGET_FILE:gate-hub-test>)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_test(NAME sync_pending COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_SOURCE_DIR}/tests/test_sync_pending.py $<TARGET_FILE:gated>)
@@ -185,41 +187,41 @@ endif()
 add_test(NAME mapped_reload COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_mapped_reload.py $<TARGET_FILE:gated>)
 add_test(NAME dc_dns_failure COMMAND ${Python3_EXECUTABLE}
-  ${CMAKE_SOURCE_DIR}/tests/test_dc_dns_failure.py $<TARGET_FILE:gate-hub>)
+  ${CMAKE_SOURCE_DIR}/tests/test_dc_dns_failure.py $<TARGET_FILE:gate-hub-test>)
 add_test(NAME mail_alert COMMAND ${Python3_EXECUTABLE}
-  ${CMAKE_SOURCE_DIR}/tests/test_mail_alert.py $<TARGET_FILE:gate-hub>)
+  ${CMAKE_SOURCE_DIR}/tests/test_mail_alert.py $<TARGET_FILE:gate-hub-test>)
 add_test(NAME http_distribution COMMAND ${Python3_EXECUTABLE}
-  ${CMAKE_SOURCE_DIR}/tests/test_http.py $<TARGET_FILE:gated-test> $<TARGET_FILE:gate-hub>)
+  ${CMAKE_SOURCE_DIR}/tests/test_http.py $<TARGET_FILE:gated-test> $<TARGET_FILE:gate-hub-test>)
 add_test(NAME http_sync_integrity COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_http_sync.py $<TARGET_FILE:hub-sync>)
 add_test(NAME protocol_compat COMMAND ${Python3_EXECUTABLE}
-  ${CMAKE_SOURCE_DIR}/tests/test_protocol_compat.py $<TARGET_FILE:gate-hub>)
+  ${CMAKE_SOURCE_DIR}/tests/test_protocol_compat.py $<TARGET_FILE:gate-hub-test>)
 add_test(NAME protocol_probe_timeout COMMAND ${Python3_EXECUTABLE}
-  ${CMAKE_SOURCE_DIR}/tests/test_probe_timeout.py $<TARGET_FILE:gate-hub>)
+  ${CMAKE_SOURCE_DIR}/tests/test_probe_timeout.py $<TARGET_FILE:gate-hub-test>)
 
 add_test(NAME udp_scan COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_udp_scan.py $<TARGET_FILE:udp_scan>)
 add_test(NAME offline_reports COMMAND ${Python3_EXECUTABLE}
-  ${CMAKE_SOURCE_DIR}/tests/test_offline_reports.py $<TARGET_FILE:gated> $<TARGET_FILE:gate-hub>)
+  ${CMAKE_SOURCE_DIR}/tests/test_offline_reports.py $<TARGET_FILE:gated-test> $<TARGET_FILE:gate-hub-test>)
 add_test(NAME offline_offset COMMAND ${Python3_EXECUTABLE}
-  ${CMAKE_SOURCE_DIR}/tests/test_offline_offset.py $<TARGET_FILE:gated> $<TARGET_FILE:gate-hub>)
+  ${CMAKE_SOURCE_DIR}/tests/test_offline_offset.py $<TARGET_FILE:gated-test> $<TARGET_FILE:gate-hub-test>)
 set_tests_properties(offline_offset PROPERTIES TIMEOUT 35)
 add_test(NAME offline_refusal COMMAND ${Python3_EXECUTABLE}
-  ${CMAKE_SOURCE_DIR}/tests/test_offline_refusal.py $<TARGET_FILE:gated> $<TARGET_FILE:gate-hub>)
+  ${CMAKE_SOURCE_DIR}/tests/test_offline_refusal.py $<TARGET_FILE:gated-test> $<TARGET_FILE:gate-hub-test>)
 set_tests_properties(offline_refusal PROPERTIES TIMEOUT 20)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_test(NAME offline_fsync COMMAND ${Python3_EXECUTABLE}
-    ${CMAKE_SOURCE_DIR}/tests/test_offline_fsync.py $<TARGET_FILE:gated>)
+    ${CMAKE_SOURCE_DIR}/tests/test_offline_fsync.py $<TARGET_FILE:gated-test>)
   add_test(NAME report_fsync COMMAND ${Python3_EXECUTABLE}
-    ${CMAKE_SOURCE_DIR}/tests/test_report_fsync.py $<TARGET_FILE:gate-hub>)
+    ${CMAKE_SOURCE_DIR}/tests/test_report_fsync.py $<TARGET_FILE:gate-hub-test>)
   add_test(NAME alert_state_fsync COMMAND ${Python3_EXECUTABLE}
-    ${CMAKE_SOURCE_DIR}/tests/test_alert_state_fsync.py $<TARGET_FILE:gate-hub>)
+    ${CMAKE_SOURCE_DIR}/tests/test_alert_state_fsync.py $<TARGET_FILE:gate-hub-test>)
   add_test(NAME ticket_install_fsync COMMAND ${Python3_EXECUTABLE}
-    ${CMAKE_SOURCE_DIR}/tests/test_ticket_install_fsync.py $<TARGET_FILE:gated>)
+    ${CMAKE_SOURCE_DIR}/tests/test_ticket_install_fsync.py $<TARGET_FILE:gated-test>)
   add_test(NAME hub_sync_fsync COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_SOURCE_DIR}/tests/test_hub_sync_fsync.py $<TARGET_FILE:hub-sync>)
 endif()
 add_test(NAME status_deadline COMMAND ${Python3_EXECUTABLE}
-  ${CMAKE_SOURCE_DIR}/tests/test_status_deadline.py $<TARGET_FILE:gate-hub>)
+  ${CMAKE_SOURCE_DIR}/tests/test_status_deadline.py $<TARGET_FILE:gate-hub-test> $<TARGET_FILE:gate-hub>)
 set_tests_properties(gated_tls hub_tls http_distribution offline_reports protocol_compat status_deadline
   PROPERTIES RESOURCE_LOCK status_ports)

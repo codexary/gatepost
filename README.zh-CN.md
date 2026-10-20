@@ -18,10 +18,10 @@ Gatepost 是 Elsworne 的场馆入场系统。闸机上的 Linux 设备运行 `g
 在容器内运行两台闸机的演示：
 
 ```sh
-python3 scripts/quick-start.py build/debug/gated build/debug/gate-hub
+python3 scripts/quick-start.py build/debug/gated-test build/debug/gate-hub-test
 ```
 
-程序启动场馆 `hub`，让北门和南门扫描同一张测试票，结果依次为 `ACCEPT`、`REJECT`。接着它停止 `hub`，让北门扫描另一张票，显示断网时的 `ACCEPT` 和连接状态日志。构建容器中的一次实际运行输出了决定和守护进程的原始日志：
+演示使用 `gated-test` 和 `gate-hub-test` 构建，它们允许明文通信；生产构建则必须配置设备证书。程序启动场馆 `hub`，让北门和南门扫描同一张测试票，结果依次为 `ACCEPT`、`REJECT`。接着它停止 `hub`，让北门扫描另一张票，显示断网时的 `ACCEPT` 和连接状态日志。构建容器中的一次实际运行输出了决定和守护进程的原始日志：
 
 ```text
 north: ACCEPT
@@ -51,9 +51,9 @@ time=1775170804235739 level=INFO event=hub_link gate=south state=online
 
 `gated` 会监管读取扫描器的子进程。父进程保留票单及已使用标记，读取进程重启后不会丢失。收到 SIGCHLD、SIGHUP 或 SIGTERM 时，自唤醒管道会唤醒父进程。`READY=1` 只表明读取进程已启动且 `exec` 成功，不能证明硬件已连接。`lab/systemd/gated.service` 提供重启限制、看门狗和系统日志接入。默认情况下，`gated` 从标准输入逐行读取条码，每次扫描向标准输出写一行 `ACCEPT` 或 `REJECT`。实体扫描器可用 `--scanner tty:/dev/ttyACM0`，设备输出可用 `--outputs gpio:/dev/gpiochip0`。GPIO 引脚编号由 `GATEPOST_GPIO_GREEN`、`GATEPOST_GPIO_RED`、`GATEPOST_GPIO_RELAY`、`GATEPOST_GPIO_NET` 指定，默认为 0–3。GPIO 实现只在 CI 中编译和做类型检查；设备行为用模拟器验证，没有在实体闸机上验证过。`--scanner sim:HOST:PORT` 和 `--outputs sim:HOST:PORT` 可连接模拟器。用 `--gate-id ID` 标识闸机；`GATEPOST_SCANNER`、`GATEPOST_OUTPUTS`、`GATEPOST_GATE_ID` 是对应的环境变量。
 
-`gate-hub` 用 `GATEPOST_TLS_CA` 指定信任锚文件，`GATEPOST_TLS_CERT` 指定 hub 证书链，`GATEPOST_TLS_KEY` 指定 hub 私钥。三个变量都设置时，闸机端口要求使用设备证书认证的 TLS 1.3；全部未设置时使用明文。只设置其中一部分会拒绝启动。
+`gate-hub` 用 `GATEPOST_TLS_CA` 指定信任锚文件，`GATEPOST_TLS_CERT` 指定 hub 证书链，`GATEPOST_TLS_KEY` 指定 hub 私钥。生产版 `gate-hub` 必须同时设置三个变量，闸机端口才使用设备证书认证的 TLS 1.3；全部未设置时以 `reason=tls_required` 拒绝启动。单独构建的 `gate-hub-test` 在三个变量均未设置时允许明文。生产版缺少凭据时记录 `level=ERROR event=startup state=failed reason=tls_required`；测试版监听器记录 `state=plaintext`。只设置其中一部分仍会拒绝启动。
 
-`gated --hub HOST:PORT` 也使用这三个变量：`GATEPOST_TLS_CA` 指定用于验证场馆 hub 的信任锚，`GATEPOST_TLS_CERT` 和 `GATEPOST_TLS_KEY` 分别指定闸机自己的证书链和私钥。三项齐全时使用 TLS 1.3，全部未设置时使用明文；未配置 hub 时不读取它们。配置不全（`tls_incomplete`）、文件无法读取（`tls_unreadable`）、PEM 无效或证书链不可用（`tls_invalid`）、私钥与证书不匹配（`tls_key_mismatch`），或证书中的闸机 URI 身份缺失、不唯一、格式不合法或与 `--gate-id` 不符（`tls_gate_mismatch`），都会拒绝启动。无论实际连接哪个地址，闸机都按固定名称 `hub.venue.lan` 验证 hub 证书。
+`gated --hub HOST:PORT` 也使用这三个变量：`GATEPOST_TLS_CA` 指定用于验证场馆 hub 的信任锚，`GATEPOST_TLS_CERT` 和 `GATEPOST_TLS_KEY` 分别指定闸机自己的证书链和私钥。生产版 `gated --hub` 必须同时设置三项才使用 TLS 1.3，全部未设置时记录 `level=ERROR event=startup state=failed reason=tls_required` 并拒绝启动。单独构建的 `gated-test --hub` 在三项均未设置时允许明文；未配置 hub 时不读取它们。配置不全（`tls_incomplete`）、文件无法读取（`tls_unreadable`）、PEM 无效或证书链不可用（`tls_invalid`）、私钥与证书不匹配（`tls_key_mismatch`），或证书中的闸机 URI 身份缺失、不唯一、格式不合法或与 `--gate-id` 不符（`tls_gate_mismatch`），都会拒绝启动。无论实际连接哪个地址，闸机都按固定名称 `hub.venue.lan` 验证 hub 证书。
 
 `gated --arp-interface IF` 监听指定接口上的 ARP；收到其他设备以闸机当前 IPv4 地址为发送方地址的广播 ARP 时，记录 `event=address_conflict`，因此只有收到这类广播才能发现冲突，并非持续检测，闸机也不会发送 ARP 应答或主动宣告地址来保住该地址。监听需要 `CAP_NET_RAW`（Docker 默认授予，systemd 单元仅授予这一项能力）；不传此选项就不监听，打开监听失败时记录 `event=address_watch state=unavailable`，闸机仍继续验票放行。
 
@@ -76,7 +76,7 @@ time=1775170804235739 level=INFO event=hub_link gate=south state=online
 数据中心探测的地址解析状态变为 `resolved`、`stale`、`failed` 或 `recovered` 时写入 `event=dc_dns`。旧地址最多沿用 30 秒；`reason=stale_expired` 表示宽限期结束，`reason=never_resolved` 表示 hub 启动以来这个名字还没解析成功过。`resolved` 是第一次解析成功，`recovered` 是失败之后再次成功。连接状态变化时写入 `event=dc_link state=connected` 或 `state=failed`；连接一直正常、只是换到另一个地址时，写入 `state=connected address=... previous=...`。这项 TCP 探测在配置设备 TLS 时使用 8443 端口，否则使用 8080 端口。探测启动或关闭套接字失败时写入 `event=operation_failed`。
 
 邮件发送失败时，每次故障只写一次 `event=mail_alert gate=... state=failed`；发送并持久化成功后写入 `state=sent`。告警状态文件持续失败及其恢复分别写入 `event=mail_state state=failed` 和 `state=recovered`。告警初始化失败写入 `event=operation_failed`。
-未配置设备 TLS 时，Hub 在 8081 端口通过 HTTP 提供 `/tickets`、`/status` 和 `/metrics`。配置设备 TLS 和 `GATEPOST_STATUS` 后，8081 只提供 `/status` 和 `/metrics`，对 `GET /tickets` 返回 404；同一绑定地址的 8444 端口通过 TLS 1.3 提供票单和其他接口。8444 要求客户端出示场馆 CA 签发的闸机证书，只接受 `Host: hub.venue.lan` 或 `Host: hub.venue.lan:8444`。配置设备 TLS 后，闸机在启动时及之后定期请求 `https://hub.venue.lan:8444/tickets`，实际连接 `--hub` 指定的主机，按 `hub.venue.lan` 验证 hub 证书，并出示自己的设备证书。未配置设备 TLS 时仍使用 8081：以 `--hub 10.77.20.10:7000` 启动时，请求 `http://10.77.20.10:8081/tickets`，发送 `Host: 10.77.20.10:8081`。可用 `GATEPOST_TICKETS_URL` 覆盖地址。Hub 只接受 `GATEPOST_STATUS_HOSTS` 中列出的 Host（默认是 `hub.venue.lan`、`hub.venue.lan:8081`、`127.0.0.1:8081` 和 `localhost:8081`），其他一律回 400。明文闸机按地址连接 hub 时，要把 `<地址>:8081` 加进 `GATEPOST_STATUS_HOSTS`；这个变量会整个替换默认列表，仍要用的名字也要写上。闸机取票开始失败、或失败期间原因有变化时，记录 `event=ticket_fetch state=failed http=<状态码> curl=<错误码> reason=<原因>`；原因不变不重复记录；恢复时记录一次 `event=ticket_fetch state=recovered`。闸机安装新票单时保留已使用状态。配置设备 TLS 后，Hub 使用自己的证书通过 8443 端口分段同步数据中心的二进制票单，安装前验证 SHA-256。
+测试构建未配置设备 TLS 时，Hub 在 8081 端口通过 HTTP 提供 `/tickets`、`/status` 和 `/metrics`。配置设备 TLS 和 `GATEPOST_STATUS` 后，8081 只提供 `/status` 和 `/metrics`，对 `GET /tickets` 返回 404；同一绑定地址的 8444 端口通过 TLS 1.3 提供票单和其他接口。8444 要求客户端出示场馆 CA 签发的闸机证书，只接受 `Host: hub.venue.lan` 或 `Host: hub.venue.lan:8444`。配置设备 TLS 后，闸机在启动时及之后定期请求 `https://hub.venue.lan:8444/tickets`，实际连接 `--hub` 指定的主机，按 `hub.venue.lan` 验证 hub 证书，并出示自己的设备证书。测试构建未配置设备 TLS 时仍使用 8081：以 `--hub 10.77.20.10:7000` 启动时，请求 `http://10.77.20.10:8081/tickets`，发送 `Host: 10.77.20.10:8081`。可用 `GATEPOST_TICKETS_URL` 覆盖地址；生产构建只接受 `https://` 和 `file://`，`http://` 覆盖地址的警告只在测试构建中出现。Hub 只接受 `GATEPOST_STATUS_HOSTS` 中列出的 Host（默认是 `hub.venue.lan`、`hub.venue.lan:8081`、`127.0.0.1:8081` 和 `localhost:8081`），其他一律回 400。明文闸机按地址连接 hub 时，要把 `<地址>:8081` 加进 `GATEPOST_STATUS_HOSTS`；这个变量会整个替换默认列表，仍要用的名字也要写上。闸机取票开始失败、或失败期间原因有变化时，记录 `event=ticket_fetch state=failed http=<状态码> curl=<错误码> reason=<原因>`；原因不变不重复记录；恢复时记录一次 `event=ticket_fetch state=recovered`。闸机安装新票单时保留已使用状态。配置设备 TLS 后，Hub 使用自己的证书通过 8443 端口分段同步数据中心的二进制票单，安装前验证 SHA-256。
 
 Hub 还在员工网络一侧的状态服务上提供 `/metrics`，与闸机 RPC 端口分开。实验环境将其绑定到 `10.77.20.10:8081`；只有员工网段或本机能读取指标。指标名称和标签见[运维指标](docs/operations/metrics.zh-CN.md)。Hub 随票单发送 `X-Content-SHA256`；闸机验证文件内容，并在替换旧票单之前准备 ETag 元数据。
 

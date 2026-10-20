@@ -41,7 +41,10 @@ def stop(process):
 
 
 def main():
-    gated, hub_binary = sys.argv[1:]
+    gated, hub_binary = (sys.argv[1:] if len(sys.argv) > 1 else
+                         ['build/debug/gated-test', 'build/debug/gate-hub-test'])
+    environment = {name: value for name, value in os.environ.items()
+                   if not name.startswith('GATEPOST_TLS_')}
     with tempfile.TemporaryDirectory() as directory:
         tickets = Path(directory) / 'tickets.txt'
         tickets.write_text('GP-000000000000\nGP-000000000001\n', encoding='ascii')
@@ -49,7 +52,8 @@ def main():
             reservation.bind(('127.0.0.1', 0))
             port = reservation.getsockname()[1]
         hub = subprocess.Popen([hub_binary, str(tickets), str(port), 'pool'],
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               env=environment)
         gates = []
         try:
             if not hub.stdout.readline().startswith(b'listening='):
@@ -58,7 +62,7 @@ def main():
                 gates.append(subprocess.Popen(
                     [gated, '--gate-id', name, '--hub', f'127.0.0.1:{port}', str(tickets)],
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                    bufsize=0))
+                    bufsize=0, env=environment))
             first = answer(gates[0], 'GP-000000000000')
             second = answer(gates[1], 'GP-000000000000')
             print(f'north: {first}')

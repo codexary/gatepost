@@ -508,11 +508,20 @@ int main(int argc, char **argv) {
             return 2;
         const char *configured_url = getenv("GATEPOST_TICKETS_URL");
         if (configured_url) {
+#ifndef GATEPOST_TEST_BUILD
+            if (strncasecmp(configured_url, "https://", 8) != 0 &&
+                strncasecmp(configured_url, "file://", 7) != 0) {
+                gate_log("ERROR", "startup", "state=failed reason=ticket_url_plaintext");
+                return 1;
+            }
+#endif
             if (snprintf(ticket_url, sizeof ticket_url, "%s", configured_url) >=
                 (int)sizeof ticket_url)
                 return 2;
+#ifdef GATEPOST_TEST_BUILD
             if (hub.tls_context && strncasecmp(configured_url, "http://", 7) == 0)
                 gate_log("WARN", "ticket_source", "state=plaintext reason=url_override");
+#endif
         } else if (hub.tls_context) {
             if (snprintf(ticket_url, sizeof ticket_url, "https://%s:8444/tickets",
                          HUB_SERVICE_NAME) >= (int)sizeof ticket_url ||
