@@ -509,7 +509,8 @@ static void serve_binary(hub *owner, int fd, SSL *tls, const char *peer_gate) {
     log_connection("connection_open", gate, peer);
     prometheus_connection(gate, 1);
     bool identity_checked = peer_gate == NULL;
-    while ((tls ? hub_tls_receive(tls, &reader, &request)
+    int tls_error = SSL_ERROR_NONE;
+    while ((tls ? hub_tls_receive(tls, &reader, &request, &tls_error)
                 : gate_recv_message(fd, &reader, &request, 10000)) == 0) {
         if (!identity_checked) {
             if (request.type != GATE_HELLO || request.length != strlen(peer_gate) ||
@@ -532,7 +533,7 @@ static void serve_binary(hub *owner, int fd, SSL *tls, const char *peer_gate) {
                 if (request.type == GATE_SCAN)
                     prometheus_scan(peer_gate, "error",
                                     (double)(timestamp_us(CLOCK_MONOTONIC) - started) / 1000000.0);
-                if (hub_tls_send(tls, &reply) != 0)
+                if (hub_tls_send(tls, &reply, &tls_error) != 0)
                     break;
                 continue;
             }
@@ -650,7 +651,8 @@ static void serve_binary(hub *owner, int fd, SSL *tls, const char *peer_gate) {
             }
         } else
             reply_text(&reply, GATE_ERROR, "unknown message type");
-        if ((tls ? hub_tls_send(tls, &reply) : gate_send_message(fd, &reply, 1000)) != 0)
+        if ((tls ? hub_tls_send(tls, &reply, &tls_error) : gate_send_message(fd, &reply, 1000)) !=
+            0)
             break;
         if (!previous) {
             cached_reply *entry = &cache[next_cache++ % 8];
@@ -664,6 +666,10 @@ static void serve_binary(hub *owner, int fd, SSL *tls, const char *peer_gate) {
     }
     log_connection("connection_close", gate, peer);
     prometheus_connection(gate, -1);
+    if (tls && tls_error != SSL_ERROR_SYSCALL && tls_error != SSL_ERROR_SSL) {
+        /* Send close_notify once. With no deadline, waiting for the peer could hold a worker. */
+        (void)SSL_shutdown(tls);
+    }
     SSL_free(tls);
     if (close(fd) != 0)
         gate_log_errno("close_client");

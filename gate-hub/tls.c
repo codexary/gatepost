@@ -95,9 +95,13 @@ const char *hub_tls_configure(SSL_CTX **context) {
         goto finish;
     if (SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION) != 1 ||
         SSL_CTX_set_max_proto_version(ctx, TLS1_3_VERSION) != 1 ||
-        SSL_CTX_load_verify_locations(ctx, ca, NULL) != 1 ||
+        SSL_CTX_set_num_tickets(ctx, 0) != 1 || SSL_CTX_load_verify_locations(ctx, ca, NULL) != 1 ||
         SSL_CTX_use_certificate_chain_file(ctx, cert) != 1 ||
         SSL_CTX_set_purpose(ctx, X509_PURPOSE_SSL_CLIENT) != 1)
+        goto finish;
+    /* The setter returns the previous mode, so verify the new mode separately. */
+    SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
+    if (SSL_CTX_get_session_cache_mode(ctx) != SSL_SESS_CACHE_OFF)
         goto finish;
     key_file = BIO_new_file(key, "rb");
     if (!key_file) {
@@ -144,11 +148,16 @@ fail:
     return NULL;
 }
 
-int hub_tls_receive(SSL *tls, gate_frame_reader *reader, gate_message *message) {
+int hub_tls_receive(SSL *tls, gate_frame_reader *reader, gate_message *message, int *tls_error) {
+    *tls_error = SSL_ERROR_NONE;
     for (;;) {
         unsigned char byte;
-        if (SSL_read(tls, &byte, 1) != 1)
+        ERR_clear_error();
+        int count = SSL_read(tls, &byte, 1);
+        if (count != 1) {
+            *tls_error = SSL_get_error(tls, count);
             return -1;
+        }
         size_t consumed = 0;
         int result = gate_frame_feed(reader, &byte, 1, &consumed, message);
         if (result < 0)
@@ -158,16 +167,20 @@ int hub_tls_receive(SSL *tls, gate_frame_reader *reader, gate_message *message) 
     }
 }
 
-int hub_tls_send(SSL *tls, const gate_message *message) {
+int hub_tls_send(SSL *tls, const gate_message *message, int *tls_error) {
+    *tls_error = SSL_ERROR_NONE;
     unsigned char wire[GATE_WIRE_HEADER + GATE_WIRE_MAX];
     size_t length = 0;
     if (gate_frame_encode(message, wire, sizeof wire, &length) != 0)
         return -1;
     size_t sent = 0;
     while (sent < length) {
+        ERR_clear_error();
         int count = SSL_write(tls, wire + sent, (int)(length - sent));
-        if (count <= 0)
+        if (count <= 0) {
+            *tls_error = SSL_get_error(tls, count);
             return -1;
+        }
         sent += (size_t)count;
     }
     return 0;

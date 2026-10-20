@@ -127,7 +127,7 @@ class HubTLS(unittest.TestCase):
             self.logs += errors
             self.hub = None
 
-    def connect(self, name='gate1', root=None, maximum=None):
+    def connect(self, name='gate1', root=None, maximum=None, suppress_ragged_eofs=True):
         context = ssl.create_default_context(ssl.Purpose.SERVER_AUTH,
                                              cafile=str(self.certs / 'hub/ca.pem'))
         if name:
@@ -137,7 +137,8 @@ class HubTLS(unittest.TestCase):
             context.maximum_version = maximum
         peer = socket.create_connection(('127.0.0.1', self.port), timeout=3)
         try:
-            return context.wrap_socket(peer, server_hostname='hub.venue.lan')
+            return context.wrap_socket(peer, server_hostname='hub.venue.lan',
+                                       suppress_ragged_eofs=suppress_ragged_eofs)
         except BaseException:
             peer.close()
             raise
@@ -205,12 +206,26 @@ class HubTLS(unittest.TestCase):
                 with self.connect() as peer:
                     self.assertEqual(peer.version(), 'TLSv1.3')
                     self.assertEqual(self.rpc(peer, 7, 'gate1'), (8, b'OK'))
+                    self.assertIsNotNone(peer.session)
+                    self.assertFalse(peer.session.has_ticket)
                     payload = self.scan()
                     self.assertEqual(self.rpc(peer, 3, payload, 2), (4, b'ACCEPT'))
                     self.assertEqual(self.rpc(peer, 3, payload, 2), (4, b'ACCEPT'))
                     self.assertEqual(self.rpc(peer, 3, payload, 3), (4, b'REJECT'))
                 modes = self.diagnostics('gate_listener')
                 self.assertEqual([line['state'] for line in modes], ['tls'])
+
+    def test_client_close_notify(self):
+        for mode in ('pool', 'per-connection'):
+            with self.subTest(mode=mode):
+                self.start(mode=mode)
+                try:
+                    with self.connect(suppress_ragged_eofs=False) as peer:
+                        self.assertEqual(self.rpc(peer, 7, 'gate1'), (8, b'OK'))
+                        with peer.unwrap() as plain:
+                            self.assertEqual(plain.recv(1), b'')
+                finally:
+                    self.stop()
 
     def test_client_certificate_required(self):
         self.start()
@@ -245,7 +260,7 @@ class HubTLS(unittest.TestCase):
             with self.subTest(kind=kind, payload=payload):
                 self.logs = b''
                 self.start()
-                with self.connect() as peer:
+                with self.connect(suppress_ragged_eofs=False) as peer:
                     peer.sendall(frame(kind, payload))
                     self.assertEqual(peer.recv(1), b'')
                 lines = self.diagnostics('tls_identity')
