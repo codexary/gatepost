@@ -4,13 +4,34 @@
 
 在仓库根目录运行 `./scripts/dev.sh build-image`，启动实验前必须先运行 `sh lab/keys.sh`。它在 `gatepost-build:current` 镜像中构建并运行 `ticket_sign`，将测试密钥对、`season1` 公钥文件和 `event7` 的 100 张签名票组成的票单写入 `lab/keys/generated/`，文件权限均为 `0600`。重复运行保留原密钥对；需要轮换时运行 `sh lab/keys.sh --rotate`。重新生成前先停止实验，完成后重新创建容器。Git 和镜像构建均排除该目录。真实条码由数据中心签发，这些密钥仅用于实验。签名所需的文件中，闸机挂载公钥文件和签名票单，hub 挂载票单。`keys.sh` 还为每台闸机生成独立的 32 字节 MAC 密钥，在生成目录的 `hub/<gate>.hex` 和 `gate/<gate>.hex` 各存一份（权限 0600，除非指定 `--rotate`，否则保留已有密钥）；hub 以只读方式挂载全部闸机密钥，每台闸机只挂载自己的密钥。
 
-`keys.sh` 还会在 `lab/keys/generated/tls/` 下生成仅供实验使用的 Ed25519 根 CA、场馆中间 CA 和设备证书；已有完整证书集会保留，除非指定 `--rotate`，缺少部分文件则报错退出。根私钥留在 `offline/`，永不挂载到服务，`issuer/` 也不挂载；各服务目录（`hub/`、`gate1/`、`gate2/`、`dc/`、`dc2/`）仅存放该服务的私钥、证书链及作为信任锚的根证书。
+`keys.sh` 还会在 `lab/keys/generated/tls/` 下生成仅供实验使用的 Ed25519 根 CA、场馆中间 CA 和设备证书；已有完整证书集会保留，除非指定 `--rotate`，缺少部分文件则报错退出。根私钥留在 `offline/`，永不挂载到服务，`issuer/` 也不挂载；各服务目录（`hub/`、`gate1/`、`gate2/`、`dc/`、`dc2/`）仅存放该服务的私钥、证书链及作为信任锚的根证书。hub 和两台闸机启动时使用 `lab/keys/generated/tls/` 中各自的设备证书，每个服务只以只读方式挂载自己的目录，7000 端口上的闸机通信因此使用 TLS。
 
 运行 `sh lab/two-gate-scan.sh`，脚本会准备密钥并启动场馆，让两个闸机扫描同一张签名票，再让 Gate 2 扫描另一张票，检查 `ACCEPT`、`REJECT`、`ACCEPT`，最后执行 `down -v`。
 
-抓包时先运行 `sh lab/keys.sh`，再运行 `docker compose -f lab/compose.yaml up -d --build`、`sh lab/socket-exchange.sh`，最后运行 `docker compose -f lab/compose.yaml down -v`。脚本扫描签名票单中的第三个条码，抓包保存承载这次扫码的 TCP 连接，从 SYN 到 FIN，以首个包为零点解码，并附 Linux 内核版本。每次交换各用一条短连接，抓包时间窗里还有闸机周期性的链路检查；脚本只保留闸机发往 hub 的负载中带这张票的那条连接，找不到就报错退出。读取已保存的抓包可用 `tcpdump -nn -ttttt -A -r lab/captures/socket-exchange/connection.pcap`。闸机周期性发送有 frame 的 `HELLO` 和 `CONFIG` 检查 hub 链路并驱动 `LED NET`；扫描使用同一个 hub 地址。若 hub 不应答，闸机在 300 ms 扫描期限内放弃等待，继续本地判断。
+抓包时先运行 `sh lab/keys.sh`，再运行 `docker compose -f lab/compose.yaml up -d --build`、`sh lab/socket-exchange.sh`，最后运行 `docker compose -f lab/compose.yaml down -v`。请使用新启动的实验环境，期间不要进行其他扫码。脚本在 gate1 的 `eth0` 上抓包，送入签名票单中的第三个条码。送入前先记下 hub 日志的行数，随后只查新增日志，找到这次扫码的 `event=scan gate=gate1 ticket=<id>`。承载扫码的连接必须在该行之前有 `connection_open`，之后有同一 `peer=10.77.10.11:<port>` 的 `connection_close`，且关闭行的闸机编号为 `gate=gate1`。连接由 hub 日志定位，不再通过负载中的条码查找。闸机每秒还会建立链路检查连接；找不到扫码、连接尚未关闭，或有多个端口都可能承载这次扫码时，脚本会报错退出。
 
-实验环境启动后，运行 `sh lab/device-tls.sh`，检查工作人员笔记本能否通过明文 HTTP 读取票单，以及闸机扫码的抓包中是否可见闸机编号和票号。在闸机连接和票单得到保护之前，两项检查都会失败。
+结果写入 `lab/captures/socket-exchange/` 下的 `tls-connection.pcap` 和 `tls-connection.txt`，同时刷新 `kernel.txt`、`gate-ss.txt`、`hub-ss.txt`。文本文件由 `tshark` 解码，只列出 TLS 记录距首包的时间、传输方向、内容类型和长度，不含负载字节。每条记录分别取类型：TLS 1.3 加密记录用 `tls.record.opaque_type`（值为 23），明文记录用 `tls.record.content_type`，保持记录顺序，并将类型与该条记录的长度配对。仓库中原有的 `connection.pcap` 录制于启用设备 TLS 之前；它和 `connection.txt` 都保留不动，作为明文对照。
+
+前后两份抓包使用同一套检查：按 TCP 连接和方向分别重组负载，依据序号处理分段与重传，遇到缺口就断开，不把两侧字节拼起来。输出用 yes/no 表示能否看到 `GTP1`、`gate1` 和条码标记（`GP1|`，或旧格式的 `GP-` 后接 12 位数字）。新抓包还会报告本次票号是否可见，以及两个方向各有多少条 TLS application-data 记录。新增的 `after connection duration ms: <N.N>` 行表示所选连接从首个 SYN 到最后一个包的耗时，单位为毫秒，保留一位小数。脚本不会打印负载字节、票号值、MAC 或密钥。明文对照缺少任一标记、TLS 抓包暴露任一标记或本次票号、任一方向没有 TLS 应用数据，都会以非零状态退出。抓包丢包或解码失败也会使检查失败。抓包必须只有一条 TCP 流，双方都发过 SYN，两个方向都有负载，并且至少出现一个 FIN 或 RST。闸机发出 `close_notify` 和 FIN 后关闭 socket；hub 随后发来 `close_notify` 时，闸机内核会回复一个无害的 RST。hub 的 FIN 不一定能在 RST 之前被抓到，因此两个演练都接受 FIN 或 RST 作为连接结束的标志。
+
+一次运行的输出如下：
+
+```text
+before GTP1 visible: yes
+before gate1 visible: yes
+before barcode visible: yes
+after GTP1 visible: no
+after gate1 visible: no
+after barcode visible: no
+after ticket id visible: no
+after TLS application-data gate1->hub: 6
+after TLS application-data hub->gate1: 8
+after connection duration ms: 3.6
+```
+
+闸机周期性发送有 frame 的 `HELLO` 和 `CONFIG` 检查 hub 链路并驱动 `LED NET`；扫描使用同一个 hub 地址。若 hub 不应答，闸机在 300 ms 扫描期限内放弃等待，继续本地判断。
+
+实验环境启动后，运行 `sh lab/device-tls.sh`，检查工作人员笔记本能否通过明文 HTTP 读取票单，以及闸机扫码的抓包中是否可见闸机编号和票号。在闸机连接和票单得到保护之前，两项检查都会失败。检查 2 要求同一条 TCP 流的两个方向都有负载，且至少出现一个 FIN 或 RST。
 
 ```mermaid
 flowchart LR

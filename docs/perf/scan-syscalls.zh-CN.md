@@ -2,6 +2,27 @@
 
 # 扫描路径的系统调用与延迟
 
+## 设备 TLS 下的闸机 RPC
+
+闸机每次 RPC 都新开一条短的 TLS 1.3 连接，完整握手一次：闸机不复用会话，hub
+也不签发会话票据。场馆实验刚切到设备 TLS 时，一条连接从 SYN 到关闭要 42 ms
+左右：hub 在握手后多发了两张闸机从来不用的会话票据；闸机的 `HELLO` 到达后，hub 的回复被 Nagle 算法留住，要等闸机确认票据，而闸机的延迟 ACK 约 40 毫秒后才来。[e210b14](../../../../commit/e210b14a2a71c3d4fefaf9eaf735384f8bcd3cf6) 和
+[ae77947](../../../../commit/ae77947c24eab8c3a56dcaf1905b2b402a6ed36f) 之后，在场馆实验里从 gate1
+的 `eth0` 上连续抓到的五条链路检查连接（`HELLO` 加 `CONFIG`）用时如下：
+
+| 连接 | 从 SYN 到最后一个包（ms） |
+|---|---:|
+| 1 | 1.8 |
+| 2 | 6.3 |
+| 3 | 5.9 |
+| 4 | 2.5 |
+| 5 | 4.6 |
+
+每条连接的大部分时间花在握手上，离 300 ms 的 RPC 期限还很远。这些数字是在一台
+主机上的实验环境里测的：Docker 跑在 Ubuntu 24.04 aarch64 虚拟机中（6 个 CPU、12 GB 内存，内核 `6.8.0-151-generic`），不是场馆现场硬件上的结果。
+
+## 扫描的系统调用
+
 运行 `./scripts/dev.sh shell`，再在容器内运行 `scripts/scan-syscalls.sh` 和 `scripts/scan-latency.sh 1000`。脚本把完整的系统调用记录与输出保存在 `build/scan-observation/`。记录筛选 `read,write,openat,close,clock_gettime,rt_sigaction,rt_sigprocmask,poll,ppoll,wait4`；汇总数据包括启动和关闭调用，不能当作每次扫描的调用次数。决定本身是最后一次扫描器 `read` 与输出 `write` 之间的用户态代码，没有名为“decide”的系统调用。
 
 记录环境为 Docker Desktop LinuxKit `7.0.14-linuxkit`（aarch64，Apple silicon）、调试版本、1000 次不同的合成扫描。负载工具每次发送一个条码，等到回答后再发送下一个。延迟包括 pipe 往返、调度和守护进程的工作。容器调度与缓存会影响数值。

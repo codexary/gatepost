@@ -79,8 +79,12 @@ services:
       - GATEPOST_HUB_CONFIG=/etc/gatepost/hub.conf
       - GATEPOST_REPORT_FILE=/var/lib/gatepost/reports.log
       - GATEPOST_MAC_KEY_DIR=/mac-keys
+      - GATEPOST_TLS_CA=/etc/gatepost/tls/ca.pem
+      - GATEPOST_TLS_CERT=/etc/gatepost/tls/chain.pem
+      - GATEPOST_TLS_KEY=/etc/gatepost/tls/key.pem
     dns: [10.77.20.53]
     volumes:
+      - "./keys/generated/tls/hub:/etc/gatepost/tls:ro"
       - "./hub.conf:/etc/gatepost/hub.conf:ro"
       - "./keys/generated/hub:/mac-keys/hub:ro"
       - "./runtime/hub:/var/lib/gatepost"
@@ -110,7 +114,11 @@ services:
       - GATEPOST_PUBLIC_KEYS=/tickets/tickets-public.txt
       - GATEPOST_EVENT_ID=event7
       - GATEPOST_MAC_KEY_DIR=/mac-keys
+      - GATEPOST_TLS_CA=/etc/gatepost/tls/ca.pem
+      - GATEPOST_TLS_CERT=/etc/gatepost/tls/chain.pem
+      - GATEPOST_TLS_KEY=/etc/gatepost/tls/key.pem
     volumes:
+      - "./keys/generated/tls/gate1:/etc/gatepost/tls:ro"
       - "./runtime/gate1:/var/lib/gatepost"
       - "./keys/generated/gate/gate1.hex:/mac-keys/gate/gate1.hex:ro"
       - "./keys/generated/tickets.txt:/tickets/tickets.txt:ro"
@@ -139,7 +147,11 @@ services:
       - GATEPOST_PUBLIC_KEYS=/tickets/tickets-public.txt
       - GATEPOST_EVENT_ID=event7
       - GATEPOST_MAC_KEY_DIR=/mac-keys
+      - GATEPOST_TLS_CA=/etc/gatepost/tls/ca.pem
+      - GATEPOST_TLS_CERT=/etc/gatepost/tls/chain.pem
+      - GATEPOST_TLS_KEY=/etc/gatepost/tls/key.pem
     volumes:
+      - "./keys/generated/tls/gate2:/etc/gatepost/tls:ro"
       - "./runtime/gate2:/var/lib/gatepost"
       - "./keys/generated/gate/gate2.hex:/mac-keys/gate/gate2.hex:ro"
       - "./keys/generated/tickets.txt:/tickets/tickets.txt:ro"

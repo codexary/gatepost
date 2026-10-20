@@ -4,13 +4,34 @@ English | [简体中文](README.zh-CN.md)
 
 From the repository root, build the image with `./scripts/dev.sh build-image`, then run `sh lab/keys.sh` before starting the lab. It builds and runs `ticket_sign` inside `gatepost-build:current`, creating a test key pair, the `season1` public keyring and 100 signed tickets for `event7` in `lab/keys/generated/`, with file permissions `0600`. Re-running keeps the key pair; use `sh lab/keys.sh --rotate` to replace it. Stop the lab before regenerating files, then recreate its containers. Git and image builds exclude this directory. Real tickets are signed by the data centre; these keys are only for the lab. For ticket signatures, gates mount the public keyring and signed list, and the hub mounts the list. `keys.sh` also creates a separate 32-byte MAC key for each gate in `hub/<gate>.hex` and `gate/<gate>.hex` under the generated directory (0600, preserved unless `--rotate` is used); the hub mounts all gate keys read-only, while each gate mounts only its own.
 
-`keys.sh` also creates a test-only Ed25519 root CA, venue intermediate and device certificates under `lab/keys/generated/tls/`, preserving a complete set unless `--rotate` is used and refusing a partial set. The root key stays in `offline/` and is never mounted; `issuer/` is also never mounted, and each service directory (`hub/`, `gate1/`, `gate2/`, `dc/`, `dc2/`) holds only that service's private key, certificate chain and root trust anchor.
+`keys.sh` also creates a test-only Ed25519 root CA, venue intermediate and device certificates under `lab/keys/generated/tls/`, preserving a complete set unless `--rotate` is used and refusing a partial set. The root key stays in `offline/` and is never mounted; `issuer/` is also never mounted, and each service directory (`hub/`, `gate1/`, `gate2/`, `dc/`, `dc2/`) holds only that service's private key, certificate chain and root trust anchor. The hub and both gates start with their own device certificates from `lab/keys/generated/tls/`, each mounting only its own directory read-only, so gate traffic on port 7000 uses TLS.
 
 Run `sh lab/two-gate-scan.sh` to prepare the keys, start the venue, scan the same signed ticket at two gates and a second ticket at Gate 2, check `ACCEPT`, `REJECT`, `ACCEPT`, and tear down with `down -v`.
 
-For a packet capture, run `sh lab/keys.sh`, `docker compose -f lab/compose.yaml up -d --build`, `sh lab/socket-exchange.sh`, and `docker compose -f lab/compose.yaml down -v`. The capture contains the TCP connection that carried the scan of the third barcode in the signed list, from SYN to FIN, decoded with times relative to its first packet, and the Linux kernel release. Each exchange uses its own short connection, so the capture window also holds the gate's periodic link checks; the script keeps the connection whose gate-to-hub payload carries the ticket and stops if none does. Read the saved capture with `tcpdump -nn -ttttt -A -r lab/captures/socket-exchange/connection.pcap`. The gate's periodic framed `HELLO` and `CONFIG` requests check reachability and drives `LED NET`; scans use the same hub endpoint. A hub that does not answer is abandoned within the 300 ms scan deadline, and local admission continues.
+For a packet capture, run `sh lab/keys.sh`, `docker compose -f lab/compose.yaml up -d --build`, `sh lab/socket-exchange.sh`, and `docker compose -f lab/compose.yaml down -v`. Use a fresh lab without other scans: the script feeds the third signed barcode and captures gate1's `eth0`. It records the hub log's line count before feeding the barcode, then finds the new `event=scan gate=gate1 ticket=<id>` line. The selected connection must have a `connection_open` before that scan and a matching `connection_close` after it, with `peer=10.77.10.11:<port>` and `gate=gate1` at close. Selection uses the hub log, not packet payload. The gate also opens link-check connections every second; a missing scan, an unclosed connection or more than one possible port makes the script fail rather than guess.
 
-With the lab running, `sh lab/device-tls.sh` checks that the staff laptop cannot read the ticket list over plaintext HTTP and that a capture of a gate scan does not reveal the gate id or ticket id. Both checks fail until the gate connection and the ticket list are protected.
+The script writes `tls-connection.pcap` and `tls-connection.txt` under `lab/captures/socket-exchange/`, and refreshes `kernel.txt`, `gate-ss.txt` and `hub-ss.txt`. The text file uses `tshark` to list TLS records: time relative to the first packet, direction, content type and length, without payload bytes. For each record, it uses `tls.record.opaque_type` for encrypted TLS 1.3 records (type 23) and `tls.record.content_type` for plaintext records, preserving record order and pairing each type with its own length. The committed `connection.pcap` was recorded before device TLS; it and `connection.txt` remain unchanged as the plaintext baseline.
+
+For both captures, the script reassembles TCP payload per stream and direction using sequence numbers, removes retransmission overlap and never joins across gaps. It prints yes/no for visible `GTP1`, `gate1` and a barcode (`GP1|` or legacy `GP-` plus 12 digits). For the new capture it also prints whether this scan's ticket id is visible and the number of TLS application-data records in each direction. The extra `after connection duration ms: <N.N>` line measures from the first SYN to the last packet of the selected connection, in milliseconds to one decimal place. It never prints payload bytes, ticket values, MACs or keys. It exits non-zero if any baseline marker is absent, any marker or the scan's ticket id appears after TLS, or either direction has no TLS application data. Capture loss and decoding errors also fail the check. The capture must contain exactly one TCP stream, a SYN from each side, payload in both directions and at least one FIN or RST. The gate sends `close_notify` and FIN, then closes its socket; when the hub sends its `close_notify`, the gate kernel replies with a harmless RST. The hub's FIN may not appear before that RST, so the drills accept either FIN or RST as the end of a connection.
+
+One run printed:
+
+```text
+before GTP1 visible: yes
+before gate1 visible: yes
+before barcode visible: yes
+after GTP1 visible: no
+after gate1 visible: no
+after barcode visible: no
+after ticket id visible: no
+after TLS application-data gate1->hub: 6
+after TLS application-data hub->gate1: 8
+after connection duration ms: 3.6
+```
+
+The gate's periodic framed `HELLO` and `CONFIG` requests check reachability and drive `LED NET`; scans use the same hub endpoint. A hub that does not answer is abandoned within the 300 ms scan deadline, and local admission continues.
+
+With the lab running, `sh lab/device-tls.sh` checks that the staff laptop cannot read the ticket list over plaintext HTTP and that a capture of a gate scan does not reveal the gate id or ticket id. Both checks fail until the gate connection and the ticket list are protected. Check 2 requires payload in both directions and at least one FIN or RST in the same TCP stream.
 
 ```mermaid
 flowchart LR

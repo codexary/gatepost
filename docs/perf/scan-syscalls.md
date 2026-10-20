@@ -2,6 +2,31 @@ English | [简体中文](scan-syscalls.zh-CN.md)
 
 # Scan path system calls and latency
 
+## Gate RPCs over device TLS
+
+Each gate RPC is one short TLS 1.3 connection with a full handshake:
+gates do not resume sessions, and the hub issues no session tickets.
+When the venue lab was first switched to device TLS, a connection took
+about 42 ms from SYN to close. The hub sent two session tickets that no gate uses after the handshake; when the gate's `HELLO` arrived, Nagle held the hub's reply until the gate acknowledged the tickets, and that delayed ACK came about 40 ms later. After [e210b14](../../../../commit/e210b14a2a71c3d4fefaf9eaf735384f8bcd3cf6)
+and [ae77947](../../../../commit/ae77947c24eab8c3a56dcaf1905b2b402a6ed36f), five consecutive link-check
+connections (`HELLO` and `CONFIG`) captured on gate1's `eth0` in the
+venue lab took:
+
+| Connection | SYN to last packet (ms) |
+|---|---:|
+| 1 | 1.8 |
+| 2 | 6.3 |
+| 3 | 5.9 |
+| 4 | 2.5 |
+| 5 | 4.6 |
+
+Most of each connection is the handshake, well inside the 300 ms RPC
+deadline. These numbers come from the lab in Docker on an Ubuntu 24.04 aarch64
+virtual machine (6 CPUs, 12 GB of memory, kernel `6.8.0-151-generic`) on one
+host, not from venue hardware.
+
+## Scan system calls
+
 Run `./scripts/dev.sh shell`, then `scripts/scan-syscalls.sh` and `scripts/scan-latency.sh 1000` inside the container. The scripts save the full trace and output under `build/scan-observation/`. The trace filters `read,write,openat,close,clock_gettime,rt_sigaction,rt_sigprocmask,poll,ppoll,wait4`; the summary includes startup and shutdown calls, so it is not a per-scan count. The decision itself is ordinary user-space code between the last scanner `read` and the output `write`; there is no system call named “decide”.
 
 Recorded on Docker Desktop LinuxKit `7.0.14-linuxkit` (aarch64, Apple silicon), debug build, 1000 unique synthetic scans. The load tool sends one barcode and waits for its answer before sending the next. Latency includes pipe exchange, scheduling and daemon work. Container scheduling and caches affect the values.

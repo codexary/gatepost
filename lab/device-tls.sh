@@ -166,17 +166,18 @@ result = subprocess.run([
     "tshark", "-n", "-r", capture, "-Y", "tcp.port == 7000",
     "-T", "fields", "-e", "tcp.stream", "-e", "ip.src",
     "-e", "tcp.seq", "-e", "tcp.payload", "-e", "tcp.flags.fin",
+    "-e", "tcp.flags.reset",
 ], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, text=True)
 streams = collections.defaultdict(list)
-finished = collections.defaultdict(set)
+finished = set()
 packets = 0
 for line in result.stdout.splitlines():
-    stream, source, sequence, payload, fin = line.split("\t")
+    stream, source, sequence, payload, fin, reset = line.split("\t")
     packets += 1
     if payload:
         streams[stream, source].append((int(sequence), bytes.fromhex(payload.replace(":", ""))))
-    if fin == "1":
-        finished[stream].add(source)
+    if fin == "1" or reset == "1":
+        finished.add(stream)
 
 visible = [False, False]
 needles = [b"gate1", ticket_id.encode("ascii")]
@@ -195,9 +196,11 @@ for segments in streams.values():
             visible[i] |= needle in data
 
 # Empty captures and one-way traffic are not evidence of protected scans.
-complete = any(len(sources) == 2 and
-               all((stream, source) in streams for source in sources)
-               for stream, sources in finished.items())
+# Require payload both ways and a FIN or RST in that stream: the gate can
+# reset the hub's close_notify after closing its own socket.
+complete = any(all((stream, source) in streams
+                   for source in ("10.77.10.11", "10.77.20.10"))
+               for stream in finished)
 print(packets, int(complete), *("yes" if found else "no" for found in visible))
 # hub.venue.lan is a public TLS server name; deliberately do not search for it.
 PY
