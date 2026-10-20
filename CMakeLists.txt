@@ -141,7 +141,8 @@ add_test(NAME arp_watch COMMAND test_arp_watch)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(NAME gated_tls COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_gated_tls.py $<TARGET_FILE:gated> $<TARGET_FILE:gate-hub> $<TARGET_FILE:ticket_sign>)
-set_tests_properties(gated_tls PROPERTIES TIMEOUT 60)
+# The ticket-fetch reason test waits for two 20-second refetches.
+set_tests_properties(gated_tls PROPERTIES TIMEOUT 120)
 add_test(NAME hub_tls COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_hub_tls.py $<TARGET_FILE:gate-hub>)
 set_tests_properties(hub_tls PROPERTIES TIMEOUT 40)
@@ -220,3 +221,5 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 add_test(NAME status_deadline COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_status_deadline.py $<TARGET_FILE:gate-hub>)
+set_tests_properties(gated_tls http_distribution offline_reports protocol_compat status_deadline
+  PROPERTIES RESOURCE_LOCK status_ports)

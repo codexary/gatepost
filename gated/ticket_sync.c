@@ -84,7 +84,34 @@ static int digest_matches(const char *path, const char *expected) {
 }
 static long last_http_status;
 static CURLcode last_curl_result;
-static int fetch_tickets(const char *url, const char *path) {
+static const char *last_failure_reason;
+
+static const char *curl_failure_reason(CURLcode result, long status) {
+    switch (result) {
+    case CURLE_OK:
+        return status == 200 || status == 304 ? "install" : "http";
+    case CURLE_OPERATION_TIMEDOUT:
+        return "timeout";
+    case CURLE_COULDNT_CONNECT:
+    case CURLE_COULDNT_RESOLVE_HOST:
+        return "connect";
+    case CURLE_PEER_FAILED_VERIFICATION:
+        return "tls_certificate";
+    case CURLE_SSL_CONNECT_ERROR:
+        return "tls_handshake";
+    case CURLE_SSL_CERTPROBLEM:
+    case CURLE_SSL_CACERT_BADFILE:
+        return "tls_config";
+    case CURLE_RECV_ERROR:
+    case CURLE_SEND_ERROR:
+    case CURLE_GOT_NOTHING:
+        return "connection";
+    default:
+        return "other";
+    }
+}
+
+static int fetch_tickets(const char *url, const char *path, const gate_ticket_tls *tls) {
     char temporary[512], meta_path[512], meta_temp[512], backup[512], etag[100] = {0};
     if (snprintf(temporary, sizeof temporary, "%s.downloadXXXXXX", path) >= (int)sizeof temporary ||
         snprintf(meta_path, sizeof meta_path, "%s.etag", path) >= (int)sizeof meta_path ||
@@ -120,6 +147,14 @@ static int fetch_tickets(const char *url, const char *path) {
         unlink(temporary);
         return -1;
     }
+    /* Over TLS the body arrives in small records; write it to storage in large blocks.
+       Fetches run one at a time in the main loop, so one static buffer is enough. */
+    static char download_buffer[1024 * 1024];
+    if (setvbuf(file, download_buffer, _IOFBF, sizeof download_buffer) != 0) {
+        fclose(file);
+        unlink(temporary);
+        return -1;
+    }
     CURL *curl = curl_easy_init();
     if (!curl) {
         fclose(file);
@@ -128,6 +163,7 @@ static int fetch_tickets(const char *url, const char *path) {
     }
     fetch state = {.file = file};
     struct curl_slist *headers = NULL;
+    struct curl_slist *connect_to = NULL;
     char conditional[160];
     if (etag[0] && access(path, F_OK) == 0) {
         if (snprintf(conditional, sizeof conditional, "If-None-Match: %s", etag) >=
@@ -144,17 +180,37 @@ static int fetch_tickets(const char *url, const char *path) {
     curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, header_read);
     curl_easy_setopt(curl, CURLOPT_HEADERDATA, &state);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, 300L);
+    if (tls && tls->files && strncasecmp(url, "https://", 8) == 0) {
+        if (tls->connect_to) {
+            connect_to = curl_slist_append(NULL, tls->connect_to);
+            if (!connect_to || curl_easy_setopt(curl, CURLOPT_CONNECT_TO, connect_to) != CURLE_OK ||
+                curl_easy_setopt(curl, CURLOPT_NOPROXY, "*") != CURLE_OK)
+                goto tls_config_fail;
+        }
+        if (curl_easy_setopt(curl, CURLOPT_CAINFO, tls->files->ca) != CURLE_OK ||
+            curl_easy_setopt(curl, CURLOPT_CAPATH, NULL) != CURLE_OK ||
+            curl_easy_setopt(curl, CURLOPT_SSLCERT, tls->files->cert) != CURLE_OK ||
+            curl_easy_setopt(curl, CURLOPT_SSLKEY, tls->files->key) != CURLE_OK ||
+            curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L) != CURLE_OK ||
+            curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L) != CURLE_OK ||
+            curl_easy_setopt(curl, CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSv1_3) != CURLE_OK ||
+            curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https") != CURLE_OK ||
+            curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L) != CURLE_OK)
+            goto tls_config_fail;
+    }
     CURLcode result = curl_easy_perform(curl);
     long status = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
     last_http_status = status;
     last_curl_result = result;
+    last_failure_reason = curl_failure_reason(result, status);
     if (result != CURLE_OK || (status != 200 && status != 304))
         goto fail;
     if (status == 304) {
         fclose(file);
         unlink(temporary);
         curl_slist_free_all(headers);
+        curl_slist_free_all(connect_to);
         curl_easy_cleanup(curl);
         return 0;
     }
@@ -229,26 +285,34 @@ static int fetch_tickets(const char *url, const char *path) {
     if (gate_sync_parent(path) != 0)
         gate_log_errno("ticket_directory_sync");
     curl_slist_free_all(headers);
+    curl_slist_free_all(connect_to);
     curl_easy_cleanup(curl);
     return bad ? -1 : 1;
+tls_config_fail:
+    last_failure_reason = "tls_config";
 fail:
     if (file)
         fclose(file);
     unlink(temporary);
     curl_slist_free_all(headers);
+    curl_slist_free_all(connect_to);
     curl_easy_cleanup(curl);
     return -1;
 }
-int gate_fetch_tickets(const char *url, const char *path) {
+int gate_fetch_tickets(const char *url, const char *path, const gate_ticket_tls *tls) {
     static bool failing;
+    static const char *logged_failure_reason;
     last_http_status = 0;
     last_curl_result = CURLE_OK;
-    int result = fetch_tickets(url, path);
-    if (result < 0 && !failing)
-        gate_log("WARN", "ticket_fetch", "state=failed http=%ld curl=%d", last_http_status,
-                 (int)last_curl_result);
+    last_failure_reason = "install";
+    int result = fetch_tickets(url, path, tls);
+    if (result < 0 && (!failing || !logged_failure_reason ||
+                       strcmp(logged_failure_reason, last_failure_reason) != 0))
+        gate_log("WARN", "ticket_fetch", "state=failed http=%ld curl=%d reason=%s",
+                 last_http_status, (int)last_curl_result, last_failure_reason);
     else if (result >= 0 && failing)
         gate_log("INFO", "ticket_fetch", "state=recovered");
     failing = result < 0;
+    logged_failure_reason = failing ? last_failure_reason : NULL;
     return result;
 }

@@ -4,6 +4,7 @@
 #include "log.h"
 #include "protocol_io.h"
 #include "tickets.h"
+#include "tls.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -266,9 +267,6 @@ typedef struct {
     int fd;
     SSL *tls;
 } hub_connection;
-
-/* Gates check the hub certificate against this fixed service name. */
-static const char HUB_SERVICE_NAME[] = "hub.venue.lan";
 
 static int before_deadline(long long deadline) {
     if (now_ms() < deadline)

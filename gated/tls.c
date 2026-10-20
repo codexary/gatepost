@@ -64,11 +64,12 @@ static int no_password(char *buffer, int size, int writing, void *argument) {
     return 0;
 }
 
-const char *gated_tls_configure(SSL_CTX **context, const char *gate_id) {
+const char *gated_tls_configure(SSL_CTX **context, const char *gate_id, gated_tls_files *files) {
     const char *ca = getenv("GATEPOST_TLS_CA");
     const char *cert = getenv("GATEPOST_TLS_CERT");
     const char *key = getenv("GATEPOST_TLS_KEY");
     *context = NULL;
+    *files = (gated_tls_files){0};
     if (!ca && !cert && !key)
         return NULL;
     if (!ca || !cert || !key)
@@ -111,6 +112,7 @@ const char *gated_tls_configure(SSL_CTX **context, const char *gate_id) {
     SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
     SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
     *context = ctx;
+    *files = (gated_tls_files){.ca = ca, .cert = cert, .key = key};
     ctx = NULL;
     reason = NULL;
 finish:

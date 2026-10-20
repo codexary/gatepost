@@ -141,6 +141,22 @@ The data-centre stub exposes a binary list with `ETag` and byte ranges. The hub 
 
 The hub's C HTTP listener on port 8081 serves `/status`, `/metrics` and `/tickets`; with device TLS configured, port 8444 serves the same paths over TLS to venue CA-signed gate certificates. `GATEPOST_STATUS_HOSTS` is a comma-separated list of accepted Host values; the default includes the venue name and local loopback addresses. `/tickets` supports `ETag`, `If-None-Match` with 304, and single open-ended byte ranges. Gates fetch the list on startup and every 20 seconds, install it with `fsync` and `rename`, and carry used-ticket state across a reload. Right after the lab starts, the hub may not be answering yet, so a gate's first fetch can time out and log `event=ticket_fetch state=failed`; the next fetch, 20 seconds later, succeeds and logs `state=recovered`. Run `sh lab/http-status.sh` for request validation. The lab's gates use `--hub 10.77.20.10:7000`, so `lab/compose.yaml` adds `10.77.20.10:8081` to the hub's `GATEPOST_STATUS_HOSTS` next to the default names. After the lab starts, run `sh lab/http-sync-install.sh`: it waits until both gates hold the ETag of the list the hub serves on `/tickets` and fails if either does not.
 
+The gate logs a `ticket_fetch` failure when fetching starts failing or the reason changes, and logs `state=recovered` after a successful fetch. Read `http` and `curl` alongside the reason:
+
+| `reason` | What to check on call |
+| --- | --- |
+| `connect` | Check hub DNS, address, listener and network reachability. |
+| `timeout` | Check network latency and whether the hub is stalled. |
+| `tls_certificate` | Check the hub certificate chain and `hub.venue.lan` name. |
+| `tls_handshake` | Check TLS version and handshake errors on both sides. |
+| `tls_config` | Check the gate's TLS file paths and certificate setup. |
+| `connection` | Check resets and both logs. If the hub rejects the gate certificate, the gate logs `reason=connection curl=56` while the hub logs `status_client state=handshake_failed peer=<gate address>`; read them together. |
+| `http` | Check the HTTP status and hub ticket endpoint. |
+| `install` | Check the downloaded list, digest and local write path. |
+| `other` | Use the curl code to investigate an unclassified transfer error. |
+
+With device TLS configured, an `http://` `GATEPOST_TICKETS_URL` override also logs `event=ticket_source state=plaintext reason=url_override` at startup.
+
 ## UDP measurement and offline admissions
 
 Run `sh lab/udp-window.sh` to measure stop-and-wait and an eight-packet window under `tc netem` delay and loss. The measured UDP datagrams carry gate IDs and are tracked separately by the hub. Scans and offline reports use the framed TCP gate protocol in the product. Run `sh lab/offline-reports.sh` with the venue lab up: it stops the hub, admits the same ticket at two gates, starts the hub, and checks the duplicate count in `/status`. `GATEPOST_OFFLINE_FILE` selects the gate's append-only journal; give each gate a persistent writable path. The hub's `GATEPOST_REPORT_FILE` is on the venue lab's persistent bind mount. If the journal is shortened or replaced while the gate runs, the gate logs `offset_reset` and uploads it again from the start; the hub ignores reports it already holds.

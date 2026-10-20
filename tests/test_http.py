@@ -140,7 +140,8 @@ with tempfile.TemporaryDirectory() as directory:
         refused = subprocess.run([GATED, '--hub', f'127.0.0.1:{refusing_port}', str(gate_file)],
                                  input='', text=True, capture_output=True, timeout=5)
         assert refused.returncode == 0 and gate_file.read_bytes() == kept, refused
-        assert refused.stderr.count('event=ticket_fetch state=failed http=400 curl=0') == 1, refused
+        assert refused.stderr.count('event=ticket_fetch state=failed http=400 curl=0 '
+                                    'reason=http') == 1, refused
     finally:
         hub.terminate()
         hub.wait(timeout=3)

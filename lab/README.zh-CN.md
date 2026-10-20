@@ -133,6 +133,22 @@ hub 从有 frame 的 `HELLO` 消息获取闸机身份，不依靠来源 IP。若
 
 hub 的 C HTTP 服务在 8081 端口提供 `/status`、`/metrics` 和 `/tickets`；配置设备 TLS 后，8444 端口通过 TLS 向持有场馆 CA 签发的闸机证书的客户端提供相同接口。`GATEPOST_STATUS_HOSTS` 是允许的 Host 值列表，以逗号分隔；默认包含场馆名称和本机回环地址。`/tickets` 支持 `ETag`、`If-None-Match` 返回 304，以及单个开放式字节范围。闸机在启动时及此后每 20 秒获取票单，通过 `fsync` 和 `rename` 安装，并在重载时保留已用票状态。实验刚启动时，hub 可能还没开始应答，闸机第一轮取票会超时，记下 `event=ticket_fetch state=failed`；20 秒后的下一轮取票成功，记下 `state=recovered`。运行 `sh lab/http-status.sh` 检查请求校验。实验环境的闸机使用 `--hub 10.77.20.10:7000`，所以 `lab/compose.yaml` 在 hub 的 `GATEPOST_STATUS_HOSTS` 里，除默认名字外还加上 `10.77.20.10:8081`。实验环境启动后运行 `sh lab/http-sync-install.sh`：它等到两台闸机都持有 hub 在 `/tickets` 上所发票单的 ETag，任何一台没有就以失败退出。
 
+闸机取票开始失败、或失败期间原因有变化时记录 `ticket_fetch` 日志，成功获取票单后记录 `state=recovered`。值班时结合 `http` 和 `curl` 字段判断：
+
+| `reason` | 值班时检查什么 |
+| --- | --- |
+| `connect` | 检查 hub 的 DNS、地址、监听端口和网络可达性。 |
+| `timeout` | 检查网络延迟及 hub 是否卡住。 |
+| `tls_certificate` | 检查 hub 的证书链和 `hub.venue.lan` 名称。 |
+| `tls_handshake` | 对照两端日志检查 TLS 版本和握手错误。 |
+| `tls_config` | 检查闸机的 TLS 文件路径和证书配置。 |
+| `connection` | 检查连接重置及两端日志。hub 拒绝闸机证书时，闸机记录 `reason=connection curl=56`，同时 hub 记录 `status_client state=handshake_failed peer=<闸机地址>`；应对照查看。 |
+| `http` | 根据 HTTP 状态码检查 hub 的票单接口。 |
+| `install` | 检查下载的票单、摘要和本地写入路径。 |
+| `other` | 根据 curl 错误码调查未分类的传输错误。 |
+
+配置设备 TLS 时，若将 `GATEPOST_TICKETS_URL` 覆盖为 `http://` 地址，闸机启动时还会记录 `event=ticket_source state=plaintext reason=url_override`。
+
 ## UDP 测量与离线放行
 
 运行 `sh lab/udp-window.sh`，在 `tc netem` 延迟和丢包条件下测量 stop-and-wait 与八包窗口。测量用的 UDP datagram 携带闸机 ID，hub 分别跟踪各台闸机。产品中的扫描和离线报告使用带 frame 的 TCP 闸机协议。启动场馆环境后运行 `sh lab/offline-reports.sh`：脚本停止 hub、让两台闸机放行同一张票、重启 hub，并检查 `/status` 中的重复数量。`GATEPOST_OFFLINE_FILE` 选择闸机的追加式日志；每台闸机应有独立且持久的可写路径。hub 的 `GATEPOST_REPORT_FILE` 位于场馆实验环境的持久 bind mount 上。如果闸机运行期间离线日志被截短或替换，闸机会记录 `offset_reset`，再从头上传，hub 会忽略已保存的报告。

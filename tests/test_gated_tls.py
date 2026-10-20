@@ -5,6 +5,7 @@ import hmac
 import itertools
 import os
 from pathlib import Path
+import re
 import select
 import socket
 import ssl
@@ -129,6 +130,15 @@ class Daemon:
             result += part
         return result
 
+    def read_available_logs(self):
+        fd = self.process.stderr.fileno()
+        while select.select([fd], [], [], 0)[0]:
+            part = os.read(fd, 65536)
+            if not part:
+                break
+            self.logs += part
+        return self.logs
+
     def stop(self):
         if not self.stopped:
             self.process.terminate()
@@ -221,16 +231,148 @@ class GatedTLS(unittest.TestCase):
         gate.wait_for_log(b'event=hub_transport gate=' + gate_id.encode() + b' state=' + state + b'\n')
         return gate
 
-    def start_hub(self, tls=True):
+    def start_hub(self, tls=True, environment=None):
         with socket.socket() as listener:
             listener.bind(('127.0.0.1', 0))
             port = listener.getsockname()[1]
         hub = Daemon([HUB, str(self.tickets), str(port), 'pool'],
-                     self.environment('hub', tls))
+                     environment or self.environment('hub', tls))
         self.addCleanup(hub.stop)
         self.assertTrue(hub.output_line().startswith(b'listening='))
         hub.wait_for_log(b'event=gate_listener state=' + (b'tls' if tls else b'plaintext') + b'\n')
         return hub, port
+
+    def ticket_hub(self, environment=None):
+        env = environment or self.environment('hub')
+        env.update(GATEPOST_STATUS='1', GATEPOST_STATUS_HOSTS='nobody.invalid')
+        hub, port = self.start_hub(environment=env)
+        hub.wait_for_log(b'event=ticket_listener port=8444 state=tls\n')
+        return hub, port
+
+    def ticket_gate(self, port, environment=None, previous=None):
+        local = self.root / 'downloaded.txt'
+        if previous is not None:
+            local.write_bytes(previous)
+        env = environment or self.environment()
+        env.pop('GATEPOST_TICKETS_URL', None)
+        result = subprocess.run([GATED, '--gate-id', 'gate1', '--hub', f'127.0.0.1:{port}',
+                                 str(local)], env=env, input='', text=True,
+                                capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result)
+        return local, result
+
+    def ticket_metrics(self):
+        context = ssl.create_default_context(cafile=str(self.certs / 'gate1/ca.pem'))
+        context.load_cert_chain(str(self.certs / 'gate1/chain.pem'),
+                                str(self.certs / 'gate1/key.pem'))
+        with socket.create_connection(('127.0.0.1', 8444), timeout=2) as peer:
+            with context.wrap_socket(peer, server_hostname='hub.venue.lan') as tls:
+                tls.settimeout(2)
+                tls.sendall(b'GET /metrics HTTP/1.1\r\nHost: hub.venue.lan:8444\r\n\r\n')
+                response = bytearray()
+                while True:
+                    block = tls.recv(8192)
+                    if not block:
+                        break
+                    response.extend(block)
+        self.assertTrue(response.startswith(b'HTTP/1.1 200'), response[:120])
+        found = re.search(rb'gatepost_http_requests_total\{route="tickets",status="304"\} (\d+)',
+                          response)
+        return int(found.group(1)) if found else 0
+
+    def test_ticket_download_and_conditional_get_over_tls(self):
+        _, port = self.ticket_hub()
+        with socket.create_connection(('127.0.0.1', 8081), timeout=2) as plain:
+            plain.settimeout(2)
+            plain.sendall(b'GET /tickets HTTP/1.1\r\nHost: 127.0.0.1:8081\r\n\r\n')
+            self.assertTrue(plain.recv(128).startswith(b'HTTP/1.1 400'))
+        local, first = self.ticket_gate(port)
+        self.assertEqual(local.read_bytes(), self.tickets.read_bytes())
+        etag = local.with_name(local.name + '.etag')
+        self.assertTrue(etag.read_text().startswith('"'))
+        self.assertNotIn('event=ticket_fetch state=failed', first.stderr)
+        before = self.ticket_metrics()
+        timestamp = local.stat().st_mtime_ns
+        local, second = self.ticket_gate(port)
+        self.assertEqual(self.ticket_metrics(), before + 1)
+        self.assertEqual(local.stat().st_mtime_ns, timestamp)
+        self.assertEqual(local.read_bytes(), self.tickets.read_bytes())
+        self.assertNotIn('event=ticket_fetch state=failed', second.stderr)
+
+    def test_ticket_download_rejects_wrong_hub_name(self):
+        env = self.environment('hub')
+        # The dc certificate has serverAuth but names api.elsworne.example, not hub.venue.lan.
+        env['GATEPOST_TLS_CERT'] = str(self.certs / 'dc/chain.pem')
+        env['GATEPOST_TLS_KEY'] = str(self.certs / 'dc/key.pem')
+        _, port = self.ticket_hub(env)
+        old = b'GP-999999999999\n'
+        local, gate = self.ticket_gate(port, previous=old)
+        self.assertEqual(local.read_bytes(), old)
+        self.assertIn('event=ticket_fetch state=failed http=0 curl=60 '
+                      'reason=tls_certificate', gate.stderr)
+
+    def test_ticket_download_rejects_other_ca(self):
+        _, port = self.ticket_hub()
+        env = self.environment()
+        env['GATEPOST_TLS_CA'] = str(self.foreign / 'gate1/ca.pem')
+        old = b'GP-999999999999\n'
+        local, gate = self.ticket_gate(port, environment=env, previous=old)
+        self.assertEqual(local.read_bytes(), old)
+        self.assertIn('reason=tls_certificate', gate.stderr)
+        self.assertNotIn('reason=timeout', gate.stderr)
+
+    def test_ticket_download_reports_connect_failure(self):
+        # No status listener exists on 8444 in this test.
+        old = b'GP-999999999999\n'
+        local, gate = self.ticket_gate(1, previous=old)
+        self.assertEqual(local.read_bytes(), old)
+        self.assertIn('reason=connect', gate.stderr)
+
+    def test_ticket_fetch_logs_reason_change_without_repeats(self):
+        env = self.environment()
+        env.pop('GATEPOST_TICKETS_URL')
+        gate = self.start_gate(1, env)
+        connect = b'event=ticket_fetch state=failed http=0 curl=7 reason=connect\n'
+        certificate = (b'event=ticket_fetch state=failed http=0 curl=60 '
+                       b'reason=tls_certificate\n')
+        gate.wait_for_log(connect)
+        # The next fetch is 20 seconds after startup; leave 8444 closed for that retry.
+        time.sleep(22)
+        self.assertIsNone(gate.process.poll())
+        self.assertEqual(gate.read_available_logs().count(connect), 1)
+        self.assertNotIn(certificate, gate.logs)
+        env = self.environment('hub')
+        env['GATEPOST_TLS_CERT'] = str(self.certs / 'dc/chain.pem')
+        env['GATEPOST_TLS_KEY'] = str(self.certs / 'dc/key.pem')
+        self.ticket_hub(env)
+        gate.wait_for_log(certificate, timeout=25)
+        logs = gate.stop()
+        failures = [line for line in logs.splitlines() if b'event=ticket_fetch state=failed' in line]
+        self.assertEqual(len(failures), 2, failures)
+        self.assertEqual(logs.count(connect), 1)
+        self.assertEqual(logs.count(certificate), 1)
+
+    def test_ticket_download_hub_rejects_gate_certificate(self):
+        env = self.environment('hub')
+        # The hub serves its normal certificate but trusts only the foreign CA for clients.
+        env['GATEPOST_TLS_CA'] = str(self.foreign / 'hub/ca.pem')
+        hub, port = self.ticket_hub(env)
+        old = b'GP-999999999999\n'
+        local, gate = self.ticket_gate(port, previous=old)
+        self.assertEqual(local.read_bytes(), old)
+        self.assertIn('event=ticket_fetch state=failed http=0 curl=56 '
+                      'reason=connection', gate.stderr)
+        self.assertNotIn('reason=timeout', gate.stderr)
+        hub.wait_for_log(b'event=status_client state=handshake_failed peer=')
+
+    def test_ticket_http_override_warns_with_tls(self):
+        env = self.environment()
+        env['GATEPOST_TICKETS_URL'] = 'http://127.0.0.1:1/tickets'
+        gate = self.start_gate(1, env)
+        warning = b'event=ticket_source state=plaintext reason=url_override\n'
+        gate.wait_for_log(warning)
+        self.assertIsNone(gate.process.poll())
+        self.assertEqual(gate.stop().count(warning), 1)
 
     def scan(self, gate, barcode=None, expected=b'ACCEPT\n', timeout=5):
         start = time.monotonic()

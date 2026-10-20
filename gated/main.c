@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/resource.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -476,8 +477,9 @@ int main(int argc, char **argv) {
         }
         hub.mac_enabled = 1;
     }
+    gated_tls_files tls_files = {0};
     if (hub_text) {
-        const char *reason = gated_tls_configure(&hub.tls_context, gate_id);
+        const char *reason = gated_tls_configure(&hub.tls_context, gate_id, &tls_files);
         if (reason) {
             gate_log("ERROR", "startup", "state=failed reason=%s", reason);
             return 1;
@@ -490,6 +492,9 @@ int main(int argc, char **argv) {
                  hub.tls_context ? "tls" : "plaintext");
     }
     char ticket_url[512];
+    char ticket_connect_to[512];
+    gate_ticket_tls ticket_tls = {.files = &tls_files};
+    const gate_ticket_tls *fetch_tls = hub.tls_context ? &ticket_tls : NULL;
     char offline_path[512];
     if (hub_text) {
         const char *configured_offline = getenv("GATEPOST_OFFLINE_FILE");
@@ -506,10 +511,19 @@ int main(int argc, char **argv) {
             if (snprintf(ticket_url, sizeof ticket_url, "%s", configured_url) >=
                 (int)sizeof ticket_url)
                 return 2;
+            if (hub.tls_context && strncasecmp(configured_url, "http://", 7) == 0)
+                gate_log("WARN", "ticket_source", "state=plaintext reason=url_override");
+        } else if (hub.tls_context) {
+            if (snprintf(ticket_url, sizeof ticket_url, "https://%s:8444/tickets",
+                         HUB_SERVICE_NAME) >= (int)sizeof ticket_url ||
+                snprintf(ticket_connect_to, sizeof ticket_connect_to, "%s:8444:%s:8444",
+                         HUB_SERVICE_NAME, hub.host) >= (int)sizeof ticket_connect_to)
+                return 2;
+            ticket_tls.connect_to = ticket_connect_to;
         } else if (snprintf(ticket_url, sizeof ticket_url, "http://%s:8081/tickets", hub.host) >=
                    (int)sizeof ticket_url)
             return 2;
-        (void)gate_fetch_tickets(ticket_url, tickets);
+        (void)gate_fetch_tickets(ticket_url, tickets, fetch_tls);
     }
     if (hub_text && hub_start(&hub) != 0) {
         gate_log_errno("hub_resolver");
@@ -742,7 +756,7 @@ int main(int argc, char **argv) {
                 time_t now = time(NULL);
                 if (now != (time_t)-1 && now - last_ticket_fetch >= 20) {
                     last_ticket_fetch = now;
-                    if (gate_fetch_tickets(ticket_url, tickets) == 1)
+                    if (gate_fetch_tickets(ticket_url, tickets, fetch_tls) == 1)
                         reload_requested = 1;
                 }
                 if (now != (time_t)-1 && now != last_link_check) {
