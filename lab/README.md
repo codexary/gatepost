@@ -33,6 +33,8 @@ The gate's periodic framed `HELLO` and `CONFIG` requests check reachability and 
 
 With the lab running, `sh lab/device-tls.sh` checks that the staff laptop receives no ticket list from plaintext port 8081 or from TLS port 8444 without a client certificate, and that a capture of a gate scan does not reveal the gate id or ticket id. Both checks now pass. Check 2 requires payload in both directions and at least one FIN or RST in the same TCP stream.
 
+With the lab running, `sh lab/tls/record.sh` writes small text records to `lab/captures/device-tls/`: each device chain's verification result, gate1's TLS 1.3 HELLO and CONFIG replies on 7000, its authenticated ticket-list status and byte count on 8444, the hub's 200 and conditional 304 with ETag from the data-centre stub on 8443, and the hub's `dc_sync` and `dc_link` lines without `time=`. The script fails if an expected reply is missing and does not print keys, barcodes or ticket IDs.
+
 Run `sh lab/status-stall.sh` to stall gate2's ticket download over TLS on port 8444. Every five seconds it asks `/status` on port 8081 from the hub and on port 8444 from gate1 with its certificate, then reports the hub's send queue and relevant logs. `WATCH` sets the observation time; the script restores the signed list and its network rules on exit.
 
 ```mermaid

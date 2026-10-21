@@ -1,0 +1,2 @@
+level=INFO event=dc_link state=connected address=10.77.30.10
+level=INFO event=dc_sync state=available

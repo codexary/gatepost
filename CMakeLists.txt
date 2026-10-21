@@ -147,6 +147,9 @@ set_tests_properties(gated_tls PROPERTIES TIMEOUT 120)
 add_test(NAME hub_tls COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_hub_tls.py $<TARGET_FILE:gate-hub> $<TARGET_FILE:gate-hub-test>)
 set_tests_properties(hub_tls PROPERTIES TIMEOUT 40)
+add_test(NAME device_tls COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/tests/test_device_tls.py $<TARGET_FILE:gate-hub>)
+set_tests_properties(device_tls PROPERTIES TIMEOUT 40)
 add_test(NAME hub_mac COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_hub_mac.py $<TARGET_FILE:gate-hub-test>)
 set_tests_properties(hub_mac PROPERTIES TIMEOUT 40)
@@ -223,5 +226,5 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 add_test(NAME status_deadline COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_status_deadline.py $<TARGET_FILE:gate-hub-test> $<TARGET_FILE:gate-hub>)
-set_tests_properties(gated_tls hub_tls http_distribution offline_reports protocol_compat status_deadline
+set_tests_properties(gated_tls hub_tls device_tls http_distribution offline_reports protocol_compat status_deadline
   PROPERTIES RESOURCE_LOCK status_ports)

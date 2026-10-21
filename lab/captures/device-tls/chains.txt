@@ -1,0 +1,5 @@
+device=hub chain=OK
+device=gate1 chain=OK
+device=gate2 chain=OK
+device=dc chain=OK
+device=dc2 chain=OK

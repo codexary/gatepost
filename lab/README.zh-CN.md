@@ -33,6 +33,8 @@ after connection duration ms: 3.6
 
 实验环境启动后，运行 `sh lab/device-tls.sh`，检查工作人员笔记本无法从明文 8081 或不带客户端证书的 TLS 8444 读取票单，以及闸机扫码的抓包中看不到闸机编号和票号。现在两项检查都应通过。检查 2 要求同一条 TCP 流的两个方向都有负载，且至少出现一个 FIN 或 RST。
 
+实验环境启动后，运行 `sh lab/tls/record.sh`，将简短文本记录写入 `lab/captures/device-tls/`：各设备证书链的验证结果、gate1 在 7000 上通过 TLS 1.3 收到的 HELLO 和 CONFIG 回复、在 8444 上持证获取票单的 HTTP 状态及字节数、hub 在 8443 上从数据中心替身取得的 200 与带 ETag 条件请求的 304，以及去掉 `time=` 的 hub `dc_sync` 和 `dc_link` 日志。缺少预期回复时脚本失败；输出不含密钥、条码或票号。
+
 运行 `sh lab/status-stall.sh`，让 gate2 通过 8444 上的 TLS 下载票单时停住。脚本每五秒由 hub 本机询问 8081 的 `/status`，并由 gate1 持证书询问 8444 的 `/status`，随后报告 hub 的发送队列和相关日志。`WATCH` 设置观察时长；脚本退出时恢复签名票单和网络规则。
 
 ```mermaid
