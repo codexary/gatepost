@@ -147,6 +147,11 @@ set_tests_properties(gated_tls PROPERTIES TIMEOUT 120)
 add_test(NAME hub_tls COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_hub_tls.py $<TARGET_FILE:gate-hub> $<TARGET_FILE:gate-hub-test>)
 set_tests_properties(hub_tls PROPERTIES TIMEOUT 60)
+add_test(NAME tls_failure_reasons COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/tests/test_tls_failure_reasons.py $<TARGET_FILE:gate-hub> $<TARGET_FILE:gated>)
+# The next commit removes PASS_REGULAR_EXPRESSION when the logs give the certificate reason.
+set_tests_properties(tls_failure_reasons PROPERTIES TIMEOUT 120
+  PASS_REGULAR_EXPRESSION "result: TLS failure logs give no certificate reason")
 add_test(NAME device_tls COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_device_tls.py $<TARGET_FILE:gate-hub>)
 set_tests_properties(device_tls PROPERTIES TIMEOUT 40)
@@ -232,5 +237,5 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 add_test(NAME status_deadline COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_status_deadline.py $<TARGET_FILE:gate-hub-test> $<TARGET_FILE:gate-hub>)
-set_tests_properties(gated_tls hub_tls device_tls second_hello http_distribution offline_reports protocol_compat status_deadline
+set_tests_properties(gated_tls hub_tls device_tls second_hello tls_failure_reasons http_distribution offline_reports protocol_compat status_deadline
   PROPERTIES RESOURCE_LOCK status_ports)
