@@ -65,7 +65,7 @@ static int resolve_dc(struct sockaddr_in **addresses, size_t *count) {
     if (pthread_mutex_lock(&dns.lock) != 0)
         return -1;
     if (!dns.busy && !dns.complete) {
-        const char *host = getenv("GATEPOST_DC_HOST");
+        const char *host = hub_dc_host();
         if (!host)
             host = "api.elsworne.example";
         if (strlen(host) >= sizeof dns.host) {

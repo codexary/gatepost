@@ -138,6 +138,7 @@ static size_t read_header(char *buffer, size_t size, size_t count, void *context
 int hub_sync_tls_files_set(void) {
     return getenv("GATEPOST_TLS_CA") && getenv("GATEPOST_TLS_CERT") && getenv("GATEPOST_TLS_KEY");
 }
+const char *hub_dc_host(void) { return getenv("GATEPOST_DC_HOST"); }
 int hub_sync_once(const char *url, const char *output, const char *connect_to) {
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK)
         return -1;
@@ -293,9 +294,19 @@ static void *sync_loop(void *unused) {
     (void)unused;
     int last_result = -2;
     for (;;) {
-        const char *url = hub_sync_tls_files_set() ? "https://api.elsworne.example:8443/tickets.gpb"
-                                                   : "http://api.elsworne.example:8080/tickets.gpb";
-        int result = hub_sync_once(url, "/tmp/gatepost-tickets.gpb", NULL);
+        int tls = hub_sync_tls_files_set();
+        const char *port = tls ? "8443" : "8080";
+        const char *url = tls ? "https://api.elsworne.example:8443/tickets.gpb"
+                              : "http://api.elsworne.example:8080/tickets.gpb";
+        const char *host = hub_dc_host();
+        char connect_to[512];
+        int length = host ? snprintf(connect_to, sizeof connect_to, "api.elsworne.example:%s:%s:%s",
+                                     port, host, port)
+                          : 0;
+        int result =
+            length < 0 || length >= (int)sizeof connect_to
+                ? -1
+                : hub_sync_once(url, "/tmp/gatepost-tickets.gpb", host ? connect_to : NULL);
         prometheus_sync(result == 0);
         if (result != last_result) {
             gate_log(result == 0 ? "INFO" : "ERROR", "dc_sync", "state=%s",

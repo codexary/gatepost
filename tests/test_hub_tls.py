@@ -438,6 +438,8 @@ class HubTLS(unittest.TestCase):
             with self.subTest(tls=tls, listening_port=listening_port):
                 self.logs = b''
                 with socket.socket() as listener:
+                    # The sync test's stub can leave this port in TIME_WAIT.
+                    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                     listener.bind(('127.0.0.1', listening_port))
                     listener.listen(8)
                     env = self.environment(tls=tls)
@@ -450,6 +452,47 @@ class HubTLS(unittest.TestCase):
                         self.wait_for_log(b'event=dc_link state=' + expected, timeout=5)
                     finally:
                         self.stop()
+
+    def test_dc_sync_uses_probe_host(self):
+        plain_port = 8443
+        while plain_port == 8443:
+            with socket.socket() as listener:
+                listener.bind(('127.0.0.1', 0))
+                plain_port = listener.getsockname()[1]
+        data = self.root / 'tickets.gpb'
+        data.write_bytes(b'GPST0001' + b'\0' * 64)
+        stub_log = self.root / 'stub.log'
+        command = [sys.executable, str(SOURCE / 'lab/stub.py'),
+                   '--data', str(data), '--plain-port', str(plain_port),
+                   '--tls-port', '8443', '--credentials-dir', str(self.certs / 'dc')]
+        with stub_log.open('wb') as log:
+            stub = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=log)
+            try:
+                deadline = time.monotonic() + 5
+                while True:
+                    self.assertIsNone(stub.poll(), stub_log.read_text())
+                    try:
+                        with socket.create_connection(('127.0.0.1', 8443), timeout=.2):
+                            break
+                    except OSError:
+                        self.assertLess(time.monotonic(), deadline, 'stub TLS startup timed out')
+                        time.sleep(.05)
+                env = self.environment()
+                env.update(GATEPOST_SYNC='1', GATEPOST_DC_HOST='127.0.0.1')
+                self.launch(env, binary=HUB)
+                self.assertTrue(select.select([self.hub.stdout], [], [], 5)[0],
+                                'hub startup timed out')
+                self.assertTrue(self.hub.stdout.readline().startswith(b'listening='))
+                self.wait_for_log(b'event=dc_sync state=available', timeout=15)
+                self.assertIn('GET /tickets.gpb HTTP/1.1', stub_log.read_text())
+            finally:
+                self.stop()
+                stub.terminate()
+                try:
+                    stub.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    stub.kill()
+                    stub.wait(timeout=3)
 
 
 if __name__ == '__main__':
