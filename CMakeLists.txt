@@ -155,9 +155,7 @@ add_test(NAME gate_port_deadlines COMMAND ${Python3_EXECUTABLE}
 set_tests_properties(gate_port_deadlines PROPERTIES TIMEOUT 60)
 add_test(NAME second_hello COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_second_hello.py $<TARGET_FILE:gate-hub>)
-# The next commit removes PASS_REGULAR_EXPRESSION when the hub rejects gate2.
-set_tests_properties(second_hello PROPERTIES TIMEOUT 40
-  PASS_REGULAR_EXPRESSION "result: the hub accepted a second HELLO naming gate2")
+set_tests_properties(second_hello PROPERTIES TIMEOUT 40)
 add_test(NAME hub_mac COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_hub_mac.py $<TARGET_FILE:gate-hub-test>)
 set_tests_properties(hub_mac PROPERTIES TIMEOUT 40)

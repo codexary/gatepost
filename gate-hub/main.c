@@ -498,6 +498,11 @@ static int tls_gate_matches(const gate_message *request, const char *peer_gate,
     return claim_length == strlen(peer_gate) && memcmp(claim, peer_gate, claim_length) == 0;
 }
 
+static bool hello_matches_peer(const gate_message *request, const char *peer_gate) {
+    return request->length == strlen(peer_gate) &&
+           memcmp(request->payload, peer_gate, request->length) == 0;
+}
+
 static void serve_binary(hub *owner, int fd, SSL *tls, const char *peer_gate) {
     gate_frame_reader reader = {0};
     cached_reply cache[8] = {0};
@@ -513,8 +518,7 @@ static void serve_binary(hub *owner, int fd, SSL *tls, const char *peer_gate) {
     while ((tls ? hub_tls_receive(tls, &reader, &request, &tls_error, 10000)
                 : gate_recv_message(fd, &reader, &request, 10000)) == 0) {
         if (!identity_checked) {
-            if (request.type != GATE_HELLO || request.length != strlen(peer_gate) ||
-                memcmp(request.payload, peer_gate, request.length) != 0) {
+            if (request.type != GATE_HELLO || !hello_matches_peer(&request, peer_gate)) {
                 gate_log("WARN", "tls_identity", "state=hello_mismatch gate=%s", peer_gate);
                 break;
             }
@@ -537,6 +541,11 @@ static void serve_binary(hub *owner, int fd, SSL *tls, const char *peer_gate) {
                     break;
                 continue;
             }
+        }
+        /* A later HELLO must name the certificate's gate too. */
+        if (request.type == GATE_HELLO && peer_gate && !hello_matches_peer(&request, peer_gate)) {
+            gate_log("WARN", "tls_identity", "state=hello_mismatch gate=%s", peer_gate);
+            break;
         }
         cached_reply *previous = NULL;
         for (size_t i = 0; i < 8; ++i)
