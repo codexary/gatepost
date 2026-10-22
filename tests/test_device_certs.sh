@@ -97,6 +97,87 @@ for service in hub gate1 gate2 dc dc2; do
   extension "$cert" extendedKeyUsage 'X509v3 Extended Key Usage:' "$eku"
   extension "$cert" subjectAltName 'X509v3 Subject Alternative Name:' "$san"
 done
+# Check retained-set diagnostics without allowing the checker to alter any file.
+. "$repo/lab/cert-expiry.sh"
+prefix=lab/keys/generated/tls
+checksums() {
+  find "$base" -type f | LC_ALL=C sort | while IFS= read -r file; do
+    openssl dgst -sha256 "$file"
+  done
+}
+check_expiry() {
+  expected_status=$1
+  expected_line=$2
+  checksums > "$tmp/before.sha256"
+  if check_device_certificates "$base" "$prefix" > "$tmp/expiry.out"; then
+    actual_status=0
+  else
+    actual_status=$?
+  fi
+  test "$actual_status" -eq "$expected_status" || fail 'wrong expiry status'
+  printf '%s' "$expected_line" > "$tmp/expected.out"
+  if [ -n "$expected_line" ]; then printf '\n' >> "$tmp/expected.out"; fi
+  cmp -s "$tmp/expected.out" "$tmp/expiry.out" || fail 'wrong expiry message'
+  checksums > "$tmp/after.sha256"
+  cmp -s "$tmp/before.sha256" "$tmp/after.sha256" || fail 'expiry check changed a file'
+}
+issue_hub_for_days() {
+  label=$1
+  start_days=$2
+  end_days=$3
+  work=$tmp/issue-$label
+  mkdir "$work" "$work/newcerts"
+  : > "$work/index.txt"
+  printf '1000\n' > "$work/serial"
+  openssl req -new -key "$base/hub/key.pem" -out "$work/leaf.csr" \
+    -subj '/CN=Gatepost TEST ONLY hub' >/dev/null 2>&1
+  cat > "$work/leaf.ext" <<'EXT'
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature
+extendedKeyUsage=serverAuth,clientAuth
+subjectAltName=DNS:hub.venue.lan,URI:urn:elsworne:gatepost:hub:hub01
+subjectKeyIdentifier=hash
+authorityKeyIdentifier=keyid,issuer
+EXT
+  cat > "$work/ca.cnf" <<EOF
+[ ca ]
+default_ca = venue
+[ venue ]
+database = $work/index.txt
+serial = $work/serial
+new_certs_dir = $work/newcerts
+certificate = $base/issuer/venue.crt
+private_key = $base/issuer/venue.key
+default_md = default
+policy = names
+copy_extensions = none
+[ names ]
+commonName = supplied
+EOF
+  set -- $(python3 - "$start_days" "$end_days" <<'PY'
+import datetime
+import sys
+now = datetime.datetime.now(datetime.timezone.utc)
+for days in sys.argv[1:]:
+    print((now + datetime.timedelta(days=int(days))).strftime('%y%m%d%H%M%SZ'))
+PY
+)
+  openssl ca -batch -notext -config "$work/ca.cnf" -in "$work/leaf.csr" \
+    -out "$work/leaf.crt" -startdate "$1" -enddate "$2" \
+    -extfile "$work/leaf.ext" >/dev/null 2>&1
+  cat "$work/leaf.crt" "$issuer" > "$base/hub/chain.pem"
+}
+check_expiry 0 ''
+cp "$base/hub/chain.pem" "$tmp/hub.chain.pem"
+printf 'not a certificate\n' > "$base/hub/chain.pem"
+check_expiry 1 "$prefix/hub/chain.pem: unreadable"
+cp "$tmp/hub.chain.pem" "$base/hub/chain.pem"
+issue_hub_for_days two -1 2
+check_expiry 1 "$prefix/hub/chain.pem: expires in 1 day"
+issue_hub_for_days five -1 5
+check_expiry 1 "$prefix/hub/chain.pem: expires in 4 days"
+issue_hub_for_days expired -2 -1
+check_expiry 1 "$prefix/hub/chain.pem: expired"
 # The issuing helper must not overwrite an existing PKI, even a partial one.
 cp "$base/offline/root.key" "$tmp/original.key"
 if sh "$repo/lab/device-certs.sh" "$base" > "$tmp/retry.log" 2>&1; then

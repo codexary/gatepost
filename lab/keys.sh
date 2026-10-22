@@ -43,6 +43,13 @@ if [ "$1" -ne 1 ]; then
     printf 'Incomplete device certificate set in lab/keys/generated/tls/; restore it or use --rotate.\n' >&2
     exit 1
   fi
+  if [ "$tls_present" -eq 1 ]; then
+    . /src/lab/cert-expiry.sh
+    if ! check_device_certificates /keys/tls lab/keys/generated/tls >&2; then
+      printf 'Device certificates expire within 7 days; stop the lab, run sh lab/keys.sh --rotate, then recreate its containers.\n' >&2
+      exit 1
+    fi
+  fi
   if { [ -e /keys/signing-public.hex ] || [ -e /keys/signing-secret.hex ]; } &&
       { [ ! -s /keys/signing-public.hex ] || [ ! -s /keys/signing-secret.hex ]; }; then
     printf 'Incomplete signing key pair in lab/keys/generated/; restore it or use --rotate.\n' >&2
