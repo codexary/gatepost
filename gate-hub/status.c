@@ -435,7 +435,7 @@ static void *status_loop(void *argument) {
         connection_tls_fatal = false;
         connection_reply_complete = false;
         char gate_id[64];
-        SSL *tls = context ? hub_tls_accept(context, fd, gate_id, deadline_io, 0) : NULL;
+        SSL *tls = context ? hub_tls_accept(context, fd, gate_id, deadline_io, 0, 0) : NULL;
         if (context && !tls) {
             struct sockaddr_in peer = {0};
             socklen_t length = sizeof peer;

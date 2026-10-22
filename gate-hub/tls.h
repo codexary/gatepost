@@ -6,11 +6,12 @@
 /* NULL means success; an unset configuration succeeds with a NULL context. */
 const char *hub_tls_configure(SSL_CTX **context);
 /* A successful handshake returns the validated URI SAN gate identity. */
-/* callback runs around socket I/O, including the handshake; NULL keeps gate-port behavior.
-   The status listener supplies its own handshake diagnostic when log_failure is false. */
+/* callback runs around socket I/O, including the handshake. A positive timeout
+   makes the gate-port socket non-blocking; zero preserves status listener I/O. */
 SSL *hub_tls_accept(SSL_CTX *context, int fd, char gate_id[64], BIO_callback_fn_ex callback,
-                    int log_failure);
-/* On TLS I/O failure, tls_error receives SSL_get_error for safe shutdown. */
-int hub_tls_receive(SSL *tls, gate_frame_reader *reader, gate_message *message, int *tls_error);
-int hub_tls_send(SSL *tls, const gate_message *message, int *tls_error);
+                    int log_failure, int timeout_ms);
+/* On TLS I/O failure, tls_error determines safe shutdown; deadlines use SYSCALL. */
+int hub_tls_receive(SSL *tls, gate_frame_reader *reader, gate_message *message, int *tls_error,
+                    int timeout_ms);
+int hub_tls_send(SSL *tls, const gate_message *message, int *tls_error, int timeout_ms);
 #endif

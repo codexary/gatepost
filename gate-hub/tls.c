@@ -2,12 +2,69 @@
 #include "tls.h"
 #include "log.h"
 #include "ticket_signature.h"
+#include <errno.h>
+#include <fcntl.h>
 #include <openssl/err.h>
 #include <openssl/pem.h>
 #include <openssl/x509v3.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+
+static long long now_ms(void) {
+    struct timespec value;
+    if (clock_gettime(CLOCK_MONOTONIC, &value) != 0)
+        return -1;
+    return (long long)value.tv_sec * 1000 + value.tv_nsec / 1000000;
+}
+
+static int before_deadline(long long deadline) {
+    if (now_ms() < deadline)
+        return 1;
+    errno = ETIMEDOUT;
+    return 0;
+}
+
+static int wait_fd(int fd, short events, long long deadline) {
+    for (;;) {
+        long long remaining = deadline - now_ms();
+        if (remaining <= 0) {
+            errno = ETIMEDOUT;
+            return -1;
+        }
+        struct pollfd item = {.fd = fd, .events = events};
+        int result = poll(&item, 1, (int)remaining);
+        if (result > 0)
+            return 0;
+        if (result == 0) {
+            errno = ETIMEDOUT;
+            return -1;
+        }
+        if (errno != EINTR)
+            return -1;
+    }
+}
+
+/* Retry only when OpenSSL asks for socket readiness. */
+static int tls_retry(SSL *tls, int result, long long deadline, int *tls_error) {
+    *tls_error = SSL_get_error(tls, result);
+    if (!before_deadline(deadline)) {
+        *tls_error = SSL_ERROR_SYSCALL;
+        return -1;
+    }
+    if (*tls_error != SSL_ERROR_WANT_READ && *tls_error != SSL_ERROR_WANT_WRITE) {
+        errno = EIO;
+        return -1;
+    }
+    if (wait_fd(SSL_get_fd(tls), *tls_error == SSL_ERROR_WANT_READ ? POLLIN : POLLOUT, deadline) !=
+        0) {
+        *tls_error = SSL_ERROR_SYSCALL;
+        return -1;
+    }
+    return 0;
+}
 
 static int certificate_gate_id(X509 *cert, char gate_id[64]) {
     GENERAL_NAMES *names = X509_get_ext_d2i(cert, NID_subject_alt_name, NULL, NULL);
@@ -135,18 +192,52 @@ finish:
 }
 
 SSL *hub_tls_accept(SSL_CTX *context, int fd, char gate_id[64], BIO_callback_fn_ex callback,
-                    int log_failure) {
+                    int log_failure, int timeout_ms) {
+    long long deadline = timeout_ms > 0 ? now_ms() + timeout_ms : 0;
+    int timed_out = 0;
     SSL *tls = SSL_new(context);
     X509 *cert = NULL;
+    if (timeout_ms > 0) {
+        int flags = fcntl(fd, F_GETFL);
+        if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0)
+            goto fail;
+    }
     if (!tls || SSL_set_fd(tls, fd) != 1)
         goto fail;
     if (callback)
         BIO_set_callback_ex(SSL_get_rbio(tls), callback);
-    if (SSL_accept(tls) != 1 || SSL_get_verify_result(tls) != X509_V_OK)
+    if (timeout_ms > 0) {
+        for (;;) {
+            if (!before_deadline(deadline)) {
+                timed_out = 1;
+                goto fail;
+            }
+            ERR_clear_error();
+            int result = SSL_accept(tls);
+            if (result == 1) {
+                if (!before_deadline(deadline)) {
+                    timed_out = 1;
+                    goto fail;
+                }
+                break;
+            }
+            int tls_error;
+            if (tls_retry(tls, result, deadline, &tls_error) != 0) {
+                timed_out = errno == ETIMEDOUT;
+                goto fail;
+            }
+        }
+    } else if (SSL_accept(tls) != 1)
+        goto fail;
+    if (SSL_get_verify_result(tls) != X509_V_OK)
         goto fail;
     cert = SSL_get1_peer_certificate(tls);
     if (!cert || certificate_gate_id(cert, gate_id) != 0)
         goto fail;
+    if (timeout_ms > 0 && !before_deadline(deadline)) {
+        timed_out = 1;
+        goto fail;
+    }
     X509_free(cert);
     return tls;
 fail:
@@ -154,18 +245,29 @@ fail:
     SSL_free(tls);
     ERR_clear_error();
     if (log_failure)
-        gate_log("WARN", "tls_handshake", "state=failed");
+        gate_log("WARN", "tls_handshake", timed_out ? "state=timeout" : "state=failed");
     return NULL;
 }
 
-int hub_tls_receive(SSL *tls, gate_frame_reader *reader, gate_message *message, int *tls_error) {
+int hub_tls_receive(SSL *tls, gate_frame_reader *reader, gate_message *message, int *tls_error,
+                    int timeout_ms) {
+    long long deadline = now_ms() + timeout_ms;
     *tls_error = SSL_ERROR_NONE;
     for (;;) {
+        if (!before_deadline(deadline)) {
+            *tls_error = SSL_ERROR_SYSCALL;
+            return -1;
+        }
         unsigned char byte;
         ERR_clear_error();
         int count = SSL_read(tls, &byte, 1);
         if (count != 1) {
-            *tls_error = SSL_get_error(tls, count);
+            if (tls_retry(tls, count, deadline, tls_error) == 0)
+                continue;
+            return -1;
+        }
+        if (!before_deadline(deadline)) {
+            *tls_error = SSL_ERROR_SYSCALL;
             return -1;
         }
         size_t consumed = 0;
@@ -177,7 +279,8 @@ int hub_tls_receive(SSL *tls, gate_frame_reader *reader, gate_message *message, 
     }
 }
 
-int hub_tls_send(SSL *tls, const gate_message *message, int *tls_error) {
+int hub_tls_send(SSL *tls, const gate_message *message, int *tls_error, int timeout_ms) {
+    long long deadline = now_ms() + timeout_ms;
     *tls_error = SSL_ERROR_NONE;
     unsigned char wire[GATE_WIRE_HEADER + GATE_WIRE_MAX];
     size_t length = 0;
@@ -185,10 +288,19 @@ int hub_tls_send(SSL *tls, const gate_message *message, int *tls_error) {
         return -1;
     size_t sent = 0;
     while (sent < length) {
+        if (!before_deadline(deadline)) {
+            *tls_error = SSL_ERROR_SYSCALL;
+            return -1;
+        }
         ERR_clear_error();
         int count = SSL_write(tls, wire + sent, (int)(length - sent));
         if (count <= 0) {
-            *tls_error = SSL_get_error(tls, count);
+            if (tls_retry(tls, count, deadline, tls_error) == 0)
+                continue;
+            return -1;
+        }
+        if (!before_deadline(deadline)) {
+            *tls_error = SSL_ERROR_SYSCALL;
             return -1;
         }
         sent += (size_t)count;

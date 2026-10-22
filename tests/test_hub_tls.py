@@ -12,6 +12,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -197,6 +198,68 @@ class HubTLS(unittest.TestCase):
         self.assertEqual({key: value for key, value in lines[0].items() if key != 'time'},
                          {'level': 'WARN', 'event': 'tls_handshake', 'state': 'failed'})
         self.assertEqual(len(self.logs.splitlines()), 2)  # listener mode, then failure
+
+    def assert_idle_handshake_expires(self, dribble=False):
+        self.start()
+        if dribble:
+            context = ssl.create_default_context(
+                ssl.Purpose.SERVER_AUTH, cafile=str(self.certs / 'hub/ca.pem'))
+            device = self.certs / 'gate1'
+            context.load_cert_chain(str(device / 'chain.pem'), str(device / 'key.pem'))
+            outgoing = ssl.MemoryBIO()
+            client = context.wrap_bio(ssl.MemoryBIO(), outgoing,
+                                      server_hostname='hub.venue.lan')
+            with self.assertRaises(ssl.SSLWantReadError):
+                client.do_handshake()
+            hello = outgoing.read()
+            self.assertGreater(len(hello), 20)
+        with socket.create_connection(('127.0.0.1', self.port), timeout=3) as peer:
+            peer.settimeout(3)
+            started = time.monotonic()
+            stopped = threading.Event()
+            sender = None
+            if dribble:
+                def send_slowly():
+                    for byte in hello:
+                        try:
+                            peer.sendall(bytes((byte,)))
+                        except OSError:
+                            return
+                        if stopped.wait(0.2):
+                            return
+
+                sender = threading.Thread(target=send_slowly, daemon=True)
+                sender.start()
+            try:
+                time.sleep(max(0, started + 0.5 - time.monotonic()))
+                peer.settimeout(0.1)
+                with self.assertRaises(socket.timeout):
+                    peer.recv(1)
+                peer.settimeout(max(0.1, started + 3 - time.monotonic()))
+                try:
+                    self.assertEqual(peer.recv(1), b'')
+                except ConnectionResetError:
+                    pass
+                self.assertLess(time.monotonic() - started, 3)
+            finally:
+                stopped.set()
+                if sender:
+                    sender.join(timeout=1)
+        self.wait_for_log(b'event=tls_handshake state=timeout\n')
+
+    def test_silent_handshake_deadline(self):
+        self.assert_idle_handshake_expires()
+
+    def test_slow_client_hello_total_deadline(self):
+        self.assert_idle_handshake_expires(dribble=True)
+
+    def test_idle_after_handshake_deadline(self):
+        self.start()
+        with self.connect() as peer:
+            peer.settimeout(15)
+            started = time.monotonic()
+            self.assertEqual(peer.recv(1), b'')
+            self.assertLess(time.monotonic() - started, 15)
 
     def test_valid_gate_and_scan(self):
         for mode in ('pool', 'per-connection'):

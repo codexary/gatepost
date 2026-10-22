@@ -146,15 +146,13 @@ add_test(NAME gated_tls COMMAND ${Python3_EXECUTABLE}
 set_tests_properties(gated_tls PROPERTIES TIMEOUT 120)
 add_test(NAME hub_tls COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_hub_tls.py $<TARGET_FILE:gate-hub> $<TARGET_FILE:gate-hub-test>)
-set_tests_properties(hub_tls PROPERTIES TIMEOUT 40)
+set_tests_properties(hub_tls PROPERTIES TIMEOUT 60)
 add_test(NAME device_tls COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_device_tls.py $<TARGET_FILE:gate-hub>)
 set_tests_properties(device_tls PROPERTIES TIMEOUT 40)
 add_test(NAME gate_port_deadlines COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_gate_port_deadlines.py $<TARGET_FILE:gate-hub>)
-# This commit records the failure; the next commit removes this property so the test must pass.
-set_tests_properties(gate_port_deadlines PROPERTIES TIMEOUT 60
-  PASS_REGULAR_EXPRESSION "result: idle connections held every worker in 2 of 2 cases")
+set_tests_properties(gate_port_deadlines PROPERTIES TIMEOUT 60)
 add_test(NAME hub_mac COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_hub_mac.py $<TARGET_FILE:gate-hub-test>)
 set_tests_properties(hub_mac PROPERTIES TIMEOUT 40)
