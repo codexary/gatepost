@@ -125,7 +125,7 @@ while [ "$attempt" -lt 30 ]; do
   read_logs
   if printf '%s\n' "$logs" | awk -v first="$first" -v peer="peer=$staff_ip" '
     NR > first && $3 == "event=status_client" && $4 == "state=handshake_failed" &&
-    $5 == peer { found = 1 }
+    $5 == "reason=no_certificate" && $6 == peer { found = 1 }
     END { exit !found }'; then refused=yes; break; fi
   sleep 0.1
   attempt=$((attempt + 1))

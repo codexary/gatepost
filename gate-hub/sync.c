@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "sync.h"
+#include "curl_failure_reason.h"
 #include "durable.h"
 #include "log.h"
 #include "prometheus.h"
@@ -139,7 +140,9 @@ int hub_sync_tls_files_set(void) {
     return getenv("GATEPOST_TLS_CA") && getenv("GATEPOST_TLS_CERT") && getenv("GATEPOST_TLS_KEY");
 }
 const char *hub_dc_host(void) { return getenv("GATEPOST_DC_HOST"); }
-int hub_sync_once(const char *url, const char *output, const char *connect_to) {
+int hub_sync_once(const char *url, const char *output, const char *connect_to,
+                  hub_sync_failure *failure) {
+    *failure = (hub_sync_failure){.curl_result = CURLE_FAILED_INIT};
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK)
         return -1;
     CURL *curl = curl_easy_init();
@@ -147,6 +150,7 @@ int hub_sync_once(const char *url, const char *output, const char *connect_to) {
         curl_global_cleanup();
         return -1;
     }
+    failure->local_reason = "install";
     char part[512], etag_path[512], etag[100] = {0};
     if (snprintf(part, sizeof part, "%s.part", output) >= (int)sizeof part ||
         snprintf(etag_path, sizeof etag_path, "%s.etag", output) >= (int)sizeof etag_path) {
@@ -219,6 +223,9 @@ int hub_sync_once(const char *url, const char *output, const char *connect_to) {
         CURLcode rc = curl_easy_perform(curl);
         long status = 0;
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+        failure->curl_result = rc;
+        failure->http_status = status;
+        failure->local_reason = NULL;
         int flush = state.file ? fclose(state.file) : -1;
         if (getenv("GATEPOST_HTTP_VERBOSE") &&
             (status != last_status || offset != last_offset || (int)rc != last_curl ||
@@ -236,8 +243,10 @@ int hub_sync_once(const char *url, const char *output, const char *connect_to) {
             strncpy(etag, state.etag, sizeof etag - 1);
             etag[sizeof etag - 1] = 0;
         }
-        if (flush != 0)
+        if (flush != 0) {
+            failure->local_reason = "install";
             break;
+        }
         if (rc == CURLE_OK && status == 304) {
             unlink(part);
             result = 0;
@@ -245,11 +254,16 @@ int hub_sync_once(const char *url, const char *output, const char *connect_to) {
         }
         if (rc == CURLE_OK && (status == 200 || (status == 206 && state.range_ok)) &&
             digest_matches(part, etag)) {
-            if (sync_file(part) != 0 || rename(part, output) != 0 || gate_sync_parent(output) != 0)
+            if (sync_file(part) != 0 || rename(part, output) != 0 ||
+                gate_sync_parent(output) != 0) {
+                failure->local_reason = "install";
                 break;
+            }
             result = 0;
             break;
         }
+        if (rc == CURLE_OK && (status == 200 || status == 206))
+            failure->local_reason = "install";
         if (rc == CURLE_OK && status == 206 && !state.range_ok)
             break;
         sleep(2);
@@ -267,13 +281,19 @@ int hub_sync_once(const char *url, const char *output, const char *connect_to) {
                 CURLcode rc = curl_easy_perform(curl);
                 long status = 0, new_connections = -1;
                 curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+                failure->curl_result = rc;
+                failure->http_status = status;
+                failure->local_reason = NULL;
                 curl_easy_getinfo(curl, CURLINFO_NUM_CONNECTS, &new_connections);
                 if (getenv("GATEPOST_HTTP_VERBOSE"))
                     gate_log("INFO", "dc_sync_conditional",
                              "status=%ld curl=%d new_connections=%ld", status, (int)rc,
                              new_connections);
-                if (rc != CURLE_OK || status != 304)
+                if (rc != CURLE_OK || status != 304) {
+                    if (rc == CURLE_OK && status == 200)
+                        failure->local_reason = "http";
                     result = -1;
+                }
             }
             if (sink)
                 fclose(sink);
@@ -285,6 +305,7 @@ int hub_sync_once(const char *url, const char *output, const char *connect_to) {
     curl_global_cleanup();
     return result;
 configure_failed:
+    failure->local_reason = "tls_config";
     curl_slist_free_all(connections);
     curl_easy_cleanup(curl);
     curl_global_cleanup();
@@ -293,6 +314,7 @@ configure_failed:
 static void *sync_loop(void *unused) {
     (void)unused;
     int last_result = -2;
+    const char *last_reason = NULL;
     for (;;) {
         int tls = hub_sync_tls_files_set();
         const char *port = tls ? "8443" : "8080";
@@ -303,15 +325,24 @@ static void *sync_loop(void *unused) {
         int length = host ? snprintf(connect_to, sizeof connect_to, "api.elsworne.example:%s:%s:%s",
                                      port, host, port)
                           : 0;
-        int result =
-            length < 0 || length >= (int)sizeof connect_to
-                ? -1
-                : hub_sync_once(url, "/tmp/gatepost-tickets.gpb", host ? connect_to : NULL);
+        hub_sync_failure failure = {.curl_result = CURLE_FAILED_INIT};
+        int result = length < 0 || length >= (int)sizeof connect_to
+                         ? -1
+                         : hub_sync_once(url, "/tmp/gatepost-tickets.gpb", host ? connect_to : NULL,
+                                         &failure);
+        const char *reason = result == 0            ? NULL
+                             : failure.local_reason ? failure.local_reason
+                                                    : gate_curl_failure_reason(failure.curl_result,
+                                                                               failure.http_status);
         prometheus_sync(result == 0);
-        if (result != last_result) {
-            gate_log(result == 0 ? "INFO" : "ERROR", "dc_sync", "state=%s",
-                     result == 0 ? "available" : "failed");
+        if (result != last_result ||
+            (result != 0 && last_reason && strcmp(last_reason, reason) != 0)) {
+            if (result == 0)
+                gate_log("INFO", "dc_sync", "state=available");
+            else
+                gate_log("ERROR", "dc_sync", "state=failed reason=%s", reason);
             last_result = result;
+            last_reason = reason;
         }
         sleep(20);
     }

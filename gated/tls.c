@@ -1,5 +1,6 @@
 #include "tls.h"
 #include "ticket_signature.h"
+#include "tls_verify_reason.h"
 #include <openssl/err.h>
 #include <openssl/pem.h>
 #include <openssl/x509v3.h>
@@ -114,6 +115,7 @@ const char *gated_tls_configure(SSL_CTX **context, const char *gate_id, gated_tl
         reason = "tls_gate_mismatch";
         goto finish;
     }
+    gate_tls_log_own_certificate(ctx);
     SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
     SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
     *context = ctx;

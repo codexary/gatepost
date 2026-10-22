@@ -304,11 +304,15 @@ with tempfile.TemporaryDirectory() as directory:
             except (OSError, ssl.SSLError):
                 reply = b''
             assert not reply.startswith(b'HTTP/'), (device, reply)
+        # Port 8444 serves one connection at a time, in the order the hub accepts them, so when
+        # this reply arrives the hub has finished both refused handshakes, their log lines included.
+        line, waited = tls_status(gate, 5)
+        assert line == 'HTTP/1.1 200 OK', (line, waited)
     finally:
         hub.terminate()
         _, log = hub.communicate(timeout=5)
     held = [int(ms) for ms in re.findall(rb'event=status_client state=timeout .*held_ms=(\d+)', log)]
-    failed = re.findall(rb'level=WARN event=status_client state=handshake_failed peer=[^\s]+', log)
+    failed = re.findall(rb'level=WARN event=status_client state=handshake_failed[^\n]*\n', log)
     listener = re.findall(rb'level=INFO event=ticket_listener port=8444 state=tls', log)
     print(f'tls_timeout_events={len(held)} tls_held_s=' +
           ','.join(f'{ms / 1000:.1f}' for ms in held) +
@@ -316,5 +320,10 @@ with tempfile.TemporaryDirectory() as directory:
     assert (len(held) == 3 and held[0] <= 3000 and held[1] < 9000 and
             9500 <= held[2] <= 10500), held
     # The silent client timed out before its handshake: that is a timeout, not a refusal.
-    assert len(failed) == 2, failed
+    assert failed == [
+        b'level=WARN event=status_client state=handshake_failed '
+        b'reason=no_certificate peer=127.0.0.1\n',
+        b'level=WARN event=status_client state=handshake_failed '
+        b'reason=certificate_invalid peer=127.0.0.1\n',
+    ], failed
     assert len(listener) == 1, listener

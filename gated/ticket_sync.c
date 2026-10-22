@@ -2,6 +2,7 @@
 #include "ticket_sync.h"
 #include "../libgate/durable.h"
 #include "../libgate/log.h"
+#include "curl_failure_reason.h"
 #include <curl/curl.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -85,31 +86,6 @@ static int digest_matches(const char *path, const char *expected) {
 static long last_http_status;
 static CURLcode last_curl_result;
 static const char *last_failure_reason;
-
-static const char *curl_failure_reason(CURLcode result, long status) {
-    switch (result) {
-    case CURLE_OK:
-        return status == 200 || status == 304 ? "install" : "http";
-    case CURLE_OPERATION_TIMEDOUT:
-        return "timeout";
-    case CURLE_COULDNT_CONNECT:
-    case CURLE_COULDNT_RESOLVE_HOST:
-        return "connect";
-    case CURLE_PEER_FAILED_VERIFICATION:
-        return "tls_certificate";
-    case CURLE_SSL_CONNECT_ERROR:
-        return "tls_handshake";
-    case CURLE_SSL_CERTPROBLEM:
-    case CURLE_SSL_CACERT_BADFILE:
-        return "tls_config";
-    case CURLE_RECV_ERROR:
-    case CURLE_SEND_ERROR:
-    case CURLE_GOT_NOTHING:
-        return "connection";
-    default:
-        return "other";
-    }
-}
 
 static int fetch_tickets(const char *url, const char *path, const gate_ticket_tls *tls) {
     char temporary[512], meta_path[512], meta_temp[512], backup[512], etag[100] = {0};
@@ -203,7 +179,7 @@ static int fetch_tickets(const char *url, const char *path, const gate_ticket_tl
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
     last_http_status = status;
     last_curl_result = result;
-    last_failure_reason = curl_failure_reason(result, status);
+    last_failure_reason = gate_curl_failure_reason(result, status);
     if (result != CURLE_OK || (status != 200 && status != 304))
         goto fail;
     if (status == 304) {

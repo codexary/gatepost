@@ -147,7 +147,7 @@ hub 从有 frame 的 `HELLO` 消息获取闸机身份，不依靠来源 IP。若
 | `tls_certificate` | 检查 hub 的证书链和 `hub.venue.lan` 名称。 |
 | `tls_handshake` | 对照两端日志检查 TLS 版本和握手错误。 |
 | `tls_config` | 检查闸机的 TLS 文件路径和证书配置。 |
-| `connection` | 检查连接重置及两端日志。hub 拒绝闸机证书时，闸机记录 `reason=connection curl=56`，同时 hub 记录 `status_client state=handshake_failed peer=<闸机地址>`；应对照查看。 |
+| `connection` | 检查连接重置及两端日志。hub 拒绝闸机证书时，闸机记录 `reason=connection curl=56`，同时 hub 记录 `status_client state=handshake_failed reason=certificate_untrusted peer=<闸机地址>`；应对照查看。 |
 | `http` | 根据 HTTP 状态码检查 hub 的票单接口。闸机记 `http=404` 时，通常是 hub 已启用设备 TLS，而这台闸机还在走 8081。 |
 | `install` | 检查下载的票单、摘要和本地写入路径。 |
 | `other` | 根据 curl 错误码调查未分类的传输错误。 |

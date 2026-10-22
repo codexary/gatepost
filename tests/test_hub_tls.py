@@ -2,6 +2,7 @@
 """Device TLS, certificate identity binding, and fail-closed startup."""
 import hashlib
 import hmac
+from concurrent.futures import ThreadPoolExecutor
 import itertools
 import os
 from pathlib import Path
@@ -192,11 +193,16 @@ class HubTLS(unittest.TestCase):
                 self.assertEqual(peer.recv(1), b'')
         except (ssl.SSLError, ConnectionResetError, BrokenPipeError):
             pass
-        self.wait_for_log(b'event=tls_handshake state=failed\n')
+        reason = ('no_certificate' if options.get('name', 'gate1') is None else
+                  'certificate_untrusted' if options.get('root') else
+                  'protocol' if options.get('maximum') else 'certificate_invalid')
+        self.wait_for_log(f'event=tls_handshake state=failed reason={reason} '
+                          'peer=127.0.0.1\n'.encode())
         lines = self.diagnostics('tls_handshake')
         self.assertEqual(len(lines), 1)
         self.assertEqual({key: value for key, value in lines[0].items() if key != 'time'},
-                         {'level': 'WARN', 'event': 'tls_handshake', 'state': 'failed'})
+                         {'level': 'WARN', 'event': 'tls_handshake', 'state': 'failed',
+                          'reason': reason, 'peer': '127.0.0.1'})
         self.assertEqual(len(self.logs.splitlines()), 2)  # listener mode, then failure
 
     def assert_idle_handshake_expires(self, dribble=False):
@@ -245,13 +251,86 @@ class HubTLS(unittest.TestCase):
                 stopped.set()
                 if sender:
                     sender.join(timeout=1)
-        self.wait_for_log(b'event=tls_handshake state=timeout\n')
+        self.wait_for_log(b'event=tls_handshake state=timeout peer=127.0.0.1\n')
 
     def test_silent_handshake_deadline(self):
         self.assert_idle_handshake_expires()
 
     def test_slow_client_hello_total_deadline(self):
         self.assert_idle_handshake_expires(dribble=True)
+
+    def test_handshake_failure_concurrency_and_metrics(self):
+        env = self.environment()
+        env['GATEPOST_STATUS'] = '1'
+        self.launch(env)
+        self.assertTrue(select.select([self.hub.stdout], [], [], 5)[0])
+        self.assertTrue(self.hub.stdout.readline().startswith(b'listening='))
+        self.wait_for_log(b'event=ticket_listener port=8444 state=tls\n')
+
+        def refuse(port):
+            context = ssl.create_default_context(cafile=str(self.certs / 'hub/ca.pem'))
+            try:
+                with socket.create_connection(('127.0.0.1', port), timeout=5) as raw:
+                    with context.wrap_socket(raw, server_hostname='hub.venue.lan') as peer:
+                        peer.recv(1)
+            except (OSError, ssl.SSLError):
+                pass
+
+        with ThreadPoolExecutor(max_workers=32) as workers:
+            list(workers.map(refuse, [self.port] * 16 + [8444] * 16))
+
+        def counts():
+            with socket.create_connection(('127.0.0.1', 8081), timeout=3) as peer:
+                peer.sendall(b'GET /metrics HTTP/1.1\r\nHost: 127.0.0.1:8081\r\n'
+                             b'Connection: close\r\n\r\n')
+                body = b''
+                while chunk := peer.recv(65536):
+                    body += chunk
+            return [body.count(f'gatepost_tls_handshake_failures_total{{listener="{name}",'
+                               'reason="no_certificate"} 16\n'.encode())
+                    for name in ('gate', 'status')]
+
+        deadline = time.monotonic() + 5
+        while counts() != [1, 1] and time.monotonic() < deadline:
+            time.sleep(.05)
+        self.assertEqual(counts(), [1, 1])
+        self.stop()
+        self.assertEqual(self.logs.count(b'event=tls_handshake state=failed '
+                                         b'reason=no_certificate peer=127.0.0.1\n'), 1)
+        self.assertEqual(self.logs.count(b'event=status_client state=handshake_failed '
+                                         b'reason=no_certificate peer=127.0.0.1\n'), 1)
+
+    def test_handshake_failure_peer_eviction(self):
+        self.start()
+        context = ssl.create_default_context(cafile=str(self.certs / 'hub/ca.pem'))
+
+        def refuse(source):
+            with socket.socket() as raw:
+                raw.settimeout(3)
+                raw.bind((source, 0))
+                raw.connect(('127.0.0.1', self.port))
+                try:
+                    with context.wrap_socket(raw, server_hostname='hub.venue.lan') as peer:
+                        peer.recv(1)
+                except (OSError, ssl.SSLError):
+                    pass
+
+        for number in range(1, 66):
+            source = f'127.0.0.{number}'
+            refuse(source)
+            self.wait_for_log(f'reason=no_certificate peer={source}\n'.encode())
+        refuse('127.0.0.1')
+        line = b'event=tls_handshake state=failed reason=no_certificate peer=127.0.0.1\n'
+        deadline = time.monotonic() + 5
+        while self.logs.count(line) < 2:
+            remaining = deadline - time.monotonic()
+            self.assertGreater(remaining, 0)
+            if select.select([self.hub.stderr], [], [], remaining)[0]:
+                self.logs += os.read(self.hub.stderr.fileno(), 65536)
+        refuse('127.0.0.65')
+        self.stop()
+        self.assertEqual(self.logs.count(line), 2)
+        self.assertEqual(self.logs.count(b'reason=no_certificate peer=127.0.0.65\n'), 1)
 
     def test_idle_after_handshake_deadline(self):
         self.start()

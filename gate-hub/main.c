@@ -28,7 +28,11 @@
 /* SCAN, gate ID and barcode, with room to read LF and append NUL. */
 enum { LINE_SIZE = 5 + 63 + 1 + GATE_BARCODE_MAX + 2, QUEUE_SIZE = 64, WORKERS = 8 };
 typedef struct {
-    int sockets[QUEUE_SIZE];
+    int fd;
+    struct sockaddr_in address;
+} accepted_client;
+typedef struct {
+    accepted_client sockets[QUEUE_SIZE];
     size_t head, tail, count;
     pthread_mutex_t mutex;
     pthread_cond_t not_empty, not_full;
@@ -47,7 +51,7 @@ typedef struct {
 } hub;
 typedef struct {
     hub *owner;
-    int fd;
+    accepted_client accepted;
 } client;
 
 static long long timestamp_us(clockid_t clock) {
@@ -162,34 +166,17 @@ static int read_line(int fd, char *line, size_t capacity) {
     return -1;
 }
 
-static void peer_name(int fd, char *peer, size_t capacity) {
-    struct sockaddr_storage address;
-    socklen_t address_length = sizeof address;
-    if (getpeername(fd, (struct sockaddr *)&address, &address_length) == 0) {
-        const void *ip = NULL;
-        unsigned port = 0;
-        if (address.ss_family == AF_INET) {
-            const struct sockaddr_in *v4 = (const struct sockaddr_in *)&address;
-            ip = &v4->sin_addr;
-            port = ntohs(v4->sin_port);
-        } else if (address.ss_family == AF_INET6) {
-            const struct sockaddr_in6 *v6 = (const struct sockaddr_in6 *)&address;
-            ip = &v6->sin6_addr;
-            port = ntohs(v6->sin6_port);
-        }
-        if (ip) {
-            char host[INET6_ADDRSTRLEN];
-            if (inet_ntop(address.ss_family, ip, host, sizeof host))
-                (void)snprintf(peer, capacity, "%s:%u", host, port);
-        }
-    }
+static void peer_name(const struct sockaddr_in *address, char *peer, size_t capacity) {
+    char host[INET_ADDRSTRLEN];
+    (void)inet_ntop(AF_INET, &address->sin_addr, host, sizeof host);
+    (void)snprintf(peer, capacity, "%s:%u", host, ntohs(address->sin_port));
 }
 
-static void serve_line(hub *owner, int fd) {
+static void serve_line(hub *owner, int fd, const struct sockaddr_in *address) {
     char line[LINE_SIZE] = {0};
     char gate[64] = "unknown";
-    char peer[INET6_ADDRSTRLEN + 8] = "unknown";
-    peer_name(fd, peer, sizeof peer);
+    char peer[INET_ADDRSTRLEN + 8];
+    peer_name(address, peer, sizeof peer);
     log_connection("connection_open", gate, peer);
     prometheus_connection(gate, 1);
     int result;
@@ -503,14 +490,15 @@ static bool hello_matches_peer(const gate_message *request, const char *peer_gat
            memcmp(request->payload, peer_gate, request->length) == 0;
 }
 
-static void serve_binary(hub *owner, int fd, SSL *tls, const char *peer_gate) {
+static void serve_binary(hub *owner, int fd, SSL *tls, const char *peer_gate,
+                         const struct sockaddr_in *address) {
     gate_frame_reader reader = {0};
     cached_reply cache[8] = {0};
     size_t next_cache = 0;
     gate_message request, reply;
     char gate[64] = "unknown";
-    char peer[INET6_ADDRSTRLEN + 8] = "unknown";
-    peer_name(fd, peer, sizeof peer);
+    char peer[INET_ADDRSTRLEN + 8];
+    peer_name(address, peer, sizeof peer);
     log_connection("connection_open", gate, peer);
     prometheus_connection(gate, 1);
     bool identity_checked = peer_gate == NULL;
@@ -684,14 +672,19 @@ static void serve_binary(hub *owner, int fd, SSL *tls, const char *peer_gate) {
         gate_log_errno("close_client");
 }
 
-static void serve(hub *owner, int fd) {
+static void serve(hub *owner, accepted_client accepted) {
+    int fd = accepted.fd;
     if (owner->tls_context) {
         char peer_gate[64];
-        SSL *tls = hub_tls_accept(owner->tls_context, fd, peer_gate, NULL, 1, 1000);
-        if (tls)
-            serve_binary(owner, fd, tls, peer_gate);
-        else
+        const char *reason;
+        SSL *tls = hub_tls_accept(owner->tls_context, fd, peer_gate, NULL, 1000, &reason);
+        if (tls) {
+            hub_tls_success_note(0, &accepted.address);
+            serve_binary(owner, fd, tls, peer_gate, &accepted.address);
+        } else {
+            hub_tls_failure_note(0, &accepted.address, reason);
             (void)close(fd);
+        }
         return;
     }
     enum { PROBE_DEADLINE_US = 100000 };
@@ -720,17 +713,17 @@ static void serve(hub *owner, int fd) {
         return;
     }
     if (memcmp(first, "GTP1", 4) == 0)
-        serve_binary(owner, fd, NULL, NULL);
+        serve_binary(owner, fd, NULL, NULL, &accepted.address);
     else {
-        extern void status_note_legacy(int fd);
-        status_note_legacy(fd);
-        serve_line(owner, fd);
+        extern void status_note_legacy(const struct sockaddr_in *peer);
+        status_note_legacy(&accepted.address);
+        serve_line(owner, fd, &accepted.address);
     }
 }
 
 static void *connection_thread(void *argument) {
     client *connection = argument;
-    serve(connection->owner, connection->fd);
+    serve(connection->owner, connection->accepted);
     free(connection);
     return NULL;
 }
@@ -750,7 +743,7 @@ static int queue_init(queue *q) {
     return 0;
 }
 
-static int queue_put(queue *q, int fd) {
+static int queue_put(queue *q, accepted_client accepted) {
     if (pthread_mutex_lock(&q->mutex) != 0)
         return -1;
     while (q->count == QUEUE_SIZE)
@@ -758,7 +751,7 @@ static int queue_put(queue *q, int fd) {
             pthread_mutex_unlock(&q->mutex);
             return -1;
         }
-    q->sockets[q->tail] = fd;
+    q->sockets[q->tail] = accepted;
     q->tail = (q->tail + 1) % QUEUE_SIZE;
     ++q->count;
     prometheus_queue(q->count);
@@ -768,7 +761,7 @@ static int queue_put(queue *q, int fd) {
     return result == 0 ? 0 : -1;
 }
 
-static int queue_get(queue *q) {
+static int queue_get(queue *q, accepted_client *accepted) {
     if (pthread_mutex_lock(&q->mutex) != 0)
         return -1;
     while (q->count == 0)
@@ -776,25 +769,25 @@ static int queue_get(queue *q) {
             pthread_mutex_unlock(&q->mutex);
             return -1;
         }
-    int fd = q->sockets[q->head];
+    *accepted = q->sockets[q->head];
     q->head = (q->head + 1) % QUEUE_SIZE;
     --q->count;
     prometheus_queue(q->count);
     int result = pthread_cond_signal(&q->not_full);
     if (pthread_mutex_unlock(&q->mutex) != 0 || result != 0) {
-        close(fd);
+        close(accepted->fd);
         return -1;
     }
-    return fd;
+    return 0;
 }
 
 static void *pool_worker(void *argument) {
     hub *owner = argument;
     for (;;) {
-        int fd = queue_get(&owner->work);
-        if (fd < 0)
+        accepted_client accepted;
+        if (queue_get(&owner->work, &accepted) < 0)
             break;
-        serve(owner, fd);
+        serve(owner, accepted);
     }
     return NULL;
 }
@@ -922,15 +915,18 @@ int main(int argc, char **argv) {
     if (fflush(stdout) != 0)
         goto finish;
     for (;;) {
-        int fd = accept(listener, NULL, NULL);
+        struct sockaddr_in address = {0};
+        socklen_t address_length = sizeof address;
+        int fd = accept(listener, (struct sockaddr *)&address, &address_length);
         if (fd < 0) {
             if (errno == EINTR)
                 continue;
             gate_log_errno("accept");
             goto finish;
         }
+        accepted_client accepted = {.fd = fd, .address = address};
         if (pooled) {
-            if (queue_put(&owner.work, fd) != 0) {
+            if (queue_put(&owner.work, accepted) != 0) {
                 close(fd);
                 goto finish;
             }
@@ -941,7 +937,7 @@ int main(int argc, char **argv) {
                 close(fd);
                 goto finish;
             }
-            *connection = (client){.owner = &owner, .fd = fd};
+            *connection = (client){.owner = &owner, .accepted = accepted};
             pthread_t thread;
             int rc = pthread_create(&thread, NULL, connection_thread, connection);
             if (rc) {

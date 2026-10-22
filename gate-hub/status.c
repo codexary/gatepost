@@ -77,13 +77,10 @@ static long deadline_io(BIO *bio, int operation, const char *argp, size_t length
 static atomic_uint legacy_connections;
 static atomic_uint offline_duplicates;
 void status_set_duplicates(unsigned count) { atomic_store(&offline_duplicates, count); }
-void status_note_legacy(int fd) {
+void status_note_legacy(const struct sockaddr_in *peer) {
     atomic_fetch_add(&legacy_connections, 1);
-    struct sockaddr_in peer = {0};
-    socklen_t length = sizeof peer;
-    char address[INET_ADDRSTRLEN] = "unknown";
-    if (getpeername(fd, (struct sockaddr *)&peer, &length) == 0)
-        (void)inet_ntop(AF_INET, &peer.sin_addr, address, sizeof address);
+    char address[INET_ADDRSTRLEN];
+    (void)inet_ntop(AF_INET, &peer->sin_addr, address, sizeof address);
     gate_log("WARN", "legacy_protocol", "peer=%s", address);
 }
 static bool host_allowed(const char *value) {
@@ -257,23 +254,19 @@ static void serve_tickets(int fd, SSL *tls, const char *matching, const char *ra
     prometheus_http("tickets", range ? 206 : 200);
     fclose(file);
 }
-static bool metrics_peer_allowed(int fd) {
-    struct sockaddr_in peer = {0};
-    socklen_t length = sizeof peer;
-    if (getpeername(fd, (struct sockaddr *)&peer, &length) != 0 || peer.sin_family != AF_INET)
-        return false;
-    uint32_t address = ntohl(peer.sin_addr.s_addr);
+static bool metrics_peer_allowed(const struct sockaddr_in *peer) {
+    uint32_t address = ntohl(peer->sin_addr.s_addr);
     if ((address >> 24) == 127)
         return true;
     const char *prefix = getenv("GATEPOST_STAFF_PREFIX");
     if (!prefix)
         return false;
     char ip[INET_ADDRSTRLEN];
-    return inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof ip) &&
+    return inet_ntop(AF_INET, &peer->sin_addr, ip, sizeof ip) &&
            strncmp(ip, prefix, strlen(prefix)) == 0;
 }
-static void serve_metrics(int fd, SSL *tls) {
-    if (!metrics_peer_allowed(fd)) {
+static void serve_metrics(int fd, SSL *tls, const struct sockaddr_in *peer) {
+    if (!metrics_peer_allowed(peer)) {
         (void)send_reply(fd, tls, "403 Forbidden", "text/plain", "", "forbidden\n", 10);
         return;
     }
@@ -298,7 +291,7 @@ static void serve_metrics(int fd, SSL *tls) {
         free(body);
     }
 }
-static void serve_status(int fd, SSL *tls, bool tickets_tls_only) {
+static void serve_status(int fd, SSL *tls, bool tickets_tls_only, const struct sockaddr_in *peer) {
     char request[2048] = {0};
     size_t used = 0;
     while (used + 1 < sizeof request) {
@@ -363,7 +356,7 @@ static void serve_status(int fd, SSL *tls, bool tickets_tls_only) {
         (void)send_reply(fd, tls, "400 Bad Request", "text/plain", "", "bad request\n", 12);
         prometheus_http("other", 400);
     } else if (strcmp(request, "GET /metrics HTTP/1.1") == 0)
-        serve_metrics(fd, tls);
+        serve_metrics(fd, tls, peer);
     else if (strcmp(request, "GET /status HTTP/1.1") == 0) {
         char body[128];
         int n =
@@ -423,7 +416,9 @@ static void *status_loop(void *argument) {
     if (context)
         gate_log("INFO", "ticket_listener", "port=8444 state=tls");
     for (;;) {
-        int fd = accept(listener, NULL, NULL);
+        struct sockaddr_in peer = {0};
+        socklen_t peer_length = sizeof peer;
+        int fd = accept(listener, (struct sockaddr *)&peer, &peer_length);
         if (fd < 0) {
             if (errno == EINTR)
                 continue;
@@ -434,19 +429,21 @@ static void *status_loop(void *argument) {
         connection_timed_out = false;
         connection_tls_fatal = false;
         connection_reply_complete = false;
+        char address[INET_ADDRSTRLEN];
+        (void)inet_ntop(AF_INET, &peer.sin_addr, address, sizeof address);
         char gate_id[64];
-        SSL *tls = context ? hub_tls_accept(context, fd, gate_id, deadline_io, 0, 0) : NULL;
+        const char *reason = NULL;
+        SSL *tls = context ? hub_tls_accept(context, fd, gate_id, deadline_io, 0, &reason) : NULL;
         if (context && !tls) {
-            struct sockaddr_in peer = {0};
-            socklen_t length = sizeof peer;
-            char address[INET_ADDRSTRLEN] = "unknown";
-            if (getpeername(fd, (struct sockaddr *)&peer, &length) == 0)
-                (void)inet_ntop(AF_INET, &peer.sin_addr, address, sizeof address);
             /* A handshake that ran out of time is logged once below, as a timeout. */
             if (!connection_timed_out)
-                gate_log("WARN", "status_client", "state=handshake_failed peer=%s", address);
+                hub_tls_failure_note(1, &peer, reason);
+            else
+                prometheus_tls_failure(1, "timeout");
         } else {
-            serve_status(fd, tls, settings->tickets_tls_only);
+            if (tls)
+                hub_tls_success_note(1, &peer);
+            serve_status(fd, tls, settings->tickets_tls_only, &peer);
         }
         bool timed_out_before_close = connection_timed_out;
         if (tls && connection_reply_complete && !timed_out_before_close && !connection_tls_fatal) {
@@ -454,11 +451,6 @@ static void *status_loop(void *argument) {
             (void)SSL_shutdown(tls);
         }
         if (timed_out_before_close) {
-            struct sockaddr_in peer = {0};
-            socklen_t length = sizeof peer;
-            char address[INET_ADDRSTRLEN] = "unknown";
-            if (getpeername(fd, (struct sockaddr *)&peer, &length) == 0)
-                (void)inet_ntop(AF_INET, &peer.sin_addr, address, sizeof address);
             gate_log("WARN", "status_client", "state=timeout peer=%s held_ms=%lld", address,
                      now_ms() - started);
         }

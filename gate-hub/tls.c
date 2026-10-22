@@ -1,17 +1,109 @@
 #define _POSIX_C_SOURCE 200809L
 #include "tls.h"
 #include "log.h"
+#include "prometheus.h"
 #include "ticket_signature.h"
+#include "tls_verify_reason.h"
+#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <openssl/err.h>
 #include <openssl/pem.h>
+#include <openssl/sslerr.h>
 #include <openssl/x509v3.h>
 #include <poll.h>
+#include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+enum { FAILURE_PEERS = 64 };
+typedef struct {
+    uint32_t address;
+    const char *reason;
+    unsigned long long seen;
+    int occupied;
+} failure_peer;
+typedef struct {
+    pthread_mutex_t mutex;
+    failure_peer peers[FAILURE_PEERS];
+    unsigned long long sequence;
+} failure_table;
+static failure_table failure_tables[2] = {{.mutex = PTHREAD_MUTEX_INITIALIZER},
+                                          {.mutex = PTHREAD_MUTEX_INITIALIZER}};
+
+const char *hub_tls_failure_reason(SSL *tls, int invalid_identity) {
+    if (tls) {
+        const char *verify = gate_tls_verify_reason(SSL_get_verify_result(tls));
+        if (verify)
+            return verify;
+    }
+    if (invalid_identity)
+        return "certificate_invalid";
+    unsigned long error = ERR_peek_last_error();
+    if (ERR_GET_LIB(error) == ERR_LIB_SSL) {
+        int code = ERR_GET_REASON(error);
+        if (code == SSL_R_PEER_DID_NOT_RETURN_A_CERTIFICATE)
+            return "no_certificate";
+        if (gate_tls_received_alert())
+            return "rejected_by_peer";
+    }
+    return "protocol";
+}
+
+void hub_tls_failure_note(int status_listener, const struct sockaddr_in *peer, const char *reason) {
+    failure_table *table = &failure_tables[status_listener ? 1 : 0];
+    prometheus_tls_failure(status_listener, reason);
+    if (pthread_mutex_lock(&table->mutex) != 0)
+        return;
+    size_t slot = FAILURE_PEERS;
+    size_t oldest = 0;
+    for (size_t i = 0; i < FAILURE_PEERS; ++i) {
+        if (table->peers[i].occupied && table->peers[i].address == peer->sin_addr.s_addr) {
+            slot = i;
+            break;
+        }
+        if (!table->peers[i].occupied && slot == FAILURE_PEERS)
+            slot = i;
+        if (table->peers[i].seen < table->peers[oldest].seen)
+            oldest = i;
+    }
+    if (slot == FAILURE_PEERS)
+        slot = oldest;
+    failure_peer *entry = &table->peers[slot];
+    int changed = !entry->occupied || entry->address != peer->sin_addr.s_addr ||
+                  strcmp(entry->reason, reason) != 0;
+    entry->address = peer->sin_addr.s_addr;
+    entry->reason = reason;
+    entry->occupied = 1;
+    entry->seen = ++table->sequence;
+    if (changed) {
+        char address[INET_ADDRSTRLEN];
+        (void)inet_ntop(AF_INET, &peer->sin_addr, address, sizeof address);
+        if (status_listener)
+            gate_log("WARN", "status_client", "state=handshake_failed reason=%s peer=%s", reason,
+                     address);
+        else if (strcmp(reason, "timeout") == 0)
+            gate_log("WARN", "tls_handshake", "state=timeout peer=%s", address);
+        else
+            gate_log("WARN", "tls_handshake", "state=failed reason=%s peer=%s", reason, address);
+    }
+    pthread_mutex_unlock(&table->mutex);
+}
+
+void hub_tls_success_note(int status_listener, const struct sockaddr_in *peer) {
+    failure_table *table = &failure_tables[status_listener ? 1 : 0];
+    if (pthread_mutex_lock(&table->mutex) != 0)
+        return;
+    for (size_t i = 0; i < FAILURE_PEERS; ++i)
+        if (table->peers[i].occupied && table->peers[i].address == peer->sin_addr.s_addr) {
+            table->peers[i].occupied = 0;
+            break;
+        }
+    pthread_mutex_unlock(&table->mutex);
+}
 
 static long long now_ms(void) {
     struct timespec value;
@@ -179,6 +271,7 @@ const char *hub_tls_configure(SSL_CTX **context) {
     }
     if (SSL_CTX_use_PrivateKey(ctx, private_key) != 1)
         goto finish;
+    gate_tls_log_own_certificate(ctx);
     SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, verify_client);
     *context = ctx;
     ctx = NULL;
@@ -192,9 +285,11 @@ finish:
 }
 
 SSL *hub_tls_accept(SSL_CTX *context, int fd, char gate_id[64], BIO_callback_fn_ex callback,
-                    int log_failure, int timeout_ms) {
+                    int timeout_ms, const char **failure_reason) {
     long long deadline = timeout_ms > 0 ? now_ms() + timeout_ms : 0;
     int timed_out = 0;
+    int invalid_identity = 0;
+    *failure_reason = NULL;
     SSL *tls = SSL_new(context);
     X509 *cert = NULL;
     if (timeout_ms > 0) {
@@ -232,8 +327,10 @@ SSL *hub_tls_accept(SSL_CTX *context, int fd, char gate_id[64], BIO_callback_fn_
     if (SSL_get_verify_result(tls) != X509_V_OK)
         goto fail;
     cert = SSL_get1_peer_certificate(tls);
-    if (!cert || certificate_gate_id(cert, gate_id) != 0)
+    if (!cert || certificate_gate_id(cert, gate_id) != 0) {
+        invalid_identity = 1;
         goto fail;
+    }
     if (timeout_ms > 0 && !before_deadline(deadline)) {
         timed_out = 1;
         goto fail;
@@ -241,11 +338,10 @@ SSL *hub_tls_accept(SSL_CTX *context, int fd, char gate_id[64], BIO_callback_fn_
     X509_free(cert);
     return tls;
 fail:
+    *failure_reason = timed_out ? "timeout" : hub_tls_failure_reason(tls, invalid_identity);
     X509_free(cert);
     SSL_free(tls);
     ERR_clear_error();
-    if (log_failure)
-        gate_log("WARN", "tls_handshake", timed_out ? "state=timeout" : "state=failed");
     return NULL;
 }
 

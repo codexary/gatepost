@@ -155,7 +155,7 @@ The gate logs a `ticket_fetch` failure when fetching starts failing or the reaso
 | `tls_certificate` | Check the hub certificate chain and `hub.venue.lan` name. |
 | `tls_handshake` | Check TLS version and handshake errors on both sides. |
 | `tls_config` | Check the gate's TLS file paths and certificate setup. |
-| `connection` | Check resets and both logs. If the hub rejects the gate certificate, the gate logs `reason=connection curl=56` while the hub logs `status_client state=handshake_failed peer=<gate address>`; read them together. |
+| `connection` | Check resets and both logs. If the hub rejects the gate certificate, the gate logs `reason=connection curl=56` while the hub logs `status_client state=handshake_failed reason=certificate_untrusted peer=<gate address>`; read them together. |
 | `http` | Check the HTTP status and hub ticket endpoint. `http=404` usually means the hub has device TLS and this gate still fetches from 8081. |
 | `install` | Check the downloaded list, digest and local write path. |
 | `other` | Use the curl code to investigate an unclassified transfer error. |

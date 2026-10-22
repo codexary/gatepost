@@ -172,7 +172,9 @@ with tempfile.TemporaryDirectory() as directory:
                     peer.sendall(frame(7, b'gate1'))
                     peer.recv(16)
             expect_alert(anonymous_hub)
-            until_log(hub_log, start, b'event=tls_handshake state=failed', hub)
+            until_log(hub_log, start,
+                      b'event=tls_handshake state=failed reason=no_certificate peer=127.0.0.1\n',
+                      hub)
             print_case('anonymous', 'none', hub_port, 'TLS_alert no_frame server=handshake_failed')
 
             with connect(certs, 'gate1', 8444, 'hub.venue.lan') as peer:
@@ -197,8 +199,10 @@ with tempfile.TemporaryDirectory() as directory:
                         peer.sendall(b'GET /tickets HTTP/1.1\r\nHost: hub.venue.lan\r\n\r\n')
                         return peer.recv(16)
                 outcome = expect_alert(refused_status, allow_close=True)
+                reason = b'certificate_invalid' if device == 'dc' else b'no_certificate'
                 until_log(hub_log, start,
-                          b'event=status_client state=handshake_failed peer=127.0.0.1', hub)
+                          b'event=status_client state=handshake_failed reason=' + reason +
+                          b' peer=127.0.0.1\n', hub)
                 print_case(device or 'anonymous', device or 'none', 8444,
                            f'{outcome if outcome == "closed" else "TLS_alert"} '
                            'no_HTTP server=handshake_failed')

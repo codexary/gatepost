@@ -14,5 +14,6 @@ int main(int argc, char **argv) {
                 "usage: hub-sync [--connect-to HOST:PORT:CONNECT-HOST:CONNECT-PORT] URL OUTPUT\n");
         return 2;
     }
-    return hub_sync_once(argv[first], argv[first + 1], connect_to) == 0 ? 0 : 1;
+    hub_sync_failure failure;
+    return hub_sync_once(argv[first], argv[first + 1], connect_to, &failure) == 0 ? 0 : 1;
 }

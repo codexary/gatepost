@@ -8,8 +8,16 @@
 #include <time.h>
 
 /* Gate IDs are bounded to keep the status endpoint's cardinality predictable. */
-enum { GATES = 64, RESULTS = 4, BUCKETS = 7, HTTP_STATUSES = 10 };
+enum { GATES = 64, RESULTS = 4, BUCKETS = 7, HTTP_STATUSES = 10, TLS_REASONS = 8 };
 static const char *result_names[RESULTS] = {"accept", "reject_used", "reject_unknown", "error"};
+static const char *tls_reasons[TLS_REASONS] = {"certificate_expired",
+                                               "certificate_not_yet_valid",
+                                               "certificate_untrusted",
+                                               "certificate_invalid",
+                                               "no_certificate",
+                                               "rejected_by_peer",
+                                               "protocol",
+                                               "timeout"};
 static const double bucket_limits[BUCKETS] = {.001, .005, .01, .025, .05, .1, .3};
 typedef struct {
     char name[64];
@@ -28,6 +36,7 @@ static struct {
     unsigned long long sync_ok, sync_error;
     unsigned long long http_tickets[HTTP_STATUSES], http_health[HTTP_STATUSES];
     unsigned long long http_other[HTTP_STATUSES];
+    unsigned long long tls_failures[2][TLS_REASONS];
 } data = {.lock = PTHREAD_MUTEX_INITIALIZER};
 
 static gate_record *get_gate(const char *name) {
@@ -135,6 +144,21 @@ void prometheus_http(const char *route, int status) {
     ++counts[status_index(status)];
     (void)pthread_mutex_unlock(&data.lock);
 }
+void prometheus_tls_failure(int status_listener, const char *reason) {
+    if (pthread_mutex_lock(&data.lock) != 0)
+        return;
+    size_t index = TLS_REASONS, protocol = 0;
+    for (size_t i = 0; i < TLS_REASONS; ++i) {
+        if (strcmp(tls_reasons[i], "protocol") == 0)
+            protocol = i;
+        if (strcmp(reason, tls_reasons[i]) == 0)
+            index = i;
+    }
+    /* A reason without its own series counts as protocol, so a reason added later is never
+       dropped from the total. */
+    ++data.tls_failures[status_listener ? 1 : 0][index < TLS_REASONS ? index : protocol];
+    (void)pthread_mutex_unlock(&data.lock);
+}
 int prometheus_render(const char *version, double age, char **body, size_t *length) {
     FILE *out = open_memstream(body, length);
     if (!out)
@@ -213,6 +237,14 @@ int prometheus_render(const char *version, double age, char **body, size_t *leng
         for (size_t j = 0; j < HTTP_STATUSES; ++j)
             fprintf(out, "gatepost_http_requests_total{route=\"%s\",status=\"%d\"} %llu\n",
                     names[i], statuses[j], routes[i][j]);
+    fprintf(out, "# HELP gatepost_tls_handshake_failures_total Failed hub TLS handshakes.\n"
+                 "# TYPE gatepost_tls_handshake_failures_total counter\n");
+    for (size_t listener = 0; listener < 2; ++listener)
+        for (size_t reason = 0; reason < TLS_REASONS; ++reason)
+            fprintf(out,
+                    "gatepost_tls_handshake_failures_total{listener=\"%s\",reason=\"%s\"} %llu\n",
+                    listener ? "status" : "gate", tls_reasons[reason],
+                    data.tls_failures[listener][reason]);
     (void)pthread_mutex_unlock(&data.lock);
     if (fclose(out) != 0) {
         free(*body);

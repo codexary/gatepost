@@ -5,6 +5,7 @@
 #include "protocol_io.h"
 #include "tickets.h"
 #include "tls.h"
+#include "tls_verify_reason.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -315,11 +316,18 @@ static int connection_open(hub_endpoint *endpoint, hub_connection *connection, l
         if (tls_retry(connection->tls, result, deadline) != 0)
             break;
     }
-fail:
-    endpoint->last_reason = errno == ETIMEDOUT ? "timeout" : "tls_handshake";
+fail : {
+    int timed_out = errno == ETIMEDOUT;
+    const char *verify =
+        connection->tls ? gate_tls_verify_reason(SSL_get_verify_result(connection->tls)) : NULL;
+    endpoint->last_reason = timed_out                   ? "timeout"
+                            : verify                    ? verify
+                            : gate_tls_received_alert() ? "rejected_by_peer"
+                                                        : "tls_handshake";
     connection_close(connection);
     ERR_clear_error();
     return -1;
+}
 }
 
 static int tls_transfer(SSL *tls, unsigned char *bytes, int length, int writing,

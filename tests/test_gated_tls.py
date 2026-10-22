@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Gate TLS startup, mutual authentication, deadlines and link transitions."""
+import datetime
 import hashlib
 import hmac
 import itertools
@@ -366,7 +367,8 @@ class GatedTLS(unittest.TestCase):
         self.assertIn('event=ticket_fetch state=failed http=0 curl=56 '
                       'reason=connection', gate.stderr)
         self.assertNotIn('reason=timeout', gate.stderr)
-        hub.wait_for_log(b'event=status_client state=handshake_failed peer=')
+        hub.wait_for_log(b'event=status_client state=handshake_failed '
+                         b'reason=certificate_untrusted peer=127.0.0.1\n')
 
     def test_ticket_http_override_warns_with_tls(self):
         env = self.environment()
@@ -624,7 +626,7 @@ class GatedTLS(unittest.TestCase):
         server = self.rejecting_server(self.certs / 'dc')
         gate = self.start_gate(server.port)
         self.scan(gate)
-        self.assert_offline(gate, b'tls_handshake')
+        self.assert_offline(gate, b'certificate_name_mismatch')
         self.assertTrue(server.names)
         self.assertEqual(set(server.names), {'hub.venue.lan'})
 
@@ -632,13 +634,13 @@ class GatedTLS(unittest.TestCase):
         server = self.rejecting_server(self.foreign / 'hub')
         gate = self.start_gate(server.port)
         self.scan(gate)
-        self.assert_offline(gate, b'tls_handshake')
+        self.assert_offline(gate, b'certificate_untrusted')
 
     def test_tls12_refused(self):
         server = self.rejecting_server(self.certs / 'hub', tls12=True)
         gate = self.start_gate(server.port)
         self.scan(gate)
-        self.assert_offline(gate, b'tls_handshake')
+        self.assert_offline(gate, b'rejected_by_peer')
 
     def test_handshake_deadline(self):
         server = self.rejecting_server(self.certs / 'hub', silent=True)
@@ -647,13 +649,55 @@ class GatedTLS(unittest.TestCase):
         self.assertLess(self.scan(gate, timeout=1), 1.0)
         self.assert_offline(gate, b'timeout')
 
+    def test_not_yet_valid_own_certificate_at_startup(self):
+        role = self.root / 'future-gate'
+        role.mkdir()
+        for name in ('ca.pem', 'key.pem'):
+            (role / name).write_bytes((self.certs / 'gate1' / name).read_bytes())
+        request = role / 'leaf.csr'
+        leaf = role / 'leaf.crt'
+        extensions = role / 'leaf.ext'
+        extensions.write_text('basicConstraints=critical,CA:FALSE\n'
+                              'keyUsage=critical,digitalSignature\n'
+                              'extendedKeyUsage=clientAuth\n'
+                              'subjectAltName=URI:urn:elsworne:gatepost:gate:gate1\n')
+        subprocess.run(['openssl', 'req', '-new', '-key', str(role / 'key.pem'),
+                        '-out', str(request), '-subj', '/CN=gate1'],
+                       check=True, capture_output=True)
+        (role / 'index.txt').touch()
+        (role / 'serial').write_text('1000\n')
+        (role / 'newcerts').mkdir()
+        config = role / 'ca.cnf'
+        config.write_text('[ ca ]\ndefault_ca = venue\n[ venue ]\n'
+                          f'database = {role / "index.txt"}\nserial = {role / "serial"}\n'
+                          f'new_certs_dir = {role / "newcerts"}\n'
+                          f'certificate = {self.certs / "issuer/venue.crt"}\n'
+                          f'private_key = {self.certs / "issuer/venue.key"}\n'
+                          'default_md = default\npolicy = names\ncopy_extensions = none\n'
+                          '[ names ]\ncommonName = supplied\n')
+        now = datetime.datetime.now(datetime.timezone.utc)
+        date = lambda days: (now + datetime.timedelta(days=days)).strftime('%y%m%d%H%M%SZ')
+        subprocess.run(['openssl', 'ca', '-batch', '-config', str(config), '-in', str(request),
+                        '-out', str(leaf), '-startdate', date(1), '-enddate', date(2),
+                        '-extfile', str(extensions)], check=True, capture_output=True)
+        (role / 'chain.pem').write_bytes(leaf.read_bytes() +
+                                       (self.certs / 'issuer/venue.crt').read_bytes())
+        env = self.environment()
+        env.update(GATEPOST_TLS_CA=str(role / 'ca.pem'),
+                   GATEPOST_TLS_CERT=str(role / 'chain.pem'),
+                   GATEPOST_TLS_KEY=str(role / 'key.pem'))
+        gate = self.start_gate(1, env)
+        logs = gate.read_available_logs()
+        self.assertEqual(logs.count(b'event=tls_certificate state=not_yet_valid\n'), 1)
+        self.assertIsNone(gate.process.poll())
+
     def test_log_once_and_reason_change(self):
         server = self.rejecting_server(self.certs / 'dc')
         gate = self.start_gate(server.port)
         start = time.monotonic()
         for barcode in self.barcodes[:3]:
             self.scan(gate, barcode)
-        self.assert_offline(gate, b'tls_handshake')
+        self.assert_offline(gate, b'certificate_name_mismatch')
         # Observe retries across multiple link-check intervals, without sleeping.
         server.wait_for_attempts(start, count=6, span=2)
         server.become_silent()
@@ -665,7 +709,7 @@ class GatedTLS(unittest.TestCase):
         logs = gate.stop()
         lines = [line for line in logs.splitlines() if b'event=hub_link ' in line]
         self.assertEqual(len(lines), 2, lines)
-        self.assertTrue(lines[0].endswith(b'state=offline reason=tls_handshake'))
+        self.assertTrue(lines[0].endswith(b'state=offline reason=certificate_name_mismatch'))
         self.assertTrue(lines[1].endswith(b'state=offline reason=timeout'))
 
     def test_gate_id_boundary(self):
