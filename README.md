@@ -83,7 +83,7 @@ TLS failure reasons in the device link logs:
 | `certificate_invalid` | Other certificate verification or identity failure. | Both |
 | `certificate_name_mismatch` | The hub certificate does not name `hub.venue.lan`. | Gate `hub_link` |
 | `no_certificate` | The peer sent no client certificate. | Hub `tls_handshake` / `status_client` |
-| `rejected_by_peer` | The peer sent a fatal TLS alert. | Both |
+| `rejected_by_peer` | The peer sent a fatal TLS alert; when the hub rejects a gate certificate, the gate learns it on its first request after the handshake. | Both |
 | `protocol` | Other hub-side handshake failure. | Hub `tls_handshake` / `status_client` |
 | `tls_handshake` | Other gate-side handshake failure. | Gate `hub_link` |
 | `timeout` | The handshake deadline expired. | Gate `hub_link`; hub `tls_handshake` |

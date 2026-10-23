@@ -368,10 +368,15 @@ static int tls_rpc(SSL *tls, gate_frame_reader *reader, const gate_message *requ
     }
 }
 
-static int one_rpc(const hub_connection *connection, gate_frame_reader *reader,
-                   const gate_message *request, gate_message *reply, long long deadline) {
-    if (connection->tls)
-        return tls_rpc(connection->tls, reader, request, reply, deadline);
+static int one_rpc(hub_endpoint *endpoint, const hub_connection *connection,
+                   gate_frame_reader *reader, const gate_message *request, gate_message *reply,
+                   long long deadline) {
+    if (connection->tls) {
+        int result = tls_rpc(connection->tls, reader, request, reply, deadline);
+        if (result != 0 && gate_tls_received_alert())
+            endpoint->last_reason = "rejected_by_peer";
+        return result;
+    }
     int fd = connection->fd;
     long long remaining = deadline - now_ms();
     if (remaining <= 0 || gate_send_message(fd, request, (int)remaining) != 0)
@@ -427,7 +432,7 @@ int hub_scan(hub_endpoint *endpoint, const char *barcode) {
                           .length = (uint16_t)gate_length};
     memcpy(hello.payload, endpoint->gate_id, gate_length);
     gate_message reply;
-    if (one_rpc(&connection, &reader, &hello, &reply, deadline) != 0 ||
+    if (one_rpc(endpoint, &connection, &reader, &hello, &reply, deadline) != 0 ||
         reply.type != GATE_HELLO_REPLY) {
         connection_close(&connection);
         return -1;
@@ -437,7 +442,7 @@ int hub_scan(hub_endpoint *endpoint, const char *barcode) {
                             .request_id = 2,
                             .length = (uint16_t)length};
     memcpy(request.payload, payload, (size_t)length);
-    int result = one_rpc(&connection, &reader, &request, &reply, deadline);
+    int result = one_rpc(endpoint, &connection, &reader, &request, &reply, deadline);
     connection_close(&connection);
     if (result != 0 || reply.type != GATE_SCAN_REPLY)
         return -1;
@@ -463,11 +468,11 @@ int hub_link_check(hub_endpoint *endpoint, const char *gate_id) {
                           .length = (uint16_t)length};
     memcpy(hello.payload, gate_id, length);
     gate_message reply;
-    int okay = one_rpc(&connection, &reader, &hello, &reply, deadline) == 0 &&
+    int okay = one_rpc(endpoint, &connection, &reader, &hello, &reply, deadline) == 0 &&
                reply.type == GATE_HELLO_REPLY;
     if (okay) {
         gate_message config = {.version = GATE_WIRE_VERSION, .type = GATE_CONFIG, .request_id = 2};
-        okay = one_rpc(&connection, &reader, &config, &reply, deadline) == 0 &&
+        okay = one_rpc(endpoint, &connection, &reader, &config, &reply, deadline) == 0 &&
                reply.type == GATE_CONFIG_REPLY && reply.length >= 6 &&
                memcmp(reply.payload, "scans=", 6) == 0;
     }
@@ -497,7 +502,7 @@ int hub_report(hub_endpoint *endpoint, const char *scan_id, const char *gate_id,
                               .length = (uint16_t)gate_length};
         memcpy(hello.payload, endpoint->gate_id, gate_length);
         gate_message reply;
-        if (one_rpc(&connection, &reader, &hello, &reply, deadline) != 0 ||
+        if (one_rpc(endpoint, &connection, &reader, &hello, &reply, deadline) != 0 ||
             reply.type != GATE_HELLO_REPLY) {
             connection_close(&connection);
             return -1;
@@ -509,7 +514,7 @@ int hub_report(hub_endpoint *endpoint, const char *scan_id, const char *gate_id,
                             .length = (uint16_t)length};
     memcpy(request.payload, payload, (size_t)length);
     gate_message reply;
-    int result = one_rpc(&connection, &reader, &request, &reply, deadline);
+    int result = one_rpc(endpoint, &connection, &reader, &request, &reply, deadline);
     connection_close(&connection);
     if (result == 0 && reply.type == GATE_ERROR)
         return HUB_REPORT_REFUSED;

@@ -81,7 +81,7 @@ time=1775170804235739 level=INFO event=hub_link gate=south state=online
 | `certificate_invalid` | 其他证书验证或身份错误。 | 两端 |
 | `certificate_name_mismatch` | Hub 证书没有 `hub.venue.lan` 名称。 | 闸机 `hub_link` |
 | `no_certificate` | 对端未提供客户端证书。 | Hub `tls_handshake` / `status_client` |
-| `rejected_by_peer` | 对端发送了致命 TLS 告警。 | 两端 |
+| `rejected_by_peer` | 对端发送了致命 TLS 告警；Hub 拒绝闸机证书时，闸机在握手后的首次请求中才得知。 | 两端 |
 | `protocol` | Hub 侧其他握手错误。 | Hub `tls_handshake` / `status_client` |
 | `tls_handshake` | 闸机侧其他握手错误。 | 闸机 `hub_link` |
 | `timeout` | 握手超过期限。 | 闸机 `hub_link`；Hub `tls_handshake` |

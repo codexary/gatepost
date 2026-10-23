@@ -649,11 +649,11 @@ class GatedTLS(unittest.TestCase):
         self.assertLess(self.scan(gate, timeout=1), 1.0)
         self.assert_offline(gate, b'timeout')
 
-    def test_not_yet_valid_own_certificate_at_startup(self):
-        role = self.root / 'future-gate'
+    def dated_gate_environment(self, name, start_day, end_day):
+        role = self.root / name
         role.mkdir()
-        for name in ('ca.pem', 'key.pem'):
-            (role / name).write_bytes((self.certs / 'gate1' / name).read_bytes())
+        for filename in ('ca.pem', 'key.pem'):
+            (role / filename).write_bytes((self.certs / 'gate1' / filename).read_bytes())
         request = role / 'leaf.csr'
         leaf = role / 'leaf.crt'
         extensions = role / 'leaf.ext'
@@ -678,7 +678,7 @@ class GatedTLS(unittest.TestCase):
         now = datetime.datetime.now(datetime.timezone.utc)
         date = lambda days: (now + datetime.timedelta(days=days)).strftime('%y%m%d%H%M%SZ')
         subprocess.run(['openssl', 'ca', '-batch', '-config', str(config), '-in', str(request),
-                        '-out', str(leaf), '-startdate', date(1), '-enddate', date(2),
+                        '-out', str(leaf), '-startdate', date(start_day), '-enddate', date(end_day),
                         '-extfile', str(extensions)], check=True, capture_output=True)
         (role / 'chain.pem').write_bytes(leaf.read_bytes() +
                                        (self.certs / 'issuer/venue.crt').read_bytes())
@@ -686,10 +686,29 @@ class GatedTLS(unittest.TestCase):
         env.update(GATEPOST_TLS_CA=str(role / 'ca.pem'),
                    GATEPOST_TLS_CERT=str(role / 'chain.pem'),
                    GATEPOST_TLS_KEY=str(role / 'key.pem'))
+        return env
+
+    def test_not_yet_valid_own_certificate_at_startup(self):
+        env = self.dated_gate_environment('future-gate', 1, 2)
         gate = self.start_gate(1, env)
         logs = gate.read_available_logs()
         self.assertEqual(logs.count(b'event=tls_certificate state=not_yet_valid\n'), 1)
         self.assertIsNone(gate.process.poll())
+
+    def test_expired_own_certificate_rejected_after_handshake(self):
+        hub, port = self.start_hub()
+        env = self.dated_gate_environment('expired-gate', -2, -1)
+        gate = self.start_gate(port, env)
+        self.scan(gate)
+        self.assert_offline(gate, b'rejected_by_peer')
+        self.scan(gate, self.barcodes[1])
+        logs = gate.stop()
+        lines = [line for line in logs.splitlines() if b'event=hub_link ' in line]
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].endswith(
+            b'event=hub_link gate=gate1 state=offline reason=rejected_by_peer'), lines)
+        hub.wait_for_log(b'event=tls_handshake state=failed '
+                         b'reason=certificate_expired peer=127.0.0.1\n')
 
     def test_log_once_and_reason_change(self):
         server = self.rejecting_server(self.certs / 'dc')
