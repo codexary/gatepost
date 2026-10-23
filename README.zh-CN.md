@@ -71,7 +71,7 @@ time=1775170804235739 level=INFO event=hub_link gate=south state=online
 
 仓库中的门票均为测试数据，可用 `tools/gen_tickets.py` 生成。设备启动时选择扫描器与输出设备。标准输出给出放行结果，标准错误输出给出设备故障；每次拒绝还会写一行带原因的 `event=scan`（见[拒绝诊断](docs/security/ticket-signing.zh-CN.md#拒绝诊断)）。`hub` 向标准错误输出写日志：每次扫描一行 `event=scan`，其中 `time` 是 Unix 时间戳（微秒），`level` 是级别，`gate` 是闸机，`ticket` 是票号（格式错误的输入改记 `length` 字节数），`result` 是决定，`decision_us` 是决定耗时（微秒）。连接建立和关闭各有一行，记录对端地址；收到 `SCAN` 前，闸机标识为 `unknown`。7000 和 8444 端口的握手失败分别记录 `event=tls_handshake state=failed reason=<原因> peer=<地址>` 和 `event=status_client state=handshake_failed reason=<原因> peer=<地址>`；7000 的握手超时记录 `state=timeout peer=<地址>`。地址取自 `accept` 接收的连接。同一监听端口上，同一来源和原因只记一次，直到原因变化或一次握手成功。每个监听端口记住 64 个来源，满时先忘记最久未见的来源。状态连接超时时记一行 `event=status_client state=timeout`，带对端地址和 `held_ms`。`event=admission_unlock_failed state=after_decision` 表示门票互斥锁在作出决定后解锁失败；`event=operation_failed` 表示系统操作失败。`gated` 只在连接状态或断开原因改变时向标准错误输出写一行 `event=hub_link`；状态为 `online` 或 `offline`，断开原因是 `refused`、`timeout`、`resolver` 或下表中的 TLS 原因。地址解析进程仅在状态切换为 `failed` 或 `resolved` 时记录 `event=hub_resolver`。两个守护进程的诊断日志均使用空格分隔的 `key=value` 字段，`time` 为 Unix 时间戳（微秒），并包含 `level` 与 `event`。状态和原因都不变时，不会每次扫描重复记录。闸机独立作出的决定仍写入标准输出和可选的扫描日志。可选的扫描日志文件逐行记录 `barcode=... result=...`（签名模式记 `<字段> result=...`，字段遵循前述拒绝诊断规则），并保持文件打开以减少系统调用。在构建容器内运行 `scripts/scan-syscalls.sh` 和 `scripts/scan-latency.sh`，可查看系统调用与延迟；实测数据见[扫描路径测量](docs/perf/scan-syscalls.zh-CN.md)。
 
-设备连接日志中的 TLS 失败原因：
+设备连接日志中的 TLS 失败原因如下；续签步骤见[设备证书续签手册](docs/runbooks/renew-device-certificate.zh-CN.md)：
 
 | 原因 | 含义 | 出现位置 |
 | --- | --- | --- |
