@@ -63,3 +63,5 @@ Gates still using the line protocol must move to the binary protocol with a MAC 
 We plan to add mutual TLS between gates and hub next. The hub's gate port will accept only TLS and require a client certificate whose URI names the gate. The first message must be a `HELLO` naming that same gate. Only the binary protocol will run over TLS, so the line protocol cannot reach that port. The hub will refuse to start without its certificate, except in the plaintext test mode.
 
 This will authenticate hub replies, exclude unauthenticated peers from `LOOKUP`, `STATS` and `CONFIG`, prevent replay of captured online scans on the network, and close the line-protocol path on the gate port. It will not make the hub verify ticket signatures or the event, add MAC key rotation, support mapped lists, or protect against impersonation of a gate whose own certificate credentials and keys have been stolen. These are planned transport and device-identity checks, not changes already delivered by this ADR.
+
+This follow-up is recorded in [ADR 0019](0019-authenticate-devices-with-mutual-tls.md).
