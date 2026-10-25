@@ -38,7 +38,7 @@ Open actions:
 
 | Action | Owner | Due | Status |
 |---|---|---|---|
-| Address the lack of an alert when the data centre is unreachable, including when the uplink watcher has exited; notifications must reach people through a path that does not depend solely on the failed link. Link the implementation here when it exists; until then this stays open. | Yuki Tanaka with Noah Williams | 2026-10-23 | Open |
+| Address the lack of an alert when the data centre is unreachable, including when the uplink watcher has exited; notifications must reach people through a path that does not depend solely on the failed link. On 2026-10-26, after the due date passed, Ingrid reassigned this from Yuki Tanaka to Ben Carter; Yuki remains responsible for making the uplink watcher report that it is alive. Link the implementation here when it exists; until then this stays open. | Ben Carter with Noah Williams | 2026-10-29 | Open (overdue since 2026-10-23) |
 | Ask the 4G operator for a path to the data centre without AS 64496, or find another operator; review before the next season's contract renewal. Yuki supplies the looking-glass results; consult Wang because the data centre also connects to 64496. | Grace Kim | 2026-11-30 | Open |
 | Resolve the gap between ICMP and the hub's `dc_probe`: ICMP can answer while the API is down and nothing switches. | Ben Carter | Not scheduled | Open |
 
