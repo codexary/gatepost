@@ -5,7 +5,8 @@ check_device_certificates() (
   display_prefix=$2
   failed=0
   for path in offline/root.crt issuer/venue.crt \
-      hub/chain.pem gate1/chain.pem gate2/chain.pem dc/chain.pem dc2/chain.pem; do
+      hub/chain.pem gate1/chain.pem gate2/chain.pem dc/chain.pem dc2/chain.pem \
+      north1/chain.pem north2/chain.pem; do
     cert=$cert_dir/$path
     if ! openssl x509 -in "$cert" -noout >/dev/null 2>&1; then
       printf '%s/%s: unreadable\n' "$display_prefix" "$path"

@@ -25,7 +25,7 @@ trap 'rm -r "$pending"' 0
 trap 'exit 1' HUP INT TERM
 # Check complete sets before preparing any replacement credentials.
 tls_files='offline/root.key offline/root.crt issuer/venue.key issuer/venue.crt'
-for service in hub gate1 gate2 dc dc2; do
+for service in hub gate1 gate2 dc dc2 north1 north2; do
   tls_files="$tls_files $service/key.pem $service/chain.pem $service/ca.pem"
 done
 tls_present=0
@@ -78,7 +78,7 @@ else
 fi
 mkdir -p /keys/hub /keys/gate "$pending/hub" "$pending/gate"
 chmod 700 /keys/hub /keys/gate
-for gate in gate1 gate2; do
+for gate in gate1 gate2 north1 north2; do
   hub_key=/keys/hub/$gate.hex
   gate_key=/keys/gate/$gate.hex
   if [ "$1" -eq 1 ] || { [ ! -e "$hub_key" ] && [ ! -e "$gate_key" ]; }; then
@@ -114,14 +114,14 @@ if [ -d "$pending/tls" ]; then
   mv "$pending/tls" /keys/tls
 fi
 chmod 600 /keys/tls/offline/root.key /keys/tls/issuer/venue.key
-for service in hub gate1 gate2 dc dc2; do
+for service in hub gate1 gate2 dc dc2 north1 north2; do
   chmod 600 "/keys/tls/$service/key.pem"
 done
 if [ "$key_dir" = "$pending" ]; then
   mv "$pending/signing-public.hex" /keys/signing-public.hex
   mv "$pending/signing-secret.hex" /keys/signing-secret.hex
 fi
-for gate in gate1 gate2; do
+for gate in gate1 gate2 north1 north2; do
   for role in hub gate; do
     if [ -f "$pending/$role/$gate.hex" ]; then
       mv "$pending/$role/$gate.hex" "/keys/$role/$gate.hex"
@@ -133,7 +133,7 @@ mv "$pending/tickets.txt" /keys/tickets.txt
 chmod 600 /keys/signing-public.hex /keys/signing-secret.hex /keys/tickets-public.txt /keys/tickets.txt
 printf 'lab/keys/generated/signing-public.hex\nlab/keys/generated/signing-secret.hex\n'
 printf 'lab/keys/generated/tickets-public.txt\nlab/keys/generated/tickets.txt\n'
-for gate in gate1 gate2; do
+for gate in gate1 gate2 north1 north2; do
   printf 'lab/keys/generated/hub/%s.hex\nlab/keys/generated/gate/%s.hex\n' "$gate" "$gate"
 done
 for file in $tls_files; do

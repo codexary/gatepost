@@ -9,7 +9,7 @@ trap 'exit 1' HUP INT TERM
 fail() { printf 'device_certs: %s\n' "$*" >&2; exit 1; }
 base=$tmp/tls
 sh "$repo/lab/device-certs.sh" "$base" > "$tmp/files"
-test "$(wc -l < "$tmp/files")" -eq 19 || fail 'unexpected output'
+test "$(wc -l < "$tmp/files")" -eq 25 || fail 'unexpected output'
 while IFS= read -r file; do
   test -s "$file" || fail 'output must contain only generated file names'
 done < "$tmp/files"
@@ -55,7 +55,7 @@ validity "$issuer" 365
 private_key "$base/offline/root.key" "$root"
 private_key "$base/issuer/venue.key" "$issuer"
 
-for service in hub gate1 gate2 dc dc2; do
+for service in hub gate1 gate2 dc dc2 north1 north2; do
   dir=$base/$service
   test -d "$dir" || fail "missing service: $service"
   test ! -e "$dir/root.key" && test ! -e "$dir/venue.key" || fail 'CA key in service directory'
@@ -68,6 +68,10 @@ for service in hub gate1 gate2 dc dc2; do
   cmp -s "$tmp/intermediate.pem" "$issuer" || fail "wrong intermediate: $service"
   cert=$dir/chain.pem
   verify "$cert" || fail "leaf verification: $service"
+  case "$service" in
+    north1) test "$(openssl x509 -in "$cert" -noout -serial)" = serial=06 || fail 'north1 serial' ;;
+    north2) test "$(openssl x509 -in "$cert" -noout -serial)" = serial=07 || fail 'north2 serial' ;;
+  esac
   private_key "$dir/key.pem" "$cert"
   validity "$cert" 90
   extension "$cert" basicConstraints 'X509v3 Basic Constraints: critical' 'CA:FALSE'
@@ -79,7 +83,7 @@ for service in hub gate1 gate2 dc dc2; do
       verify -purpose sslserver -verify_hostname hub.venue.lan "$cert" || fail 'hub server purpose/DNS'
       verify -purpose sslclient "$cert" || fail 'hub client purpose'
       ;;
-    gate1|gate2)
+    gate1|gate2|north1|north2)
       eku='TLS Web Client Authentication'
       san="URI:urn:elsworne:gatepost:gate:$service"
       verify -purpose sslclient "$cert" || fail 'gate client purpose'
@@ -178,6 +182,17 @@ issue_hub_for_days five -1 5
 check_expiry 1 "$prefix/hub/chain.pem: expires in 4 days"
 issue_hub_for_days expired -2 -1
 check_expiry 1 "$prefix/hub/chain.pem: expired"
+# The retained-set check must inspect both north leaves too.
+cp "$base/north1/chain.pem" "$tmp/north1.chain.pem"
+cp "$base/north2/chain.pem" "$tmp/north2.chain.pem"
+cp "$base/hub/chain.pem" "$base/north1/chain.pem"
+cp "$base/hub/chain.pem" "$base/north2/chain.pem"
+check_expiry 1 "$(printf '%s\n%s\n%s' \
+  "$prefix/hub/chain.pem: expired" \
+  "$prefix/north1/chain.pem: expired" \
+  "$prefix/north2/chain.pem: expired")"
+cp "$tmp/north1.chain.pem" "$base/north1/chain.pem"
+cp "$tmp/north2.chain.pem" "$base/north2/chain.pem"
 # The issuing helper must not overwrite an existing PKI, even a partial one.
 cp "$base/offline/root.key" "$tmp/original.key"
 if sh "$repo/lab/device-certs.sh" "$base" > "$tmp/retry.log" 2>&1; then

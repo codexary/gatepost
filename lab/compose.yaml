@@ -15,6 +15,7 @@ services:
         cat /proc/sys/net/ipv4/ip_forward;
         iptables -P FORWARD ACCEPT;
         iptables -A FORWARD -s 10.77.40.0/27 -d 10.77.0.0/16 -j DROP;
+        iptables -A OUTPUT -p icmp --icmp-type destination-unreachable -j DROP;
         iptables -t nat -A POSTROUTING -s 10.77.20.10/32
         -d 10.77.30.0/24 -j MASQUERADE;
         iptables -A FORWARD -s 10.77.30.0/24 -d 10.77.20.10/32
@@ -30,6 +31,7 @@ services:
     sysctls: {net.ipv4.ip_forward: "1"}
     networks:
       gates: {ipv4_address: 10.77.10.2}
+      north: {ipv4_address: 10.77.11.2}
       venue: {ipv4_address: 10.77.20.2}
       datacentre: {ipv4_address: 10.77.30.2}
       guest: {ipv4_address: 10.77.40.2}
@@ -89,6 +91,8 @@ services:
       - "./keys/generated/hub:/mac-keys/hub:ro"
       - "./runtime/hub:/var/lib/gatepost"
       - "./keys/generated/tickets.txt:/tickets/tickets.txt:ro"
+    # The north route gets its own metric: routes with the same next hop share the entry where the kernel keeps a
+    # learned path MTU, so removing only this route in lab/north-entrance.sh forgets it.
     command:
       - sh
       - -c
@@ -96,6 +100,7 @@ services:
         set -e;
         printf 'nameserver 10.77.20.53\noptions timeout:1 attempts:1\n' > /etc/resolv.conf;
         ip route add 10.77.10.0/24 via 10.77.20.2;
+        ip route add 10.77.11.0/24 via 10.77.20.2 metric 10;
         ip route add 10.77.30.0/24 via 10.77.20.2 metric 100;
         ip route add 10.77.30.0/24 via 10.77.20.3 metric 400;
         ip route add 10.77.40.0/27 via 10.77.20.2;
@@ -171,6 +176,70 @@ services:
     cap_add: [NET_ADMIN]
     networks:
       gates: {mac_address: '02:5e:7a:31:c4:02'}
+  north1:
+    <<: *app
+    stdin_open: true
+    environment:
+      - GATEPOST_OFFLINE_FILE=/var/lib/gatepost/offline.log
+      - GATEPOST_PUBLIC_KEYS=/tickets/tickets-public.txt
+      - GATEPOST_EVENT_ID=event7
+      - GATEPOST_MAC_KEY_DIR=/mac-keys
+      - GATEPOST_TLS_CA=/etc/gatepost/tls/ca.pem
+      - GATEPOST_TLS_CERT=/etc/gatepost/tls/chain.pem
+      - GATEPOST_TLS_KEY=/etc/gatepost/tls/key.pem
+    volumes:
+      - "./keys/generated/tls/north1:/etc/gatepost/tls:ro"
+      - "./runtime/north1:/var/lib/gatepost"
+      - "./keys/generated/gate/north1.hex:/mac-keys/gate/north1.hex:ro"
+      - "./keys/generated/tickets.txt:/tickets/tickets.txt:ro"
+      - "./keys/generated/tickets-public.txt:/tickets/tickets-public.txt:ro"
+    command:
+      - sh
+      - -c
+      - >-
+        set -e;
+        ip addr flush dev eth0;
+        ip addr add 10.77.11.11/24 dev eth0;
+        ip route replace 10.77.20.0/24 via 10.77.11.2;
+        cp /tickets/tickets.txt /var/lib/gatepost/tickets.txt;
+        rm -f /var/lib/gatepost/tickets.txt.etag;
+        exec /src/build/debug/gated --gate-id north1 --arp-interface eth0
+        --hub 10.77.20.10:7000 /var/lib/gatepost/tickets.txt
+    cap_add: [NET_ADMIN]
+    networks:
+      north: {mac_address: '02:5e:7a:31:c4:11'}
+  north2:
+    <<: *app
+    stdin_open: true
+    environment:
+      - GATEPOST_OFFLINE_FILE=/var/lib/gatepost/offline.log
+      - GATEPOST_PUBLIC_KEYS=/tickets/tickets-public.txt
+      - GATEPOST_EVENT_ID=event7
+      - GATEPOST_MAC_KEY_DIR=/mac-keys
+      - GATEPOST_TLS_CA=/etc/gatepost/tls/ca.pem
+      - GATEPOST_TLS_CERT=/etc/gatepost/tls/chain.pem
+      - GATEPOST_TLS_KEY=/etc/gatepost/tls/key.pem
+    volumes:
+      - "./keys/generated/tls/north2:/etc/gatepost/tls:ro"
+      - "./runtime/north2:/var/lib/gatepost"
+      - "./keys/generated/gate/north2.hex:/mac-keys/gate/north2.hex:ro"
+      - "./keys/generated/tickets.txt:/tickets/tickets.txt:ro"
+      - "./keys/generated/tickets-public.txt:/tickets/tickets-public.txt:ro"
+    command:
+      - sh
+      - -c
+      - >-
+        set -e;
+        ip addr flush dev eth0;
+        ip addr add 10.77.11.12/24 dev eth0;
+        ip route replace 10.77.20.0/24 via 10.77.11.2;
+        cp /tickets/tickets.txt /var/lib/gatepost/tickets.txt;
+        rm -f /var/lib/gatepost/tickets.txt.etag;
+        exec /src/build/debug/gated --gate-id north2 --arp-interface eth0
+        --hub 10.77.20.10:7000 /var/lib/gatepost/tickets.txt
+    cap_add: [NET_ADMIN]
+    networks:
+      north: {mac_address: '02:5e:7a:31:c4:12'}
   dhcp:
     image: gatepost-venue:local
     command: ["dnsmasq", "--no-daemon", "--conf-file=/src/lab/dhcp.conf"]
@@ -296,6 +365,8 @@ services:
 networks:
   gates:
     ipam: {config: [{subnet: 10.77.10.0/24, ip_range: 10.77.10.128/25}]}
+  north:
+    ipam: {config: [{subnet: 10.77.11.0/24, ip_range: 10.77.11.128/25}]}
   venue:
     ipam: {config: [{subnet: 10.77.20.0/24}]}
   datacentre:

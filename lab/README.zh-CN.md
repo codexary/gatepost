@@ -2,9 +2,11 @@
 
 # 场馆实验环境
 
+实验环境运行四台闸机，其中 north1 和 north2 位于北入口。
+
 在仓库根目录运行 `./scripts/dev.sh build-image`，启动实验前必须先运行 `sh lab/keys.sh`。它在 `gatepost-build:current` 镜像中构建并运行 `ticket_sign`，将测试密钥对、`season1` 公钥文件和 `event7` 的 100 张签名票组成的票单写入 `lab/keys/generated/`，文件权限均为 `0600`。重复运行保留原密钥对；需要轮换时运行 `sh lab/keys.sh --rotate`。重新生成前先停止实验，完成后重新创建容器。Git 和镜像构建均排除该目录。真实条码由数据中心签发，这些密钥仅用于实验。签名所需的文件中，闸机挂载公钥文件和签名票单，hub 挂载票单。`keys.sh` 还为每台闸机生成独立的 32 字节 MAC 密钥，在生成目录的 `hub/<gate>.hex` 和 `gate/<gate>.hex` 各存一份（权限 0600，除非指定 `--rotate`，否则保留已有密钥）；hub 以只读方式挂载全部闸机密钥，每台闸机只挂载自己的密钥。
 
-`keys.sh` 还会在 `lab/keys/generated/tls/` 下生成仅供实验使用的 Ed25519 根 CA、场馆中间 CA 和设备证书；已有完整证书集会保留，除非指定 `--rotate`，缺少部分文件则报错退出。若保留的证书集中任一证书在七天内到期，它会列出相应文件，并提示 `Device certificates expire within 7 days; stop the lab, run sh lab/keys.sh --rotate, then recreate its containers.`。根私钥留在 `offline/`，永不挂载到服务，`issuer/` 也不挂载；各服务目录（`hub/`、`gate1/`、`gate2/`、`dc/`、`dc2/`）仅存放该服务的私钥、证书链及作为信任锚的根证书。hub 和两台闸机启动时使用 `lab/keys/generated/tls/` 中各自的设备证书，每个服务只以只读方式挂载自己的目录，7000 端口上的闸机通信因此使用 TLS。只替换一台设备的步骤见[设备证书续签手册](../docs/runbooks/renew-device-certificate.zh-CN.md)。
+`keys.sh` 还会在 `lab/keys/generated/tls/` 下生成仅供实验使用的 Ed25519 根 CA、场馆中间 CA 和设备证书；已有完整证书集会保留，除非指定 `--rotate`，缺少部分文件则报错退出。若保留的证书集中任一证书在七天内到期，它会列出相应文件，并提示 `Device certificates expire within 7 days; stop the lab, run sh lab/keys.sh --rotate, then recreate its containers.`。根私钥留在 `offline/`，永不挂载到服务，`issuer/` 也不挂载；各服务目录（`hub/`、`gate1/`、`gate2/`、`north1/`、`north2/`、`dc/`、`dc2/`）仅存放该服务的私钥、证书链及作为信任锚的根证书。hub 和四台闸机启动时使用 `lab/keys/generated/tls/` 中各自的设备证书，每个服务只以只读方式挂载自己的目录，7000 端口上的闸机通信因此使用 TLS。只替换一台设备的步骤见[设备证书续签手册](../docs/runbooks/renew-device-certificate.zh-CN.md)。
 
 运行 `sh lab/two-gate-scan.sh`，脚本会准备密钥并启动场馆，让两个闸机扫描同一张签名票，再让 Gate 2 扫描另一张票，检查 `ACCEPT`、`REJECT`、`ACCEPT`，最后执行 `down -v`。
 

@@ -69,8 +69,10 @@ issue gate1 2 clientAuth 'URI:urn:elsworne:gatepost:gate:gate1'
 issue gate2 3 clientAuth 'URI:urn:elsworne:gatepost:gate:gate2'
 issue dc 4 serverAuth 'DNS:api.elsworne.example,URI:urn:elsworne:gatepost:dc:dc01'
 issue dc2 5 serverAuth 'DNS:api.elsworne.example,URI:urn:elsworne:gatepost:dc:dc02'
+issue north1 6 clientAuth 'URI:urn:elsworne:gatepost:gate:north1'
+issue north2 7 clientAuth 'URI:urn:elsworne:gatepost:gate:north2'
 chmod 600 "$root/root.key" "$issuer/venue.key"
 printf '%s\n' "$root/root.key" "$root/root.crt" "$issuer/venue.key" "$issuer/venue.crt"
-for name in hub gate1 gate2 dc dc2; do
+for name in hub gate1 gate2 dc dc2 north1 north2; do
   printf '%s\n' "$base/$name/key.pem" "$base/$name/chain.pem" "$base/$name/ca.pem"
 done
