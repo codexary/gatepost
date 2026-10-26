@@ -15,6 +15,7 @@ services:
         cat /proc/sys/net/ipv4/ip_forward;
         iptables -P FORWARD ACCEPT;
         iptables -A FORWARD -s 10.77.40.0/27 -d 10.77.0.0/16 -j DROP;
+        iptables -A OUTPUT -p icmp --icmp-type fragmentation-needed -j ACCEPT;
         iptables -A OUTPUT -p icmp --icmp-type destination-unreachable -j DROP;
         iptables -t nat -A POSTROUTING -s 10.77.20.10/32
         -d 10.77.30.0/24 -j MASQUERADE;

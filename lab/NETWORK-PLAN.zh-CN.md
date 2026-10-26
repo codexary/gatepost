@@ -28,11 +28,14 @@ flowchart LR
 
 北入口没有 DHCP 中继，因此 north1 和 north2 在各自容器内配置静态地址。两台闸机的 MAC 地址依次为 `02:5e:7a:31:c4:11` 和 `02:5e:7a:31:c4:12`。Docker 在 `10.77.11.128/25` 范围内分配其他地址，不会占用闸机地址。hub 经场馆路由器 `10.77.20.2` 到达北入口网段。
 
-这个网段照现场搭建，场馆入口防火墙的设置也照搬到了路由器上，其中有一条加固规则：路由器自己不往外发送 ICMP 目的不可达报文。
+这个网段照现场搭建，场馆入口防火墙的设置也照搬到了路由器上。路由器的 OUTPUT 链先放行“需要分片”报文，再丢弃其他 ICMP 目的不可达报文：
 
 ```sh
+iptables -A OUTPUT -p icmp --icmp-type fragmentation-needed -j ACCEPT
 iptables -A OUTPUT -p icmp --icmp-type destination-unreachable -j DROP
 ```
+
+路径 MTU 发现依赖“需要分片”报文（ICMP 类型 3 代码 4）：只有收到它，主机才能知道沿途有链路的 MTU 更小。路由器仍不发送其他目的不可达报文。
 
 ## 数据中心出口
 

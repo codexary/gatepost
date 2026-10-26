@@ -28,11 +28,14 @@ Gates receive reserved DHCP leases by MAC: gate1 (`02:5e:7a:31:c4:01`) gets `10.
 
 The north entrance has no DHCP relay, so north1 and north2 set their addresses statically in their containers. Their MAC addresses are `02:5e:7a:31:c4:11` and `02:5e:7a:31:c4:12`, respectively. Docker allocates other addresses from `10.77.11.128/25`, away from the gates. The hub reaches this segment through the venue router at `10.77.20.2`.
 
-The segment was set up as on site, with the venue's entrance firewall settings copied onto the router. They include a hardening rule that stops the router itself from sending ICMP destination-unreachable messages:
+The segment was set up as on site, with the venue's entrance firewall settings copied onto the router. The router's OUTPUT chain allows ICMP fragmentation-needed messages before dropping other destination-unreachable messages:
 
 ```sh
+iptables -A OUTPUT -p icmp --icmp-type fragmentation-needed -j ACCEPT
 iptables -A OUTPUT -p icmp --icmp-type destination-unreachable -j DROP
 ```
+
+Path-MTU discovery depends on fragmentation-needed: only this message tells a host that a link along the path has a smaller MTU. The router still sends no other destination-unreachable messages.
 
 ## Data-centre exits
 
