@@ -153,6 +153,11 @@ set_tests_properties(hub_tls PROPERTIES TIMEOUT 60)
 add_test(NAME tls_failure_reasons COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_tls_failure_reasons.py $<TARGET_FILE:gate-hub> $<TARGET_FILE:gated>)
 set_tests_properties(tls_failure_reasons PROPERTIES TIMEOUT 120)
+add_test(NAME ticket_fetch_progress COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/tests/test_ticket_fetch_progress.py $<TARGET_FILE:gated>)
+# The next commit removes PASS_REGULAR_EXPRESSION when the log says how far the download got.
+set_tests_properties(ticket_fetch_progress PROPERTIES TIMEOUT 60
+  PASS_REGULAR_EXPRESSION "result: stalled list downloads do not say how far they got")
 add_test(NAME device_tls COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_device_tls.py $<TARGET_FILE:gate-hub>)
 set_tests_properties(device_tls PROPERTIES TIMEOUT 40)
@@ -238,5 +243,5 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 add_test(NAME status_deadline COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_status_deadline.py $<TARGET_FILE:gate-hub-test> $<TARGET_FILE:gate-hub>)
-set_tests_properties(gated_tls hub_tls device_tls second_hello tls_failure_reasons http_distribution offline_reports protocol_compat status_deadline
+set_tests_properties(gated_tls hub_tls device_tls second_hello tls_failure_reasons ticket_fetch_progress http_distribution offline_reports protocol_compat status_deadline
   PROPERTIES RESOURCE_LOCK status_ports)
