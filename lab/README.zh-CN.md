@@ -142,7 +142,7 @@ hub 从有 frame 的 `HELLO` 消息获取闸机身份，不依靠来源 IP。若
 
 未配置设备 TLS 时，hub 的 C HTTP 服务在 8081 端口提供 `/status`、`/metrics` 和 `/tickets`。配置设备 TLS 后，8081 提供 `/status` 和 `/metrics`，但对 `GET /tickets` 返回 404；8444 端口通过 TLS 向持有场馆 CA 签发的闸机证书的客户端提供票单和其他接口。`GATEPOST_STATUS_HOSTS` 是允许的 Host 值列表，以逗号分隔；默认包含场馆名称和本机回环地址。`/tickets` 支持 `ETag`、`If-None-Match` 返回 304，以及单个开放式字节范围。闸机在启动时及此后每 20 秒获取票单，通过 `fsync` 和 `rename` 安装，并在重载时保留已用票状态。实验刚启动时，hub 可能还没开始应答，闸机第一轮取票会超时，记下 `event=ticket_fetch state=failed`；20 秒后的下一轮取票成功，记下 `state=recovered`。运行 `sh lab/http-status.sh` 检查请求校验。实验环境的闸机使用 `--hub 10.77.20.10:7000`，所以 `lab/compose.yaml` 在 hub 的 `GATEPOST_STATUS_HOSTS` 里，除默认名字外还加上 `10.77.20.10:8081`。实验环境启动后运行 `sh lab/http-sync-install.sh`：它从 gate1 通过 8444 上的 TLS 读取 hub 发出的 ETag，等待两台闸机都持有该 ETag，任何一台没有就以失败退出。
 
-闸机取票开始失败、或失败期间原因有变化时记录 `ticket_fetch` 日志，成功获取票单后记录 `state=recovered`。值班时结合 `http` 和 `curl` 字段判断：
+闸机取票开始失败，或连续失败期间原因或阶段发生变化时记录 `ticket_fetch` 日志；成功获取票单后记录 `state=recovered`。值班时结合 `http` 和 `curl` 字段判断：
 
 | `reason` | 值班时检查什么 |
 | --- | --- |
@@ -155,6 +155,8 @@ hub 从有 frame 的 `HELLO` 消息获取闸机身份，不依靠来源 IP。若
 | `http` | 根据 HTTP 状态码检查 hub 的票单接口。闸机记 `http=404` 时，通常是 hub 已启用设备 TLS，而这台闸机还在走 8081。 |
 | `install` | 检查下载的票单、摘要和本地写入路径。 |
 | `other` | 根据 curl 错误码调查未分类的传输错误。 |
+
+`phase` 表示失败发生在哪一步：`setup` 是请求尚未发出就失败；`connect` 是未建立 TCP 连接；`tls` 是 TCP 已连接，但 TLS 握手未完成；`headers` 是连接已建立（用 TLS 时握手也已完成），但响应头没有收齐；在 TLS 1.3 下，`curl=56 reason=connection phase=headers` 也可能是 hub 在握手后拒绝了闸机证书，这时去看 hub 的 `tls_handshake ... reason=` 那一行。`body` 表示响应头已收齐，正文传输中断；若 `received` 小于 `expected`，说明正文收到 `received` 字节后就断了。`complete` 表示下载已结束，失败原因在 HTTP 状态或本地安装。`received` 是闸机收到的正文字节数，`expected` 来自 Content-Length；`expected=unknown` 表示没有收到有效的 Content-Length。
 
 生产构建的 `GATEPOST_TICKETS_URL` 覆盖地址只接受 `https://` 和 `file://`。测试构建配置设备 TLS 时，若覆盖为 `http://` 地址，闸机启动时会记录 `event=ticket_source state=plaintext reason=url_override`。
 

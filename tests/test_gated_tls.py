@@ -336,9 +336,10 @@ class GatedTLS(unittest.TestCase):
         env = self.environment()
         env.pop('GATEPOST_TICKETS_URL')
         gate = self.start_gate(1, env)
-        connect = b'event=ticket_fetch state=failed http=0 curl=7 reason=connect\n'
+        connect = (b'event=ticket_fetch state=failed http=0 curl=7 reason=connect '
+                   b'phase=connect received=0 expected=unknown\n')
         certificate = (b'event=ticket_fetch state=failed http=0 curl=60 '
-                       b'reason=tls_certificate\n')
+                       b'reason=tls_certificate phase=tls received=0 expected=unknown\n')
         gate.wait_for_log(connect)
         # The next fetch is 20 seconds after startup; leave 8444 closed for that retry.
         time.sleep(22)

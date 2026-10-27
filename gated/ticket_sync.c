@@ -6,6 +6,7 @@
 #include <curl/curl.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <openssl/evp.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -19,9 +20,14 @@ typedef struct {
     FILE *file;
     char etag[100];
     char digest[65];
+    bool status_line;
+    bool headers_done;
+    long long content_length;
+    size_t received;
 } fetch;
 static size_t body_write(char *data, size_t size, size_t count, void *context) {
     fetch *state = context;
+    state->received += size * count;
     return fwrite(data, size, count, state->file) * size;
 }
 static size_t header_read(char *data, size_t size, size_t count, void *context) {
@@ -30,7 +36,38 @@ static size_t header_read(char *data, size_t size, size_t count, void *context) 
     const char *start = NULL;
     char *destination = NULL;
     size_t capacity = 0;
-    if (length > 6 && strncasecmp(data, "ETag:", 5) == 0) {
+    if (length >= 5 && memcmp(data, "HTTP/", 5) == 0) {
+        state->status_line = true;
+        state->headers_done = false;
+        state->content_length = -1;
+        state->received = 0;
+    } else if ((length == 2 && memcmp(data, "\r\n", 2) == 0) || (length == 1 && data[0] == '\n')) {
+        state->headers_done = true;
+    } else if (length >= 15 && strncasecmp(data, "Content-Length:", 15) == 0) {
+        const char *digit = data + 15;
+        const char *end = data + length;
+        long long value = 0;
+        bool valid = false;
+        state->content_length = -1;
+        while (digit < end && (*digit == ' ' || *digit == '\t'))
+            ++digit;
+        while (digit < end && *digit >= '0' && *digit <= '9') {
+            int next = *digit - '0';
+            if (value > (LLONG_MAX - next) / 10)
+                return length;
+            value = value * 10 + next;
+            valid = true;
+            ++digit;
+        }
+        while (digit < end && (*digit == ' ' || *digit == '\t'))
+            ++digit;
+        if (digit < end && *digit == '\r')
+            ++digit;
+        if (digit < end && *digit == '\n')
+            ++digit;
+        if (valid && digit == end)
+            state->content_length = value;
+    } else if (length > 6 && strncasecmp(data, "ETag:", 5) == 0) {
         start = data + 5;
         destination = state->etag;
         capacity = sizeof state->etag;
@@ -86,6 +123,9 @@ static int digest_matches(const char *path, const char *expected) {
 static long last_http_status;
 static CURLcode last_curl_result;
 static const char *last_failure_reason;
+static const char *last_phase;
+static size_t last_received;
+static long long last_expected;
 
 static int fetch_tickets(const char *url, const char *path, const gate_ticket_tls *tls) {
     char temporary[512], meta_path[512], meta_temp[512], backup[512], etag[100] = {0};
@@ -137,7 +177,7 @@ static int fetch_tickets(const char *url, const char *path, const gate_ticket_tl
         unlink(temporary);
         return -1;
     }
-    fetch state = {.file = file};
+    fetch state = {.file = file, .content_length = -1};
     struct curl_slist *headers = NULL;
     struct curl_slist *connect_to = NULL;
     char conditional[160];
@@ -176,10 +216,32 @@ static int fetch_tickets(const char *url, const char *path, const gate_ticket_tl
     }
     CURLcode result = curl_easy_perform(curl);
     long status = 0;
-    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+    if (curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status) != CURLE_OK)
+        status = 0;
     last_http_status = status;
     last_curl_result = result;
     last_failure_reason = gate_curl_failure_reason(result, status);
+    last_received = state.received;
+    last_expected = state.content_length;
+    if (result == CURLE_OK) {
+        last_phase = "complete";
+    } else {
+        long connections = 0;
+        if (curl_easy_getinfo(curl, CURLINFO_NUM_CONNECTS, &connections) == CURLE_OK &&
+            connections == 0) {
+            last_phase = "connect";
+        } else if (!state.status_line) {
+            curl_off_t appconnect_time = 0;
+            if (strncasecmp(url, "https://", 8) == 0 &&
+                curl_easy_getinfo(curl, CURLINFO_APPCONNECT_TIME_T, &appconnect_time) == CURLE_OK &&
+                appconnect_time == 0)
+                last_phase = "tls";
+            else
+                last_phase = "headers";
+        } else {
+            last_phase = state.headers_done ? "body" : "headers";
+        }
+    }
     if (result != CURLE_OK || (status != 200 && status != 304))
         goto fail;
     if (status == 304) {
@@ -278,17 +340,32 @@ fail:
 int gate_fetch_tickets(const char *url, const char *path, const gate_ticket_tls *tls) {
     static bool failing;
     static const char *logged_failure_reason;
+    static const char *logged_phase;
     last_http_status = 0;
     last_curl_result = CURLE_OK;
     last_failure_reason = "install";
+    last_phase = "setup";
+    last_received = 0;
+    last_expected = -1;
     int result = fetch_tickets(url, path, tls);
     if (result < 0 && (!failing || !logged_failure_reason ||
-                       strcmp(logged_failure_reason, last_failure_reason) != 0))
-        gate_log("WARN", "ticket_fetch", "state=failed http=%ld curl=%d reason=%s",
-                 last_http_status, (int)last_curl_result, last_failure_reason);
-    else if (result >= 0 && failing)
+                       strcmp(logged_failure_reason, last_failure_reason) != 0 ||
+                       strcmp(logged_phase, last_phase) != 0)) {
+        if (last_expected < 0)
+            gate_log("WARN", "ticket_fetch",
+                     "state=failed http=%ld curl=%d reason=%s phase=%s received=%zu "
+                     "expected=unknown",
+                     last_http_status, (int)last_curl_result, last_failure_reason, last_phase,
+                     last_received);
+        else
+            gate_log("WARN", "ticket_fetch",
+                     "state=failed http=%ld curl=%d reason=%s phase=%s received=%zu expected=%lld",
+                     last_http_status, (int)last_curl_result, last_failure_reason, last_phase,
+                     last_received, last_expected);
+    } else if (result >= 0 && failing)
         gate_log("INFO", "ticket_fetch", "state=recovered");
     failing = result < 0;
     logged_failure_reason = failing ? last_failure_reason : NULL;
+    logged_phase = failing ? last_phase : NULL;
     return result;
 }

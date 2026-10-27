@@ -150,7 +150,7 @@ The data-centre stub serves a binary list with `ETag` and byte ranges on plainte
 
 Without device TLS, the hub's C HTTP listener on port 8081 serves `/status`, `/metrics` and `/tickets`. With device TLS configured, port 8081 serves `/status` and `/metrics` but answers `GET /tickets` with 404; port 8444 serves the list and the other paths over TLS to venue CA-signed gate certificates. `GATEPOST_STATUS_HOSTS` is a comma-separated list of accepted Host values; the default includes the venue name and local loopback addresses. `/tickets` supports `ETag`, `If-None-Match` with 304, and single open-ended byte ranges. Gates fetch the list on startup and every 20 seconds, install it with `fsync` and `rename`, and carry used-ticket state across a reload. Right after the lab starts, the hub may not be answering yet, so a gate's first fetch can time out and log `event=ticket_fetch state=failed`; the next fetch, 20 seconds later, succeeds and logs `state=recovered`. Run `sh lab/http-status.sh` for request validation. The lab's gates use `--hub 10.77.20.10:7000`, so `lab/compose.yaml` adds `10.77.20.10:8081` to the hub's `GATEPOST_STATUS_HOSTS` next to the default names. After the lab starts, run `sh lab/http-sync-install.sh`: it reads the served ETag from gate1 over TLS on port 8444, waits until both gates hold that ETag, and fails if either does not.
 
-The gate logs a `ticket_fetch` failure when fetching starts failing or the reason changes, and logs `state=recovered` after a successful fetch. Read `http` and `curl` alongside the reason:
+The gate logs a `ticket_fetch` failure when fetching starts failing or the reason or phase changes, and logs `state=recovered` after a successful fetch. Read `http` and `curl` alongside the reason:
 
 | `reason` | What to check on call |
 | --- | --- |
@@ -163,6 +163,8 @@ The gate logs a `ticket_fetch` failure when fetching starts failing or the reaso
 | `http` | Check the HTTP status and hub ticket endpoint. `http=404` usually means the hub has device TLS and this gate still fetches from 8081. |
 | `install` | Check the downloaded list, digest and local write path. |
 | `other` | Use the curl code to investigate an unclassified transfer error. |
+
+Read `phase` to locate the failure: `setup` means the gate failed before sending the request; `connect` means no TCP connection was made; `tls` means TCP connected but the TLS handshake did not finish; and `headers` means the connection (and TLS handshake, if used) was up but the response headers did not all arrive. With TLS 1.3, `curl=56 reason=connection phase=headers` can also mean the hub rejected the gate certificate after the handshake; check the hub's `tls_handshake ... reason=` line. `body` means the headers arrived and the body transfer failed; when `received` is below `expected`, it stopped after that many body bytes. `complete` means the download finished, leaving the HTTP status or local installation as the cause. `received` counts body bytes handed to the gate, while `expected` is the Content-Length; `expected=unknown` means no valid Content-Length arrived.
 
 Production builds accept only `https://` and `file://` `GATEPOST_TICKETS_URL` overrides. In test builds with device TLS configured, an `http://` override logs `event=ticket_source state=plaintext reason=url_override` at startup.
 

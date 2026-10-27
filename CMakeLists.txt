@@ -155,9 +155,7 @@ add_test(NAME tls_failure_reasons COMMAND ${Python3_EXECUTABLE}
 set_tests_properties(tls_failure_reasons PROPERTIES TIMEOUT 120)
 add_test(NAME ticket_fetch_progress COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_ticket_fetch_progress.py $<TARGET_FILE:gated>)
-# The next commit removes PASS_REGULAR_EXPRESSION when the log says how far the download got.
-set_tests_properties(ticket_fetch_progress PROPERTIES TIMEOUT 60
-  PASS_REGULAR_EXPRESSION "result: stalled list downloads do not say how far they got")
+set_tests_properties(ticket_fetch_progress PROPERTIES TIMEOUT 60)
 add_test(NAME device_tls COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_device_tls.py $<TARGET_FILE:gate-hub>)
 set_tests_properties(device_tls PROPERTIES TIMEOUT 40)
