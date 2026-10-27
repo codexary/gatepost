@@ -210,6 +210,11 @@ add_test(NAME mail_alert COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_mail_alert.py $<TARGET_FILE:gate-hub-test>)
 add_test(NAME http_distribution COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_http.py $<TARGET_FILE:gated-test> $<TARGET_FILE:gate-hub-test>)
+add_test(NAME ticket_reply_count COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/tests/test_ticket_reply_count.py $<TARGET_FILE:gate-hub-test>)
+# The next commit removes PASS_REGULAR_EXPRESSION when only completed ticket replies count as 200.
+set_tests_properties(ticket_reply_count PROPERTIES TIMEOUT 60
+  PASS_REGULAR_EXPRESSION "result: an aborted ticket reply is counted as 200")
 add_test(NAME http_sync_integrity COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_http_sync.py $<TARGET_FILE:hub-sync>)
 add_test(NAME protocol_compat COMMAND ${Python3_EXECUTABLE}
@@ -241,5 +246,5 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 add_test(NAME status_deadline COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_status_deadline.py $<TARGET_FILE:gate-hub-test> $<TARGET_FILE:gate-hub>)
-set_tests_properties(gated_tls hub_tls device_tls second_hello tls_failure_reasons ticket_fetch_progress http_distribution offline_reports protocol_compat status_deadline
+set_tests_properties(gated_tls hub_tls device_tls second_hello tls_failure_reasons ticket_fetch_progress http_distribution ticket_reply_count offline_reports protocol_compat status_deadline
   PROPERTIES RESOURCE_LOCK status_ports)
