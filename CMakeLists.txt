@@ -212,9 +212,7 @@ add_test(NAME http_distribution COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_http.py $<TARGET_FILE:gated-test> $<TARGET_FILE:gate-hub-test>)
 add_test(NAME ticket_reply_count COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_ticket_reply_count.py $<TARGET_FILE:gate-hub-test>)
-# The next commit removes PASS_REGULAR_EXPRESSION when only completed ticket replies count as 200.
-set_tests_properties(ticket_reply_count PROPERTIES TIMEOUT 60
-  PASS_REGULAR_EXPRESSION "result: an aborted ticket reply is counted as 200")
+set_tests_properties(ticket_reply_count PROPERTIES TIMEOUT 60)
 add_test(NAME http_sync_integrity COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_http_sync.py $<TARGET_FILE:hub-sync>)
 add_test(NAME protocol_compat COMMAND ${Python3_EXECUTABLE}

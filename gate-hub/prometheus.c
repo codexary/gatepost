@@ -36,6 +36,7 @@ static struct {
     unsigned long long sync_ok, sync_error;
     unsigned long long http_tickets[HTTP_STATUSES], http_health[HTTP_STATUSES];
     unsigned long long http_other[HTTP_STATUSES];
+    unsigned long long http_tickets_incomplete;
     unsigned long long tls_failures[2][TLS_REASONS];
 } data = {.lock = PTHREAD_MUTEX_INITIALIZER};
 
@@ -144,6 +145,12 @@ void prometheus_http(const char *route, int status) {
     ++counts[status_index(status)];
     (void)pthread_mutex_unlock(&data.lock);
 }
+void prometheus_http_tickets_incomplete(void) {
+    if (pthread_mutex_lock(&data.lock) != 0)
+        return;
+    ++data.http_tickets_incomplete;
+    (void)pthread_mutex_unlock(&data.lock);
+}
 void prometheus_tls_failure(int status_listener, const char *reason) {
     if (pthread_mutex_lock(&data.lock) != 0)
         return;
@@ -233,10 +240,15 @@ int prometheus_render(const char *version, double age, char **body, size_t *leng
     static const int statuses[] = {200, 206, 304, 400, 403, 404, 405, 416, 503, 500};
     const unsigned long long *routes[] = {data.http_tickets, data.http_health, data.http_other};
     const char *names[] = {"tickets", "health", "other"};
-    for (size_t i = 0; i < 3; ++i)
+    for (size_t i = 0; i < 3; ++i) {
         for (size_t j = 0; j < HTTP_STATUSES; ++j)
             fprintf(out, "gatepost_http_requests_total{route=\"%s\",status=\"%d\"} %llu\n",
                     names[i], statuses[j], routes[i][j]);
+        if (i == 0)
+            fprintf(out,
+                    "gatepost_http_requests_total{route=\"tickets\",status=\"incomplete\"} %llu\n",
+                    data.http_tickets_incomplete);
+    }
     fprintf(out, "# HELP gatepost_tls_handshake_failures_total Failed hub TLS handshakes.\n"
                  "# TYPE gatepost_tls_handshake_failures_total counter\n");
     for (size_t listener = 0; listener < 2; ++listener)

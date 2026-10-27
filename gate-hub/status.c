@@ -231,6 +231,7 @@ static void serve_tickets(int fd, SSL *tls, const char *matching, const char *ra
     struct tm utc;
     if (now == (time_t)-1 || !gmtime_r(&now, &utc) ||
         !strftime(date, sizeof date, "%a, %d %b %Y %H:%M:%S GMT", &utc)) {
+        prometheus_http_tickets_incomplete();
         fclose(file);
         return;
     }
@@ -241,6 +242,7 @@ static void serve_tickets(int fd, SSL *tls, const char *matching, const char *ra
         range ? "206 Partial Content" : "200 OK", date, (long long)(st.st_size - start), extra);
     if (n <= 0 || (size_t)n >= sizeof header || write_full(fd, tls, header, (size_t)n) != 0 ||
         fseeko(file, start, SEEK_SET) != 0) {
+        prometheus_http_tickets_incomplete();
         fclose(file);
         return;
     }
@@ -251,7 +253,10 @@ static void serve_tickets(int fd, SSL *tls, const char *matching, const char *ra
             break;
     if (count == 0 && !ferror(file))
         connection_reply_complete = true;
-    prometheus_http("tickets", range ? 206 : 200);
+    if (connection_reply_complete)
+        prometheus_http("tickets", range ? 206 : 200);
+    else
+        prometheus_http_tickets_incomplete();
     fclose(file);
 }
 static bool metrics_peer_allowed(const struct sockaddr_in *peer) {

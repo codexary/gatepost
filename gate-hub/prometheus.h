@@ -8,6 +8,7 @@ void prometheus_stats(const char *gate);
 void prometheus_queue(size_t depth);
 void prometheus_sync(int success);
 void prometheus_http(const char *route, int status);
+void prometheus_http_tickets_incomplete(void);
 void prometheus_tls_failure(int status_listener, const char *reason);
 int prometheus_render(const char *version, double list_age_seconds, char **body, size_t *length);
 #endif

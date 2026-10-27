@@ -14,6 +14,6 @@ Hub 在员工网络一侧的 8081 端口通过 `GET /metrics` 提供 Prometheus 
 | `gatepost_dc_sync_attempts_total` | Counter | `outcome`（`success`、`error`） | 后台数据中心同步完成的次数及结果。 |
 | `gatepost_worker_queue_depth` | Gauge | 无 | 等待线程池处理的闸机 RPC 连接数。 |
 | `gatepost_tls_handshake_failures_total` | Counter | `listener`（`gate`、`status`）、`reason` | 每次 TLS 握手失败都计数，包括日志中被合并的重复失败。`certificate_expired` 为对端证书过期，`certificate_not_yet_valid` 为尚未生效，`certificate_untrusted` 为签发者未知、不受信任或自签链，`certificate_invalid` 为其他证书验证或闸机身份错误，`no_certificate` 为未提交证书，`rejected_by_peer` 为对端发送致命告警，`protocol` 为其他 TLS 错误，`timeout` 为握手超时。没有 peer 标签；固定的 16 条序列全部输出，未发生的值为零。 |
-| `gatepost_http_requests_total` | Counter | `route`（`tickets`、`health`、`other`）、`status` | 状态服务按路径和响应状态统计 HTTP 请求。`/metrics` 不计入；`/status` 标为 `health`，仪表盘可以从票务流量中排除。 |
+| `gatepost_http_requests_total` | Counter | `route`（`tickets`、`health`、`other`）、`status` | 状态服务按路径和响应状态统计 HTTP 请求。`status` 通常是响应码；客户端未完整收到 `/tickets` 响应时记为 `incomplete`，且这个值仅用于 `route="tickets"`。每次 `/tickets` 请求只计一次。`/metrics` 不计入；`/status` 标为 `health`，仪表盘可以从票务流量中排除。 |
 
 Hub 的票单响应同时携带 ETag 与 `X-Content-SHA256`；闸机安装前会核对下载内容。新票单和 ETag 元数据先写入临时文件；若元数据重命名失败，闸机会恢复旧票单。重启后，闸机会计算已安装票单的 SHA-256，并与已保存 ETag 中的摘要比较。两者不符时会丢弃 ETag，记录 `event=ticket_etag state=dropped reason=list_mismatch`，下一次请求便重新下载完整票单。即使两次重命名之间断电，也能这样恢复。
