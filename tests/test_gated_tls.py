@@ -591,7 +591,12 @@ class GatedTLS(unittest.TestCase):
                             if kind == 7:
                                 self.assertEqual(payload, b'gate1')
                             elif kind == 5:
-                                self.assertEqual(payload, b'')
+                                match = re.fullmatch(
+                                    rb'list=(none|[0-9a-f]{64}( confirmed_age=(0|[1-9][0-9]{0,7}))?)',
+                                    payload)
+                                self.assertIsNotNone(match)
+                                if match.group(3) is not None:
+                                    self.assertLessEqual(int(match.group(3)), 31536000)
                             reply = {7: b'OK', 3: b'ACCEPT', 5: b'scans=0'}[kind]
                             tls.sendall(header.pack(b'GTP1', 2, kind + 1, 0,
                                                     len(reply), request) + reply)

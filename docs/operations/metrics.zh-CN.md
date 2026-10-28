@@ -1,6 +1,6 @@
 # Hub 指标
 
-Hub 在员工网络一侧的 8081 端口通过 `GET /metrics` 提供 Prometheus 0.0.4 文本格式。配置设备 TLS 后，同一绑定地址的 8444 端口向持有场馆 CA 签发的闸机证书的客户端提供相同接口。场馆实验中，`GATEPOST_STATUS_BIND=10.77.20.10` 将状态服务绑定在员工网络，闸机 RPC 使用 7000 端口。指标接口允许本机及符合 `GATEPOST_STAFF_PREFIX=10.77.20.` 的来源访问。未配置设备 TLS 时，闸机可通过 8081 获取 `/tickets`。配置设备 TLS 后，8081 对 `GET /tickets` 返回 404，闸机须持证书从 8444 获取票单；在这样的 hub 上，`gatepost_http_requests_total{route="tickets",status="404"}` 如果还在涨，说明仍有客户端从 8081 取票单，通常是没配设备 TLS 的闸机，或者 `GATEPOST_TICKETS_URL` 设成了 `http://` 地址的闸机；闸机网段不能读取 `/metrics`。实际部署时，应把状态服务绑定在仅供员工使用的接口，并把前缀设为该网络。Hub 使用容量有上限的 C 语言进程内采集器，不增加依赖。最多保留 64 个不同的闸机标签；标签中的非法字符会替换为 `_`。
+Hub 在员工网络一侧的 8081 端口通过 `GET /metrics` 提供 Prometheus 0.0.4 文本格式。配置设备 TLS 后，同一绑定地址的 8444 端口向持有场馆 CA 签发的闸机证书的客户端提供相同接口。场馆实验中，`GATEPOST_STATUS_BIND=10.77.20.10` 将状态服务绑定在员工网络，闸机 RPC 使用 7000 端口。指标接口允许本机及符合 `GATEPOST_STAFF_PREFIX=10.77.20.` 的来源访问。未配置设备 TLS 时，闸机可通过 8081 获取 `/tickets`。配置设备 TLS 后，8081 对 `GET /tickets` 返回 404，闸机须持证书从 8444 获取票单；在这样的 hub 上，`gatepost_http_requests_total{route="tickets",status="404"}` 如果还在涨，说明仍有客户端从 8081 取票单，通常是没配设备 TLS 的闸机，或者 `GATEPOST_TICKETS_URL` 设成了 `http://` 地址的闸机；闸机网段不能读取 `/metrics`。实际部署时，应把状态服务绑定在仅供员工使用的接口，并把前缀设为该网络。Hub 使用容量有上限的 C 语言进程内采集器，不增加依赖。最多保留 64 个不同的闸机标签；标签中的非法字符会替换为 `_`。超过上限的新闸机不会留下票单状态记录，也没有该闸机的票单指标序列；原有扫描和连接指标仍按既有方式处理超额闸机。闸机未报告版本时显示 `unknown`，这不表示发生错误。
 
 | 名称 | 类型 | 标签 | 含义 |
 | --- | --- | --- | --- |
@@ -9,6 +9,8 @@ Hub 在员工网络一侧的 8081 端口通过 `GET /metrics` 提供 Prometheus 
 | `gatepost_connected_gates` | Gauge | `gate` | 已确认身份的闸机 RPC 连接打开时为 1，否则为 0。尚未确认身份的连接记作 `unknown`。 |
 | `gatepost_connected_gates_count` | Gauge | 无 | 当前已确认身份且保持 RPC 连接的闸机数。 |
 | `gatepost_last_stats_age_seconds` | Gauge | `gate` | 距该闸机最近一次文本 `STATS` 或帧格式 CONFIG 的秒数；首次收到之前不显示。 |
+| `gatepost_gate_list_status` | Gauge | `gate`、`status`（`current`、`stale`、`unknown`） | 每个保留的闸机固定输出三条序列，恰有一条为 1。最近报告的 SHA-256 与 hub 当前提供的票单一致时为 `current`；报告其他版本或 `list=none` 时为 `stale`；没有有效版本报告（包括空 CONFIG、无效 CONFIG 和文本行闸机）时为 `unknown`。 |
+| `gatepost_gate_list_confirmed_age_seconds` | Gauge | `gate` | 闸机报告的确认时间加上报告后经过的整秒数；未报告确认时间或票单状态未知时不显示。 |
 | `gatepost_ticket_list_info` | Gauge | `version` | 当前 Hub 票单的值恒为 1；版本号是十六进制 SHA-256。 |
 | `gatepost_ticket_list_age_seconds` | Gauge | 无 | 当前票单文件自修改以来的秒数。 |
 | `gatepost_dc_sync_attempts_total` | Counter | `outcome`（`success`、`error`） | 后台数据中心同步完成的次数及结果。 |

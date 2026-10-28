@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory() as directory:
             kind, body = rpc(peer, 3, 41, b'GP-000000000003')
             assert kind == 127 and b'reused' in body
             kind, body = rpc(peer, 5, 43, b'x')
-            assert kind == 127 and b'empty' in body
+            assert kind == 6 and body.startswith(b'scans='), (kind, body)
         with socket.create_connection(('127.0.0.1', port), timeout=2) as peer:
             peer.sendall(b'SCAN GP-000000000002\n')
             assert peer.recv(32) == b'REJECT\n'

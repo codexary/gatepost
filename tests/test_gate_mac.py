@@ -71,7 +71,12 @@ class FakeHub:
                             assert payload == GATE.encode()
                             reply = b'OK'
                         elif kind == 5:
-                            assert payload == b''
+                            match = re.fullmatch(
+                                rb'list=(none|[0-9a-f]{64}( confirmed_age=(0|[1-9][0-9]{0,7}))?)',
+                                payload)
+                            assert match is not None
+                            if match.group(3) is not None:
+                                assert int(match.group(3)) <= 31536000
                             reply = b'scans=0'
                         elif kind == 3:
                             self.scans.put(payload.decode('ascii'))

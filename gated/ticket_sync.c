@@ -14,7 +14,30 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
+
+static char installed_hex[65];
+static struct timespec confirmed_at;
+static bool confirmed;
+
+int gate_ticket_list_status(char hex[65], unsigned *confirmed_age) {
+    memcpy(hex, installed_hex, sizeof installed_hex);
+    if (!installed_hex[0])
+        return 0;
+    if (!confirmed)
+        return 1;
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+        return 1;
+    time_t seconds = now.tv_sec - confirmed_at.tv_sec;
+    if (now.tv_nsec < confirmed_at.tv_nsec)
+        --seconds;
+    *confirmed_age = seconds > 0 ? (seconds > 31536000 ? 31536000 : (unsigned)seconds) : 0;
+    return 2;
+}
+
+static void confirm_list(void) { confirmed = clock_gettime(CLOCK_MONOTONIC, &confirmed_at) == 0; }
 
 typedef struct {
     FILE *file;
@@ -152,7 +175,15 @@ static int fetch_tickets(const char *url, const char *path, const gate_ticket_tl
             etag[0] = 0;
             if (unlink(meta_path) != 0 && errno != ENOENT)
                 gate_log_errno("ticket_etag_unlink");
+            installed_hex[0] = 0;
+            confirmed = false;
+        } else if (strcmp(installed_hex, expected) != 0) {
+            memcpy(installed_hex, expected, sizeof installed_hex);
+            confirmed = false;
         }
+    } else {
+        installed_hex[0] = 0;
+        confirmed = false;
     }
     int fd = mkstemp(temporary);
     if (fd < 0)
@@ -250,6 +281,8 @@ static int fetch_tickets(const char *url, const char *path, const gate_ticket_tl
         curl_slist_free_all(headers);
         curl_slist_free_all(connect_to);
         curl_easy_cleanup(curl);
+        if (installed_hex[0])
+            confirm_list();
         return 0;
     }
     if (!state.etag[0] || strlen(state.digest) != 64 || strlen(state.etag) != 66 ||
@@ -325,6 +358,8 @@ static int fetch_tickets(const char *url, const char *path, const gate_ticket_tl
     curl_slist_free_all(headers);
     curl_slist_free_all(connect_to);
     curl_easy_cleanup(curl);
+    memcpy(installed_hex, state.digest, sizeof installed_hex);
+    confirm_list();
     return bad ? -1 : 1;
 tls_config_fail:
     last_failure_reason = "tls_config";

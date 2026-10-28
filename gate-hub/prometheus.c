@@ -27,6 +27,12 @@ typedef struct {
     double duration_sum;
     unsigned connected;
     time_t last_stats;
+    char list_hex[65];
+    unsigned confirmed_age;
+    time_t list_reported_at;
+    int list_state; /* 0 unknown, 1 none, 2 installed */
+    int list_has_age;
+    int invalid_logged;
 } gate_record;
 static struct {
     pthread_mutex_t lock;
@@ -40,7 +46,7 @@ static struct {
     unsigned long long tls_failures[2][TLS_REASONS];
 } data = {.lock = PTHREAD_MUTEX_INITIALIZER};
 
-static gate_record *get_gate(const char *name) {
+static gate_record *find_gate(const char *name, int fold_when_full) {
     if (!name || !*name)
         name = "unknown";
     char safe[64];
@@ -57,11 +63,13 @@ static gate_record *get_gate(const char *name) {
         if (strcmp(data.gates[i].name, safe) == 0)
             return &data.gates[i];
     if (data.count == GATES)
-        return &data.gates[0];
+        return fold_when_full ? &data.gates[0] : NULL;
     gate_record *gate = &data.gates[data.count++];
     memcpy(gate->name, safe, n + 1);
     return gate;
 }
+
+static gate_record *get_gate(const char *name) { return find_gate(name, 1); }
 
 void prometheus_scan(const char *name, const char *result, double seconds) {
     if (pthread_mutex_lock(&data.lock) != 0)
@@ -96,6 +104,27 @@ void prometheus_stats(const char *name) {
         return;
     get_gate(name)->last_stats = time(NULL);
     (void)pthread_mutex_unlock(&data.lock);
+}
+int prometheus_gate_list(const char *name, const char *hex, int has_age, unsigned age, int valid) {
+    if (pthread_mutex_lock(&data.lock) != 0)
+        return 0;
+    gate_record *gate = find_gate(name, 0);
+    int warn = 0;
+    if (gate) {
+        if (!valid) {
+            warn = !gate->invalid_logged;
+            gate->invalid_logged = 1;
+        } else
+            gate->invalid_logged = 0;
+        gate->list_state = hex ? (strcmp(hex, "none") == 0 ? 1 : 2) : 0;
+        gate->list_has_age = gate->list_state == 2 && has_age;
+        gate->confirmed_age = age;
+        gate->list_reported_at = time(NULL);
+        if (gate->list_state == 2)
+            memcpy(gate->list_hex, hex, sizeof gate->list_hex);
+    }
+    (void)pthread_mutex_unlock(&data.lock);
+    return warn;
 }
 void prometheus_queue(size_t depth) {
     if (pthread_mutex_lock(&data.lock) != 0)
@@ -214,6 +243,30 @@ int prometheus_render(const char *version, double age, char **body, size_t *leng
         if (data.gates[i].last_stats)
             fprintf(out, "gatepost_last_stats_age_seconds{gate=\"%s\"} %.0f\n", data.gates[i].name,
                     difftime(now, data.gates[i].last_stats));
+    fprintf(out, "# HELP gatepost_gate_list_status Gate list relative to the active hub list.\n"
+                 "# TYPE gatepost_gate_list_status gauge\n");
+    for (size_t i = 0; i < data.count; ++i) {
+        gate_record *gate = &data.gates[i];
+        int current = gate->list_state == 2 && strcmp(gate->list_hex, version) == 0;
+        int stale = gate->list_state != 0 && !current;
+        fprintf(out,
+                "gatepost_gate_list_status{gate=\"%s\",status=\"current\"} %d\n"
+                "gatepost_gate_list_status{gate=\"%s\",status=\"stale\"} %d\n"
+                "gatepost_gate_list_status{gate=\"%s\",status=\"unknown\"} %d\n",
+                gate->name, current, gate->name, stale, gate->name, !current && !stale);
+    }
+    fprintf(
+        out,
+        "# HELP gatepost_gate_list_confirmed_age_seconds Seconds since gate list confirmation.\n"
+        "# TYPE gatepost_gate_list_confirmed_age_seconds gauge\n");
+    for (size_t i = 0; i < data.count; ++i) {
+        gate_record *gate = &data.gates[i];
+        if (gate->list_state == 2 && gate->list_has_age) {
+            double elapsed = difftime(now, gate->list_reported_at);
+            fprintf(out, "gatepost_gate_list_confirmed_age_seconds{gate=\"%s\"} %.0f\n", gate->name,
+                    gate->confirmed_age + (elapsed > 0 ? elapsed : 0));
+        }
+    }
     fprintf(out,
             "# HELP gatepost_ticket_list_info Active hub list SHA-256.\n"
             "# TYPE gatepost_ticket_list_info gauge\n"

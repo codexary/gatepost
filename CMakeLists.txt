@@ -217,6 +217,9 @@ add_test(NAME http_sync_integrity COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_http_sync.py $<TARGET_FILE:hub-sync>)
 add_test(NAME protocol_compat COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_protocol_compat.py $<TARGET_FILE:gate-hub-test>)
+add_test(NAME gate_list_version COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/tests/test_gate_list_version.py $<TARGET_FILE:gated-test> $<TARGET_FILE:gate-hub-test>)
+set_tests_properties(gate_list_version PROPERTIES TIMEOUT 90)
 add_test(NAME protocol_probe_timeout COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_probe_timeout.py $<TARGET_FILE:gate-hub-test>)
 
@@ -244,5 +247,5 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 add_test(NAME status_deadline COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_status_deadline.py $<TARGET_FILE:gate-hub-test> $<TARGET_FILE:gate-hub>)
-set_tests_properties(gated_tls hub_tls device_tls second_hello tls_failure_reasons ticket_fetch_progress http_distribution ticket_reply_count offline_reports protocol_compat status_deadline
+set_tests_properties(gated_tls hub_tls device_tls second_hello tls_failure_reasons ticket_fetch_progress http_distribution ticket_reply_count offline_reports protocol_compat gate_list_version status_deadline
   PROPERTIES RESOURCE_LOCK status_ports)

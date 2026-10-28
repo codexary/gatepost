@@ -265,6 +265,7 @@ static void serve_line(hub *owner, int fd, const struct sockaddr_in *address) {
                 memcpy(gate, line + 6, strlen(line + 6) + 1);
                 prometheus_connection(gate, 1);
                 prometheus_stats(gate);
+                (void)prometheus_gate_list(gate, NULL, 0, 0, 1);
             }
             if (getenv("GATEPOST_ALERTS") && line[5] == ' ' &&
                 gate_watch_seen(&owner->watch, line + 6) != 0)
@@ -302,6 +303,44 @@ static void reply_text(gate_message *reply, uint8_t type, const char *text) {
     reply->type = type;
     reply->length = (uint16_t)strlen(text);
     memcpy(reply->payload, text, reply->length);
+}
+
+/* CONFIG is text but its frame payload is not NUL terminated. */
+static int parse_gate_list(const gate_message *request, char hex[65], int *has_age, unsigned *age) {
+    const unsigned char *payload = request->payload;
+    size_t length = request->length;
+    *has_age = 0;
+    *age = 0;
+    if (length < 9 || memcmp(payload, "list=", 5) != 0)
+        return 0;
+    if (length == 9 && memcmp(payload + 5, "none", 4) == 0) {
+        memcpy(hex, "none", 5);
+        return 1;
+    }
+    if (length < 69)
+        return 0;
+    for (size_t i = 5; i < 69; ++i)
+        if (!((payload[i] >= '0' && payload[i] <= '9') || (payload[i] >= 'a' && payload[i] <= 'f')))
+            return 0;
+    memcpy(hex, payload + 5, 64);
+    hex[64] = 0;
+    if (length == 69)
+        return 1;
+    static const char suffix[] = " confirmed_age=";
+    if (length <= 69 + sizeof suffix - 1 || memcmp(payload + 69, suffix, sizeof suffix - 1) != 0)
+        return 0;
+    unsigned value = 0;
+    for (size_t i = 69 + sizeof suffix - 1; i < length; ++i) {
+        if (payload[i] < '0' || payload[i] > '9')
+            return 0;
+        unsigned digit = (unsigned)(payload[i] - '0');
+        if (value > (31536000U - digit) / 10)
+            return 0;
+        value = value * 10 + digit;
+    }
+    *has_age = 1;
+    *age = value;
+    return 1;
 }
 
 static int lowercase_hex(const char *text, size_t length) {
@@ -594,19 +633,22 @@ static void serve_binary(hub *owner, int fd, SSL *tls, const char *peer_gate,
                     reply_text(&reply, GATE_LOOKUP_REPLY, found ? "FOUND" : "MISSING");
             }
         } else if (request.type == GATE_CONFIG) {
-            if (request.length != 0)
-                reply_text(&reply, GATE_ERROR, "CONFIG payload must be empty");
-            else {
-                unsigned scans, tickets;
-                char status[64];
-                if (metrics_snapshot(&owner->metrics, NULL, &scans, &tickets) != 0)
-                    break;
-                int length = snprintf(status, sizeof status, "scans=%u tickets=%u", scans, tickets);
-                if (length < 0 || (size_t)length >= sizeof status)
-                    break;
-                reply_text(&reply, GATE_CONFIG_REPLY, status);
-                prometheus_stats(gate);
-            }
+            char hex[65];
+            int has_age = 0;
+            unsigned age = 0;
+            int valid = !request.length || parse_gate_list(&request, hex, &has_age, &age);
+            if (prometheus_gate_list(gate, valid && request.length ? hex : NULL, has_age, age,
+                                     valid))
+                gate_log("WARN", "gate_list", "state=invalid gate=%s", gate);
+            unsigned scans, tickets;
+            char status[64];
+            if (metrics_snapshot(&owner->metrics, NULL, &scans, &tickets) != 0)
+                break;
+            int length = snprintf(status, sizeof status, "scans=%u tickets=%u", scans, tickets);
+            if (length < 0 || (size_t)length >= sizeof status)
+                break;
+            reply_text(&reply, GATE_CONFIG_REPLY, status);
+            prometheus_stats(gate);
         } else if (request.type == GATE_REPORT) {
             char id[33], gate_id[64], barcode[GATE_BARCODE_MAX + 1];
             request_diagnostic diagnostic = {.gate = "unknown",

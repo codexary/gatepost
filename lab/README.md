@@ -31,7 +31,7 @@ after TLS application-data hub->gate1: 8
 after connection duration ms: 3.6
 ```
 
-The gate's periodic framed `HELLO` and `CONFIG` requests check reachability and drive `LED NET`; scans use the same hub endpoint. A hub that does not answer is abandoned within the 300 ms scan deadline, and local admission continues.
+The gate's periodic framed `HELLO` and `CONFIG` requests check reachability and drive `LED NET`; CONFIG also reports the installed list version and its confirmation age when available. Scans use the same hub endpoint. A hub that does not answer is abandoned within the 300 ms scan deadline, and local admission continues.
 
 With the lab running, `sh lab/device-tls.sh` checks that the staff laptop receives no ticket list from plaintext port 8081 or from TLS port 8444 without a client certificate, and that a capture of a gate scan does not reveal the gate id or ticket id. Both checks now pass. Check 2 requires payload in both directions and at least one FIN or RST in the same TCP stream.
 

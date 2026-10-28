@@ -3,6 +3,7 @@
 #include "hub.h"
 #include "log.h"
 #include "protocol_io.h"
+#include "ticket_sync.h"
 #include "tickets.h"
 #include "tls.h"
 #include "tls_verify_reason.h"
@@ -454,6 +455,7 @@ int hub_scan(hub_endpoint *endpoint, const char *barcode) {
 }
 
 int hub_link_check(hub_endpoint *endpoint, const char *gate_id) {
+    static int legacy_hub_logged;
     size_t length = strlen(gate_id);
     if (!length || length > 63)
         return 0;
@@ -472,8 +474,34 @@ int hub_link_check(hub_endpoint *endpoint, const char *gate_id) {
                reply.type == GATE_HELLO_REPLY;
     if (okay) {
         gate_message config = {.version = GATE_WIRE_VERSION, .type = GATE_CONFIG, .request_id = 2};
-        okay = one_rpc(endpoint, &connection, &reader, &config, &reply, deadline) == 0 &&
-               reply.type == GATE_CONFIG_REPLY && reply.length >= 6 &&
+        char hex[65];
+        unsigned age = 0;
+        int state = gate_ticket_list_status(hex, &age);
+        int payload_length;
+        if (state == 2)
+            payload_length = snprintf((char *)config.payload, sizeof config.payload,
+                                      "list=%s confirmed_age=%u", hex, age);
+        else if (state == 1)
+            payload_length =
+                snprintf((char *)config.payload, sizeof config.payload, "list=%s", hex);
+        else
+            payload_length = snprintf((char *)config.payload, sizeof config.payload, "list=none");
+        if (payload_length < 0 || (size_t)payload_length >= sizeof config.payload) {
+            connection_close(&connection);
+            return 0;
+        }
+        config.length = (uint16_t)payload_length;
+        okay = one_rpc(endpoint, &connection, &reader, &config, &reply, deadline) == 0;
+        if (okay && reply.type == GATE_ERROR) {
+            if (!legacy_hub_logged) {
+                gate_log("WARN", "hub_config", "state=legacy_hub");
+                legacy_hub_logged = 1;
+            }
+            config.request_id = 3;
+            config.length = 0;
+            okay = one_rpc(endpoint, &connection, &reader, &config, &reply, deadline) == 0;
+        }
+        okay = okay && reply.type == GATE_CONFIG_REPLY && reply.length >= 6 &&
                memcmp(reply.payload, "scans=", 6) == 0;
     }
     connection_close(&connection);

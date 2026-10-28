@@ -31,7 +31,7 @@ after TLS application-data hub->gate1: 8
 after connection duration ms: 3.6
 ```
 
-闸机周期性发送有 frame 的 `HELLO` 和 `CONFIG` 检查 hub 链路并驱动 `LED NET`；扫描使用同一个 hub 地址。若 hub 不应答，闸机在 300 ms 扫描期限内放弃等待，继续本地判断。
+闸机周期性发送帧格式的 `HELLO` 和 `CONFIG` 检查 hub 链路并驱动 `LED NET`；CONFIG 还会报告已安装票单的版本，以及可用时的确认时间。扫描使用同一个 hub 地址。若 hub 不应答，闸机在 300 ms 扫描期限内放弃等待，继续本地判断。
 
 实验环境启动后，运行 `sh lab/device-tls.sh`，检查工作人员笔记本无法从明文 8081 或不带客户端证书的 TLS 8444 读取票单，以及闸机扫码的抓包中看不到闸机编号和票号。现在两项检查都应通过。检查 2 要求同一条 TCP 流的两个方向都有负载，且至少出现一个 FIN 或 RST。
 

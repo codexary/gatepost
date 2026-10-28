@@ -5,6 +5,9 @@
 void prometheus_scan(const char *gate, const char *result, double seconds);
 void prometheus_connection(const char *gate, int delta);
 void prometheus_stats(const char *gate);
+/* hex is NULL for an empty or invalid report, "none" for no installed list.
+   Returns 1 only when an invalid report needs its once-per-gate warning. */
+int prometheus_gate_list(const char *gate, const char *hex, int has_age, unsigned age, int valid);
 void prometheus_queue(size_t depth);
 void prometheus_sync(int success);
 void prometheus_http(const char *route, int status);
