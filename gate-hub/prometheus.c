@@ -31,6 +31,7 @@ typedef struct {
     unsigned confirmed_age;
     time_t list_reported_at;
     int list_state; /* 0 unknown, 1 none, 2 installed */
+    int list_reported;
     int list_has_age;
     int invalid_logged;
 } gate_record;
@@ -117,6 +118,7 @@ int prometheus_gate_list(const char *name, const char *hex, int has_age, unsigne
         } else
             gate->invalid_logged = 0;
         gate->list_state = hex ? (strcmp(hex, "none") == 0 ? 1 : 2) : 0;
+        gate->list_reported = 1;
         gate->list_has_age = gate->list_state == 2 && has_age;
         gate->confirmed_age = age;
         gate->list_reported_at = time(NULL);
@@ -247,6 +249,8 @@ int prometheus_render(const char *version, double age, char **body, size_t *leng
                  "# TYPE gatepost_gate_list_status gauge\n");
     for (size_t i = 0; i < data.count; ++i) {
         gate_record *gate = &data.gates[i];
+        if (!gate->list_reported)
+            continue;
         int current = gate->list_state == 2 && strcmp(gate->list_hex, version) == 0;
         int stale = gate->list_state != 0 && !current;
         fprintf(out,
@@ -261,7 +265,7 @@ int prometheus_render(const char *version, double age, char **body, size_t *leng
         "# TYPE gatepost_gate_list_confirmed_age_seconds gauge\n");
     for (size_t i = 0; i < data.count; ++i) {
         gate_record *gate = &data.gates[i];
-        if (gate->list_state == 2 && gate->list_has_age) {
+        if (gate->list_reported && gate->list_state == 2 && gate->list_has_age) {
             double elapsed = difftime(now, gate->list_reported_at);
             fprintf(out, "gatepost_gate_list_confirmed_age_seconds{gate=\"%s\"} %.0f\n", gate->name,
                     gate->confirmed_age + (elapsed > 0 ? elapsed : 0));

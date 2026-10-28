@@ -11,8 +11,8 @@ Hub 在员工网络一侧的 8081 端口通过 `GET /metrics` 提供 Prometheus 
 | `gatepost_connected_gates` | Gauge | `gate` | 已确认身份的闸机 RPC 连接打开时为 1，否则为 0。尚未确认身份的连接记作 `unknown`。 |
 | `gatepost_connected_gates_count` | Gauge | 无 | 当前已确认身份且保持 RPC 连接的闸机数。 |
 | `gatepost_last_stats_age_seconds` | Gauge | `gate` | 距该闸机最近一次文本 `STATS` 或帧格式 CONFIG 的秒数；首次收到之前不显示。 |
-| `gatepost_gate_list_status` | Gauge | `gate`、`status`（`current`、`stale`、`unknown`） | 每个保留的闸机固定输出三条序列，恰有一条为 1。最近报告的 SHA-256 与 hub 当前提供的票单一致时为 `current`；报告其他版本或 `list=none` 时为 `stale`；没有有效版本报告（包括空 CONFIG、无效 CONFIG 和文本行闸机）时为 `unknown`。 |
-| `gatepost_gate_list_confirmed_age_seconds` | Gauge | `gate` | 闸机报告的确认时间加上报告后经过的整秒数；未报告确认时间或票单状态未知时不显示。 |
+| `gatepost_gate_list_status` | Gauge | `gate`、`status`（`current`、`stale`、`unknown`） | 每个已确认身份并发送 CONFIG 或文本行 STATS 心跳的保留闸机输出三条序列，恰有一条为 1。未确认身份的连接没有票单序列。最近报告的 SHA-256 与 hub 当前提供的票单一致时为 `current`；报告其他版本或 `list=none` 时为 `stale`；没有有效版本报告（包括空 CONFIG、无效 CONFIG 和文本行闸机）时为 `unknown`。 |
+| `gatepost_gate_list_confirmed_age_seconds` | Gauge | `gate` | 已确认身份的闸机报告的确认时间加上报告后经过的整秒数；未报告确认时间或票单状态未知时不显示。未确认身份的连接没有票单序列。 |
 | `gatepost_ticket_list_info` | Gauge | `version` | 当前 Hub 票单的值恒为 1；版本号是十六进制 SHA-256。 |
 | `gatepost_ticket_list_age_seconds` | Gauge | 无 | 当前票单文件自修改以来的秒数。 |
 | `gatepost_dc_sync_attempts_total` | Counter | `outcome`（`success`、`error`） | 后台数据中心同步完成的次数及结果。 |

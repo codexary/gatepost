@@ -27,7 +27,7 @@ docker compose -f lab/compose.yaml -f lab/monitoring.yaml rm -sfv prometheus gra
 | Errors | Rejections by result | 按闸机比较 `reject_used` 和 `reject_unknown`。 |
 | Errors | Data-centre sync runs | 比较最近一分钟成功和失败的数据中心同步次数。 |
 | Latency | Decision latency p50、p95、p99 | 对照 300 毫秒扫码期限观察决策延迟。 |
-| Gate lists | Gate list status | 每台闸机一行：2 为绿色 `current`，1 为红色 `stale`，0 为橙色 `unknown`。`stale` 表示闸机报告的票单与 hub 当前提供的不一致；`unknown` 表示没有报告有效版本，本身不算故障。 |
+| Gate lists | Gate list status | 每台已确认身份并发送心跳的闸机一行：2 为绿色 `current`，1 为红色 `stale`，0 为橙色 `unknown`。`stale` 表示闸机报告的票单与 hub 当前提供的不一致；`unknown` 表示没有报告有效版本，本身不算故障。 |
 | Gate lists | Seconds since list confirmation | 结合距上次心跳的秒数判断确认时间。闸机断线后，最后一次报告可能已经过时。 |
 | Saturation | Gates heard from in the last 30 s | 统计上次 STATS 或 CONFIG 心跳距今不到 30 秒的闸机数。`gatepost_connected_gates` 统计该时刻仍保持连接的数量；闸机使用短连接，所以这个值通常为 0。 |
 | Saturation | Seconds since last heartbeat | 距每台闸机上次 STATS 或 CONFIG 报告的时间；持续增长时检查连接。 |

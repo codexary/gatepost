@@ -27,7 +27,7 @@ The **Venue entrance** dashboard reads the hub's staff-side `/metrics` route. Pr
 | Errors | Rejections by result | Compare `reject_used` and `reject_unknown` by gate. |
 | Errors | Data-centre sync runs | Compare successful and failed synchronization runs in the last minute. |
 | Latency | Decision latency p50, p95 and p99 | Compare the gate decision percentiles with the 300 ms scan deadline. |
-| Gate lists | Gate list status | One row per gate: 2 means green `current`, 1 means red `stale`, and 0 means orange `unknown`. `stale` means the gate reports a different list from the one the hub serves; `unknown` means it reports no valid version and is not an error by itself. |
+| Gate lists | Gate list status | One row per gate that has identified itself and sent a heartbeat: 2 means green `current`, 1 means red `stale`, and 0 means orange `unknown`. `stale` means the gate reports a different list from the one the hub serves; `unknown` means it reports no valid version and is not an error by itself. |
 | Gate lists | Seconds since list confirmation | Read the gate's reported confirmation age together with seconds since its last heartbeat. A disconnected gate's last report may be old. |
 | Saturation | Gates heard from in the last 30 s | Counts gates whose last STATS or CONFIG heartbeat was less than 30 seconds ago. `gatepost_connected_gates` counts connections open at that moment and is usually 0 because gates use short connections. |
 | Saturation | Seconds since last heartbeat | Time since each gate's last STATS or CONFIG report. Rising age calls for a connection check. |

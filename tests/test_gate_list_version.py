@@ -192,6 +192,29 @@ with tempfile.TemporaryDirectory() as directory:
         assert age(metrics(), 'fresh') is not None and age(metrics(), 'fresh') < 25, \
             'confirmation age was not refreshed after the new list was installed'
 
+        with socket.create_connection(('127.0.0.1', port), timeout=2) as peer:
+            peer.settimeout(2)
+            kind, body = rpc(peer, 2, 3, 1, b'GP-999999999999')
+            assert (kind, body) == (4, b'REJECT'), \
+                f'unidentified SCAN reply changed: {(kind, body)!r}'
+            version = hashlib.sha256(source.read_bytes()).hexdigest().encode()
+            kind, body = rpc(peer, 2, 5, 2, b'list=' + version)
+            assert kind == 6 and body.startswith(b'scans='), \
+                f'unidentified CONFIG reply changed: {(kind, body)!r}'
+            kind, body = rpc(peer, 2, 5, 3, b'list=xyz')
+            assert kind == 6 and body.startswith(b'scans='), \
+                f'unidentified invalid CONFIG reply changed: {(kind, body)!r}'
+        data = metrics()
+        assert not any(line.startswith('gatepost_gate_list_status{gate="unknown",')
+                       for line in data.splitlines()), \
+            'unidentified connection acquired list status series'
+        assert age(data, 'unknown') is None, \
+            'unidentified connection acquired a confirmation age'
+        scans = [line for line in data.splitlines() if line.startswith(
+            'gatepost_scans_total{gate="unknown",result="reject_unknown"} ')]
+        assert len(scans) == 1 and int(scans[0].split()[-1]) >= 1, \
+            'unidentified scan was not counted under unknown'
+
         for version in (2, 1):
             name = f'oldframe{version}'
             raw_gate(port, name, version)
@@ -228,6 +251,8 @@ with tempfile.TemporaryDirectory() as directory:
         _, logs = hub.communicate(timeout=5)
     assert logs.count(b'event=gate_list state=invalid gate=invalid') == 1, \
         f'invalid CONFIG warning should appear once for two requests: {logs!r}'
+    assert b'event=gate_list state=invalid gate=unknown' not in logs, \
+        'unidentified CONFIG emitted a gate list warning'
 
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', 0))

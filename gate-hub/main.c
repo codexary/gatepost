@@ -536,6 +536,7 @@ static void serve_binary(hub *owner, int fd, SSL *tls, const char *peer_gate,
     size_t next_cache = 0;
     gate_message request, reply;
     char gate[64] = "unknown";
+    bool gate_identified = false;
     char peer[INET_ADDRSTRLEN + 8];
     peer_name(address, peer, sizeof peer);
     log_connection("connection_open", gate, peer);
@@ -637,8 +638,8 @@ static void serve_binary(hub *owner, int fd, SSL *tls, const char *peer_gate,
             int has_age = 0;
             unsigned age = 0;
             int valid = !request.length || parse_gate_list(&request, hex, &has_age, &age);
-            if (prometheus_gate_list(gate, valid && request.length ? hex : NULL, has_age, age,
-                                     valid))
+            if (gate_identified && prometheus_gate_list(gate, valid && request.length ? hex : NULL,
+                                                        has_age, age, valid))
                 gate_log("WARN", "gate_list", "state=invalid gate=%s", gate);
             unsigned scans, tickets;
             char status[64];
@@ -683,6 +684,7 @@ static void serve_binary(hub *owner, int fd, SSL *tls, const char *peer_gate,
                 prometheus_connection(gate, -1);
                 memcpy(gate, request.payload, request.length);
                 gate[request.length] = 0;
+                gate_identified = true;
                 prometheus_connection(gate, 1);
                 if (getenv("GATEPOST_ALERTS") && gate_watch_seen(&owner->watch, gate) != 0)
                     break;
