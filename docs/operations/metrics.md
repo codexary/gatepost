@@ -1,5 +1,7 @@
 # Hub metrics
 
+For the provisioned graphs and on-call interpretation, see [venue monitoring](monitoring.md).
+
 The hub exposes Prometheus text format 0.0.4 at `GET /metrics` on its staff-side status listener, port 8081. When device TLS is configured, port 8444 serves the same routes on the same bind address to clients with venue CA-signed gate certificates. In the venue lab, `GATEPOST_STATUS_BIND=10.77.20.10` binds this listener to the staff network, while gate RPC uses port 7000. The metrics route accepts loopback and sources matching `GATEPOST_STAFF_PREFIX=10.77.20.`. Without device TLS, gates may fetch `/tickets` on port 8081. With device TLS, port 8081 answers `GET /tickets` with 404, and gates fetch the list on port 8444 using their certificates; their subnet cannot read `/metrics`. On a hub with device TLS, a rising `gatepost_http_requests_total{route="tickets",status="404"}` means some client still fetches the list from 8081, usually a gate without device TLS or one whose `GATEPOST_TICKETS_URL` is an `http://` address. Keep the status listener on a staff-only interface and set the prefix to that network in a deployment. The hub uses a bounded in-process C collector; it adds no dependency. At most 64 distinct gate labels are retained, and invalid label characters become `_`. A new gate beyond the limit has no list series: its list report is not recorded. Existing scan and connection metrics keep their overflow behavior. A gate reporting no version has `unknown` list status; this is not an error.
 
 | Name | Type | Labels | Meaning |

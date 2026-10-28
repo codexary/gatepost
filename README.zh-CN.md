@@ -103,5 +103,5 @@ Hub 还在员工网络一侧的状态服务上提供 `/metrics`，与闸机 RPC 
 
 ## 文档
 
-另见[扫描器进程监管](docs/debugging/scanner-supervision.zh-CN.md)、[锁的获取顺序](docs/concurrency/lock-order.zh-CN.md)、[模拟器协议](docs/device/simulator-protocol.zh-CN.md)、[三号闸机崩溃排查](docs/debugging/gate3-crash.zh-CN.md)和[团队成员](docs/team.zh-CN.md)。
+另见[场馆监控](docs/operations/monitoring.zh-CN.md)、[扫描器进程监管](docs/debugging/scanner-supervision.zh-CN.md)、[锁的获取顺序](docs/concurrency/lock-order.zh-CN.md)、[模拟器协议](docs/device/simulator-protocol.zh-CN.md)、[三号闸机崩溃排查](docs/debugging/gate3-crash.zh-CN.md)和[团队成员](docs/team.zh-CN.md)。
 

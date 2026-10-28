@@ -192,6 +192,10 @@ add_test(NAME hub_link_logs COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_hub_link_logs.py $<TARGET_FILE:gated-test>)
 add_test(NAME metrics_failure COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_metrics_failure.py $<TARGET_FILE:gate-hub-test>)
+add_test(NAME sync_metrics COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/tests/test_sync_metrics.py $<TARGET_FILE:gate-hub-test>)
+add_test(NAME monitoring_config COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/tests/test_monitoring_config.py $<TARGET_FILE:gate-hub-test>)
 add_test(NAME hub_shutdown COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_hub_shutdown.py $<TARGET_FILE:gate-hub-test>)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -247,5 +251,5 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 add_test(NAME status_deadline COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_status_deadline.py $<TARGET_FILE:gate-hub-test> $<TARGET_FILE:gate-hub>)
-set_tests_properties(gated_tls hub_tls device_tls second_hello tls_failure_reasons ticket_fetch_progress http_distribution ticket_reply_count offline_reports protocol_compat gate_list_version status_deadline
+set_tests_properties(gated_tls hub_tls device_tls second_hello tls_failure_reasons ticket_fetch_progress http_distribution ticket_reply_count offline_reports protocol_compat gate_list_version status_deadline sync_metrics monitoring_config
   PROPERTIES RESOURCE_LOCK status_ports)

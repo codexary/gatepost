@@ -2,6 +2,8 @@
 
 # 场馆实验环境
 
+需要启用 Prometheus 和 Grafana 时，参见[场馆监控说明](../docs/operations/monitoring.zh-CN.md)。场馆运行期间执行 `sh lab/monitoring-check.sh`，可检查预置看板；脚本结束后只移除监控服务。
+
 实验环境运行四台闸机，其中 north1 和 north2 位于北入口。
 
 在仓库根目录运行 `./scripts/dev.sh build-image`，启动实验前必须先运行 `sh lab/keys.sh`。它在 `gatepost-build:current` 镜像中构建并运行 `ticket_sign`，将测试密钥对、`season1` 公钥文件和 `event7` 的 100 张签名票组成的票单写入 `lab/keys/generated/`，文件权限均为 `0600`。重复运行保留原密钥对；需要轮换时运行 `sh lab/keys.sh --rotate`。重新生成前先停止实验，完成后重新创建容器。Git 和镜像构建均排除该目录。真实条码由数据中心签发，这些密钥仅用于实验。签名所需的文件中，闸机挂载公钥文件和签名票单，hub 挂载票单。`keys.sh` 还为每台闸机生成独立的 32 字节 MAC 密钥，在生成目录的 `hub/<gate>.hex` 和 `gate/<gate>.hex` 各存一份（权限 0600，除非指定 `--rotate`，否则保留已有密钥）；hub 以只读方式挂载全部闸机密钥，每台闸机只挂载自己的密钥。

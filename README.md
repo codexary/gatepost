@@ -105,5 +105,5 @@ After a restart, a gate drops a saved ETag if it no longer matches the installed
 
 ## Documents
 
-See [scanner supervision](docs/debugging/scanner-supervision.md), [lock order](docs/concurrency/lock-order.md), the [simulator protocol](docs/device/simulator-protocol.md), [Gate 3 crash investigation](docs/debugging/gate3-crash.md) and [team](docs/team.md).
+See [venue monitoring](docs/operations/monitoring.md), [scanner supervision](docs/debugging/scanner-supervision.md), [lock order](docs/concurrency/lock-order.md), the [simulator protocol](docs/device/simulator-protocol.md), [Gate 3 crash investigation](docs/debugging/gate3-crash.md) and [team](docs/team.md).
 

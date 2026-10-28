@@ -2,6 +2,8 @@ English | [简体中文](README.zh-CN.md)
 
 # Venue lab
 
+For optional Prometheus and Grafana services, see [venue monitoring](../docs/operations/monitoring.md). With the venue already running, `sh lab/monitoring-check.sh` verifies the provisioned dashboard and removes only the monitoring services afterward.
+
 The lab runs four gates, including north1 and north2 at the north entrance.
 
 From the repository root, build the image with `./scripts/dev.sh build-image`, then run `sh lab/keys.sh` before starting the lab. It builds and runs `ticket_sign` inside `gatepost-build:current`, creating a test key pair, the `season1` public keyring and 100 signed tickets for `event7` in `lab/keys/generated/`, with file permissions `0600`. Re-running keeps the key pair; use `sh lab/keys.sh --rotate` to replace it. Stop the lab before regenerating files, then recreate its containers. Git and image builds exclude this directory. Real tickets are signed by the data centre; these keys are only for the lab. For ticket signatures, gates mount the public keyring and signed list, and the hub mounts the list. `keys.sh` also creates a separate 32-byte MAC key for each gate in `hub/<gate>.hex` and `gate/<gate>.hex` under the generated directory (0600, preserved unless `--rotate` is used); the hub mounts all gate keys read-only, while each gate mounts only its own.
