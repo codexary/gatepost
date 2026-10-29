@@ -114,6 +114,9 @@ add_test(NAME ticket_verify COMMAND test_ticket_verify)
 add_executable(test_ticket_sign tests/test_ticket_sign.c)
 target_link_libraries(test_ticket_sign PRIVATE PkgConfig::SODIUM unity)
 add_test(NAME ticket_sign COMMAND test_ticket_sign $<TARGET_FILE:ticket_sign>)
+add_executable(ticket_list_verify tests/ticket_list_verify.c gated/verify.c)
+target_include_directories(ticket_list_verify PRIVATE gated)
+target_link_libraries(ticket_list_verify PRIVATE gate_ticket_signature)
 set_tests_properties(ticket_signature ticket_sign ticket_verify PROPERTIES TIMEOUT 10)
 add_executable(test_protocol tests/test_protocol.c)
 target_link_libraries(test_protocol PRIVATE gate unity)
@@ -153,6 +156,10 @@ set_tests_properties(hub_tls PROPERTIES TIMEOUT 60)
 add_test(NAME tls_failure_reasons COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_tls_failure_reasons.py $<TARGET_FILE:gate-hub> $<TARGET_FILE:gated>)
 set_tests_properties(tls_failure_reasons PROPERTIES TIMEOUT 120)
+add_test(NAME season_publish COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/tests/test_season_publish.py $<TARGET_FILE:ticket_sign>
+  $<TARGET_FILE:ticket_list_verify> ${CMAKE_SOURCE_DIR}/lab/stub.py)
+set_tests_properties(season_publish PROPERTIES TIMEOUT 40)
 add_test(NAME ticket_fetch_progress COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_ticket_fetch_progress.py $<TARGET_FILE:gated>)
 set_tests_properties(ticket_fetch_progress PROPERTIES TIMEOUT 60)

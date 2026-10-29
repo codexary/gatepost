@@ -144,6 +144,8 @@ hub 从有 frame 的 `HELLO` 消息获取闸机身份，不依靠来源 IP。若
 
 数据中心替身在明文 8080 端口和 TLS 1.3 的 8443 端口提供带 `ETag` 和字节范围的二进制票单。两个端口使用相同的来源地址白名单；8443 还要求客户端出示由场馆 CA 签发、URI 身份为 `hub01` 的 hub 设备证书。配置设备 TLS 后，hub 使用该证书从 `https://api.elsworne.example:8443/tickets.gpb` 同步，并验证 API 名称；未配置时继续使用 8080 上的 HTTP。hub 使用保存的 ETag 续传，检查 `Content-Range` 的起点是否等于部分文件长度，用 ETag 中的 SHA-256 摘要验证整个文件，最后才重命名安装。在场馆实验环境中运行 `sh lab/http-sync-cut.sh`、`sh lab/http-sync-verify.sh` 和 `sh lab/http-sync-chunked.sh`；断线及分块演练走 TLS。
 
+数据中心替身启动时使用实验签名密钥签署文本票单，并在两个端口的 `/season.txt` 提供下载，支持 `ETag` 和字节范围。票单包含 20000 张票，这是实验规模；格式和密钥 ID `season1` 与闸机使用的签名票单相同，前 100 张票与 hub 的实验票单逐行一致。只有 `dc` 和 `dc2` 挂载签名密钥，hub 和闸机均不会收到它。替身会记录票数、字节数和签名耗时。原有的 `/tickets.gpb` 二进制票单及 hub 对它的同步保持不变；hub 当前不使用 `/season.txt`。
+
 未配置设备 TLS 时，hub 的 C HTTP 服务在 8081 端口提供 `/status`、`/metrics` 和 `/tickets`。配置设备 TLS 后，8081 提供 `/status` 和 `/metrics`，但对 `GET /tickets` 返回 404；8444 端口通过 TLS 向持有场馆 CA 签发的闸机证书的客户端提供票单和其他接口。`GATEPOST_STATUS_HOSTS` 是允许的 Host 值列表，以逗号分隔；默认包含场馆名称和本机回环地址。`/tickets` 支持 `ETag`、`If-None-Match` 返回 304，以及单个开放式字节范围。闸机在启动时及此后每 20 秒获取票单，通过 `fsync` 和 `rename` 安装，并在重载时保留已用票状态。实验刚启动时，hub 可能还没开始应答，闸机第一轮取票会超时，记下 `event=ticket_fetch state=failed`；20 秒后的下一轮取票成功，记下 `state=recovered`。运行 `sh lab/http-status.sh` 检查请求校验。实验环境的闸机使用 `--hub 10.77.20.10:7000`，所以 `lab/compose.yaml` 在 hub 的 `GATEPOST_STATUS_HOSTS` 里，除默认名字外还加上 `10.77.20.10:8081`。实验环境启动后运行 `sh lab/http-sync-install.sh`：它从 gate1 通过 8444 上的 TLS 读取 hub 发出的 ETag，等待两台闸机都持有该 ETag，任何一台没有就以失败退出。
 
 闸机取票开始失败，或连续失败期间原因或阶段发生变化时记录 `ticket_fetch` 日志；成功获取票单后记录 `state=recovered`。值班时结合 `http` 和 `curl` 字段判断：

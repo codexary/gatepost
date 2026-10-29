@@ -309,7 +309,7 @@ services:
         iptables -A INPUT -p tcp --dport 8443 -s 10.77.30.2 -j ACCEPT;
         iptables -A INPUT -p tcp --dport 8443 -s 10.77.30.3 -j ACCEPT;
         iptables -A INPUT -p tcp --dport 8443 -j REJECT --reject-with tcp-reset;
-        exec python3 /stub/stub.py
+        exec python3 /stub/stub.py --season-key /keys/signing-secret.hex --season-count 20000
     healthcheck:
       test:
         - CMD-SHELL
@@ -326,7 +326,7 @@ services:
       timeout: 1s
       retries: 30
     working_dir: /data
-    volumes: ["./stub.py:/stub/stub.py:ro", "./keys/generated/tls/dc2:/etc/gatepost/tls:ro"]
+    volumes: ["./stub.py:/stub/stub.py:ro", "./keys/generated/tls/dc2:/etc/gatepost/tls:ro", "./keys/generated/signing-secret.hex:/keys/signing-secret.hex:ro"]
     networks:
       datacentre: {ipv4_address: 10.77.30.11}
   dc:
@@ -344,7 +344,7 @@ services:
         iptables -A INPUT -p tcp --dport 8443 -s 10.77.30.2 -j ACCEPT;
         iptables -A INPUT -p tcp --dport 8443 -s 10.77.30.3 -j ACCEPT;
         iptables -A INPUT -p tcp --dport 8443 -j REJECT --reject-with tcp-reset;
-        exec python3 /stub/stub.py
+        exec python3 /stub/stub.py --season-key /keys/signing-secret.hex --season-count 20000
     healthcheck:
       test:
         - CMD-SHELL
@@ -361,7 +361,7 @@ services:
       timeout: 1s
       retries: 30
     working_dir: /data
-    volumes: ["./stub.py:/stub/stub.py:ro", "./keys/generated/tls/dc:/etc/gatepost/tls:ro"]
+    volumes: ["./stub.py:/stub/stub.py:ro", "./keys/generated/tls/dc:/etc/gatepost/tls:ro", "./keys/generated/signing-secret.hex:/keys/signing-secret.hex:ro"]
     networks:
       datacentre: {ipv4_address: 10.77.30.10}
 networks:

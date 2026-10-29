@@ -6,13 +6,17 @@ from pathlib import Path
 import argparse
 import re
 import ssl
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 
 HUB_URI = 'urn:elsworne:gatepost:hub:hub01'
 DATA = b''
 ETAG = ''
+SEASON = None
+SEASON_ETAG = ''
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
@@ -23,36 +27,42 @@ class Handler(BaseHTTPRequestHandler):
             if ('URI', HUB_URI) not in names:
                 self.send_error(403)
                 return
-        if self.path not in ('/tickets.gpb', '/tickets-chunked.gpb'):
+        if self.path == '/season.txt' and SEASON is not None:
+            data, etag = SEASON, SEASON_ETAG
+            content_type = 'text/plain; charset=us-ascii'
+        elif self.path in ('/tickets.gpb', '/tickets-chunked.gpb'):
+            data, etag = DATA, ETAG
+            content_type = 'application/octet-stream'
+        else:
             self.send_error(404)
             return
-        if self.headers.get('If-None-Match') == ETAG:
+        if self.headers.get('If-None-Match') == etag:
             self.send_response(304)
-            self.send_header('ETag', ETAG)
+            self.send_header('ETag', etag)
             self.send_header('Content-Length', '0')
             self.end_headers()
             return
         start = 0
         range_header = self.headers.get('Range')
-        if range_header and self.headers.get('If-Range') in (None, ETAG):
+        if range_header and self.headers.get('If-Range') in (None, etag):
             match = re.fullmatch(r'bytes=(\d+)-', range_header)
             if not match:
                 self.send_error(400)
                 return
             start = int(match.group(1))
-            if start >= len(DATA):
+            if start >= len(data):
                 self.send_response(416)
-                self.send_header('Content-Range', f'bytes */{len(DATA)}')
+                self.send_header('Content-Range', f'bytes */{len(data)}')
                 self.send_header('Content-Length', '0')
                 self.end_headers()
                 return
-        body = memoryview(DATA)[start:]
+        body = memoryview(data)[start:]
         self.send_response(206 if start else 200)
-        self.send_header('Content-Type', 'application/octet-stream')
-        self.send_header('ETag', ETAG)
+        self.send_header('Content-Type', content_type)
+        self.send_header('ETag', etag)
         self.send_header('Accept-Ranges', 'bytes')
         if start:
-            self.send_header('Content-Range', f'bytes {start}-{len(DATA)-1}/{len(DATA)}')
+            self.send_header('Content-Range', f'bytes {start}-{len(data)-1}/{len(data)}')
         chunked = self.path == '/tickets-chunked.gpb'
         self.send_header('Transfer-Encoding' if chunked else 'Content-Length',
                          'chunked' if chunked else str(len(body)))
@@ -94,17 +104,52 @@ class TLSHTTPServer(ThreadingHTTPServer):
             peer.close()
 
 
+def sign_season(key, count, signer):
+    with tempfile.TemporaryDirectory() as directory:
+        csv = Path(directory) / 'tickets.csv'
+        signed = Path(directory) / 'tickets.txt'
+        with csv.open('w', encoding='ascii', newline='\n') as rows:
+            for number in range(count):
+                rows.write(f'event7,GP-{number:012d},seat-{number}\n')
+        started = time.monotonic_ns()
+        with signed.open('wb') as output:
+            subprocess.run([str(signer), 'sign', str(key), 'season1', str(csv)],
+                           stdout=output, stderr=subprocess.PIPE, check=True)
+        sign_ms = (time.monotonic_ns() - started) // 1_000_000
+        data = signed.read_bytes()
+        if len(data.splitlines()) != count or (count and not data.endswith(b'\n')):
+            raise ValueError(f'signer returned {len(data.splitlines())} lines; expected {count}')
+    return data, sign_ms
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--data', type=Path, default=Path('/src/lab/data/tickets.gpb'))
     parser.add_argument('--plain-port', type=int, default=8080)
     parser.add_argument('--tls-port', type=int, default=8443)
     parser.add_argument('--credentials-dir', type=Path, default=Path('/etc/gatepost/tls'))
+    parser.add_argument('--season-key', type=Path)
+    parser.add_argument('--season-count', type=int, default=20000)
+    parser.add_argument('--season-signer', type=Path,
+                        default=Path('/src/build/debug/ticket_sign'))
     args = parser.parse_args()
 
-    global DATA, ETAG
+    global DATA, ETAG, SEASON, SEASON_ETAG
     DATA = args.data.read_bytes()
     ETAG = '"' + sha256(DATA).hexdigest() + '"'
+    if args.season_key is not None:
+        if args.season_count < 0:
+            parser.error('--season-count must be non-negative')
+        try:
+            SEASON, sign_ms = sign_season(args.season_key, args.season_count,
+                                          args.season_signer)
+        except (OSError, subprocess.CalledProcessError, ValueError) as exc:
+            print(f'season signing failed: {exc}', file=sys.stderr)
+            return 1
+        SEASON_ETAG = '"' + sha256(SEASON).hexdigest() + '"'
+        print(f'time={time.time_ns() // 1000} level=INFO event=season '
+              f'state=published count={args.season_count} bytes={len(SEASON)} '
+              f'sign_ms={sign_ms}', file=sys.stderr, flush=True)
     credentials = args.credentials_dir
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_3
