@@ -201,6 +201,24 @@ add_test(NAME metrics_failure COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_metrics_failure.py $<TARGET_FILE:gate-hub-test>)
 add_test(NAME sync_metrics COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_sync_metrics.py $<TARGET_FILE:gate-hub-test>)
+add_test(NAME hub_season_reload COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/tests/test_hub_season_reload.py
+  $<TARGET_FILE:gate-hub-test> $<TARGET_FILE:ticket_sign>)
+# This commit records the failure; the next commit removes this property so the test must pass.
+set_tests_properties(hub_season_reload PROPERTIES TIMEOUT 90
+  PASS_REGULAR_EXPRESSION "result: season-only ticket still rejected 10 s after a successful sync [(]successes=[0-9]+[)]")
+add_test(NAME hub_served_list COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/tests/test_hub_served_list.py
+  $<TARGET_FILE:gate-hub-test> $<TARGET_FILE:ticket_sign>)
+# This commit records the failure; the next commit removes this property so the test must pass.
+set_tests_properties(hub_served_list PROPERTIES TIMEOUT 40
+  PASS_REGULAR_EXPRESSION "result: /tickets served the changed file while the hub decides with the list it loaded")
+add_test(NAME hub_tickets_send_change COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/tests/test_hub_tickets_send_change.py
+  $<TARGET_FILE:gate-hub-test> $<TARGET_FILE:ticket_sign>)
+# This commit records the failure; the next commit removes this property so the test must pass.
+set_tests_properties(hub_tickets_send_change PROPERTIES TIMEOUT 240
+  PASS_REGULAR_EXPRESSION "result: grown file: sent 1048576 bytes beyond Content-Length [0-9]+[\r\n]+result: shrunk file: sent [0-9]+ of [0-9]+ body bytes and counted the reply as 200")
 add_test(NAME monitoring_config COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_monitoring_config.py $<TARGET_FILE:gate-hub-test>)
 add_test(NAME hub_shutdown COMMAND ${Python3_EXECUTABLE}
@@ -261,5 +279,5 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 add_test(NAME status_deadline COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_status_deadline.py $<TARGET_FILE:gate-hub-test> $<TARGET_FILE:gate-hub>)
-set_tests_properties(gated_tls hub_tls device_tls second_hello tls_failure_reasons ticket_fetch_progress http_distribution ticket_reply_count offline_reports protocol_compat gate_list_version status_deadline sync_metrics monitoring_config dc_alerts
+set_tests_properties(gated_tls hub_tls device_tls second_hello tls_failure_reasons ticket_fetch_progress http_distribution ticket_reply_count offline_reports protocol_compat gate_list_version status_deadline sync_metrics hub_season_reload hub_served_list hub_tickets_send_change monitoring_config dc_alerts
   PROPERTIES RESOURCE_LOCK status_ports)
