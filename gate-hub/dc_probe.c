@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "../libgate/log.h"
+#include "alert.h"
 #include "dc_dns.h"
 #include "sync.h"
 #include <arpa/inet.h>
@@ -166,8 +167,8 @@ static void log_dns_event(dc_dns_event event, size_t count) {
     }
 }
 
-static void *probe(void *unused) {
-    (void)unused;
+static void *probe(void *context) {
+    gate_watch *watch = context;
     struct sockaddr_in *addresses = NULL;
     size_t count = 0;
     time_t resolved_at = 0;
@@ -196,6 +197,8 @@ static void *probe(void *unused) {
                 addresses = NULL;
                 count = 0;
                 refresh = true;
+                if (watch)
+                    (void)gate_watch_dc(watch, 0);
                 sleep(3);
                 continue;
             }
@@ -222,6 +225,8 @@ static void *probe(void *unused) {
             gate_log("WARN", "dc_link", "state=failed");
         connection_known = true;
         was_connected = connected;
+        if (watch)
+            (void)gate_watch_dc(watch, connected);
         if (!connected)
             refresh = true;
         sleep(3);
@@ -230,7 +235,7 @@ static void *probe(void *unused) {
     return NULL;
 }
 
-int dc_probe_start(void) {
+int dc_probe_start(gate_watch *watch) {
     pthread_condattr_t attr;
     int rc = pthread_condattr_init(&attr);
     if (rc == 0) {
@@ -244,7 +249,7 @@ int dc_probe_start(void) {
         return -1;
     }
     pthread_t thread;
-    rc = pthread_create(&thread, NULL, probe, NULL);
+    rc = pthread_create(&thread, NULL, probe, watch);
     if (rc) {
         errno = rc;
         return -1;

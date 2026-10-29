@@ -74,6 +74,7 @@ services:
       - GATEPOST_LISTEN_ALL=1
       - GATEPOST_DC_PROBE=1
       - GATEPOST_ALERTS=1
+      - GATEPOST_UPLINK_HEARTBEAT=/tmp/gatepost-uplink.heartbeat
       - GATEPOST_STATUS=1
       - GATEPOST_STATUS_BIND=10.77.20.10
       - GATEPOST_STATUS_HOSTS=hub.venue.lan,hub.venue.lan:8081,10.77.20.10:8081,127.0.0.1:8081,localhost:8081

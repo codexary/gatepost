@@ -79,23 +79,31 @@ static int load_config(gate_watch *watch, const char *path) {
         *equal++ = '\0';
         char *dest = NULL;
         size_t size = 0;
-#define FIELD(key, member)                                                                         \
-    if (!strcmp(line, key)) {                                                                      \
-        dest = watch->member;                                                                      \
-        size = sizeof watch->member;                                                               \
-    }
-        FIELD("smtp_url", smtp_url)
-        else FIELD("smtp_ca", smtp_ca) else FIELD("smtp_from", smtp_from) else FIELD(
-            "smtp_to",
-            smtp_to) else FIELD("smtp_user",
-                                smtp_user) else FIELD("state_file",
-                                                      state_file) else if (!strcmp(line,
-                                                                                   "smtp_password_"
-                                                                                   "file")) {
+        if (!strcmp(line, "smtp_url")) {
+            dest = watch->smtp_url;
+            size = sizeof watch->smtp_url;
+        } else if (!strcmp(line, "smtp_ca")) {
+            dest = watch->smtp_ca;
+            size = sizeof watch->smtp_ca;
+        } else if (!strcmp(line, "smtp_from")) {
+            dest = watch->smtp_from;
+            size = sizeof watch->smtp_from;
+        } else if (!strcmp(line, "smtp_to")) {
+            dest = watch->smtp_to;
+            size = sizeof watch->smtp_to;
+        } else if (!strcmp(line, "smtp_user")) {
+            dest = watch->smtp_user;
+            size = sizeof watch->smtp_user;
+        } else if (!strcmp(line, "state_file")) {
+            dest = watch->state_file;
+            size = sizeof watch->state_file;
+        } else if (!strcmp(line, "uplink_heartbeat_file")) {
+            dest = watch->uplink_heartbeat_file;
+            size = sizeof watch->uplink_heartbeat_file;
+        } else if (!strcmp(line, "smtp_password_file")) {
             dest = secret_path;
             size = sizeof secret_path;
-        }
-        else if (!strcmp(line, "alert_after_seconds")) {
+        } else if (!strcmp(line, "alert_after_seconds")) {
             char *end = NULL;
             long value = strtol(equal, &end, 10);
             if (!end || *end || value < 1 || value > 3600)
@@ -103,12 +111,10 @@ static int load_config(gate_watch *watch, const char *path) {
             else
                 watch->alert_after_seconds = (int)value;
             continue;
-        }
-        else {
+        } else {
             failed = 1;
             break;
         }
-#undef FIELD
         if (copy_value(dest, size, equal) != 0) {
             failed = 1;
             break;
@@ -136,6 +142,11 @@ static int save_state(gate_watch *watch) {
         return -1;
     }
     int failed = 0;
+    gate_alert_entry *extra[] = {&watch->data_centre, &watch->uplink_watcher};
+    for (size_t i = 0; i < 2; ++i)
+        if (fprintf(file, "%s %lld %lld %d\n", extra[i]->id, (long long)extra[i]->seen,
+                    (long long)extra[i]->incident, extra[i]->sent) < 0)
+            failed = 1;
     for (size_t i = 0; i < watch->count; ++i) {
         gate_alert_entry *gate = &watch->gates[i];
         if (fprintf(file, "%s %lld %lld %d\n", gate->id, (long long)gate->seen,
@@ -162,11 +173,18 @@ static int load_state(gate_watch *watch) {
     long long seen, incident;
     int sent;
     while (fscanf(file, "%31s %lld %lld %d", id, &seen, &incident, &sent) == 4) {
-        if (watch->count == GATE_WATCH_LIMIT || !valid_id(id) || (sent != 0 && sent != 1)) {
+        gate_alert_entry *special = NULL;
+        if (!strcmp(id, ":data-centre"))
+            special = &watch->data_centre;
+        else if (!strcmp(id, ":uplink-watcher"))
+            special = &watch->uplink_watcher;
+        if ((sent != 0 && sent != 1) ||
+            (!special && (watch->count == GATE_WATCH_LIMIT || !valid_id(id))) ||
+            (special && special->id[0])) {
             (void)fclose(file);
             return -1;
         }
-        gate_alert_entry *gate = &watch->gates[watch->count++];
+        gate_alert_entry *gate = special ? special : &watch->gates[watch->count++];
         memcpy(gate->id, id, strlen(id) + 1);
         gate->seen = (time_t)seen;
         gate->incident = (time_t)incident;
@@ -177,23 +195,19 @@ static int load_state(gate_watch *watch) {
         failed = 1;
     return failed ? -1 : 0;
 }
-static int send_alert(gate_watch *watch, const gate_alert_entry *gate, time_t now) {
-    char date[80], message_id[160], message[1024];
+static int send_alert(gate_watch *watch, const char *subject, const char *body,
+                      const char *message_id, time_t now) {
+    char date[80], message[1024];
     struct tm utc;
     if (!gmtime_r(&now, &utc) || !strftime(date, sizeof date, "%a, %d %b %Y %H:%M:%S +0000", &utc))
         return -1;
-    int n = snprintf(message_id, sizeof message_id, "<gate-%s-%lld@hub.venue.lan>", gate->id,
-                     (long long)gate->incident);
-    if (n < 0 || (size_t)n >= sizeof message_id)
-        return -1;
-    n = snprintf(message, sizeof message,
-                 "From: <%s>\r\nTo: <%s>\r\nDate: %s\r\nMessage-ID: %s\r\n"
-                 "Subject: Gate %s offline\r\nMIME-Version: 1.0\r\n"
-                 "Content-Type: text/plain; charset=UTF-8\r\n"
-                 "Content-Transfer-Encoding: 8bit\r\n\r\n"
-                 "Gate %s has stopped reporting for at least %d seconds.\r\n",
-                 watch->smtp_from, watch->smtp_to, date, message_id, gate->id, gate->id,
-                 watch->alert_after_seconds);
+    int n = snprintf(message, sizeof message,
+                     "From: <%s>\r\nTo: <%s>\r\nDate: %s\r\nMessage-ID: %s\r\n"
+                     "Subject: %s\r\nMIME-Version: 1.0\r\n"
+                     "Content-Type: text/plain; charset=UTF-8\r\n"
+                     "Content-Transfer-Encoding: 8bit\r\n\r\n"
+                     "%s\r\n",
+                     watch->smtp_from, watch->smtp_to, date, message_id, subject, body);
     if (n < 0 || (size_t)n >= sizeof message)
         return -1;
     CURL *curl = curl_easy_init();
@@ -223,6 +237,102 @@ static int send_alert(gate_watch *watch, const gate_alert_entry *gate, time_t no
     curl_easy_cleanup(curl);
     return result == CURLE_OK ? 0 : -1;
 }
+static void state_result(gate_watch *watch, int result) {
+    if (result != 0 && !watch->state_failed)
+        gate_log("ERROR", "mail_state", "state=failed");
+    if (result == 0 && watch->state_failed)
+        gate_log("INFO", "mail_state", "state=recovered");
+    watch->state_failed = result != 0;
+}
+
+/* A shell cannot read a portable monotonic clock. Both processes share this wall clock. */
+static void check_uplink(gate_watch *watch, time_t now) {
+    if (!watch->uplink_heartbeat_file[0])
+        return;
+    struct stat heartbeat;
+    time_t latest = watch->started;
+    if (stat(watch->uplink_heartbeat_file, &heartbeat) == 0 && heartbeat.st_mtime > latest)
+        latest = heartbeat.st_mtime;
+    gate_alert_entry *entry = &watch->uplink_watcher;
+    if (now - latest < watch->alert_after_seconds) {
+        /* A restart's grace alone is not recovery from a persisted incident. */
+        if (latest > watch->started && (entry->seen || entry->incident || entry->sent)) {
+            entry->seen = entry->incident = 0;
+            entry->sent = entry->smtp_failed = 0;
+            state_result(watch, save_state(watch));
+        }
+    } else if (!entry->seen) {
+        entry->seen = latest;
+        state_result(watch, save_state(watch));
+    }
+}
+
+static int submit_entry(gate_watch *watch, gate_alert_entry *entry, int kind, time_t now) {
+    if ((kind && !entry->seen) || now - entry->seen < watch->alert_after_seconds || entry->sent ||
+        entry->sending)
+        return 0;
+    if (!entry->incident) {
+        entry->incident = now;
+        if (save_state(watch) != 0) {
+            state_result(watch, -1);
+            entry->incident = 0;
+            return 0;
+        }
+        state_result(watch, 0);
+    }
+    char subject[128], body[256], message_id[160];
+    if (kind == 0) {
+        (void)snprintf(subject, sizeof subject, "Gate %s offline", entry->id);
+        (void)snprintf(body, sizeof body, "Gate %s has stopped reporting for at least %d seconds.",
+                       entry->id, watch->alert_after_seconds);
+        (void)snprintf(message_id, sizeof message_id, "<gate-%s-%lld@hub.venue.lan>", entry->id,
+                       (long long)entry->incident);
+    } else {
+        const char *name = kind == 1 ? "data-centre" : "uplink-watcher";
+        (void)snprintf(subject, sizeof subject, "%s",
+                       kind == 1 ? "Data centre unreachable" : "Uplink watcher stopped");
+        (void)snprintf(body, sizeof body,
+                       kind == 1 ? "The hub has not reached the data centre for at least %d "
+                                   "seconds."
+                                 : "The uplink watcher has not reported for at least %d seconds.",
+                       watch->alert_after_seconds);
+        (void)snprintf(message_id, sizeof message_id, "<%s-%lld@hub.venue.lan>", name,
+                       (long long)entry->incident);
+    }
+    gate_alert_entry snapshot = *entry;
+    entry->sending = 1;
+    (void)pthread_mutex_unlock(&watch->lock);
+    int submitted = send_alert(watch, subject, body, message_id, now) == 0;
+    if (pthread_mutex_lock(&watch->lock) != 0)
+        return -1;
+    const char *label = kind == 1 ? "data_centre" : "uplink_watcher";
+    if (entry->incident == snapshot.incident && !submitted && !entry->smtp_failed) {
+        if (kind == 0)
+            gate_log("ERROR", "mail_alert", "gate=%s state=failed reason=submit", entry->id);
+        else
+            gate_log("ERROR", "mail_alert", "alert=%s state=failed reason=submit", label);
+        entry->smtp_failed = 1;
+    }
+    if (entry->incident == snapshot.incident && submitted) {
+        entry->smtp_failed = 0;
+        entry->sent = 1;
+        if (save_state(watch) != 0) {
+            state_result(watch, -1);
+            entry->sent = 0;
+        } else {
+            if (kind == 0)
+                gate_log("INFO", "mail_alert", "gate=%s state=sent incident=%lld", entry->id,
+                         (long long)entry->incident);
+            else
+                gate_log("INFO", "mail_alert", "alert=%s state=sent incident=%lld", label,
+                         (long long)entry->incident);
+            state_result(watch, 0);
+        }
+    }
+    entry->sending = 0;
+    return 0;
+}
+
 static void *watch_loop(void *context) {
     gate_watch *watch = context;
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
@@ -234,51 +344,15 @@ static void *watch_loop(void *context) {
         time_t now = time(NULL);
         if (now == (time_t)-1 || pthread_mutex_lock(&watch->lock) != 0)
             continue;
-        for (size_t i = 0; i < watch->count; ++i) {
-            gate_alert_entry *gate = &watch->gates[i];
-            if (now - gate->seen < watch->alert_after_seconds || gate->sent || gate->sending)
-                continue;
-            if (!gate->incident) {
-                gate->incident = now;
-                if (save_state(watch) != 0) {
-                    if (!watch->state_failed)
-                        gate_log("ERROR", "mail_state", "state=failed");
-                    watch->state_failed = 1;
-                    gate->incident = 0;
-                    continue;
-                }
-                if (watch->state_failed)
-                    gate_log("INFO", "mail_state", "state=recovered");
-                watch->state_failed = 0;
-            }
-            gate_alert_entry snapshot = *gate;
-            gate->sending = 1;
-            (void)pthread_mutex_unlock(&watch->lock);
-            int submitted = send_alert(watch, &snapshot, now) == 0;
-            if (pthread_mutex_lock(&watch->lock) != 0)
+        check_uplink(watch, now);
+        for (size_t i = 0; i < watch->count; ++i)
+            if (submit_entry(watch, &watch->gates[i], 0, now) != 0)
                 return NULL;
-            if (gate->incident == snapshot.incident && !submitted && !gate->smtp_failed) {
-                gate_log("ERROR", "mail_alert", "gate=%s state=failed reason=submit", gate->id);
-                gate->smtp_failed = 1;
-            }
-            if (gate->incident == snapshot.incident && submitted) {
-                gate->smtp_failed = 0;
-                gate->sent = 1;
-                if (save_state(watch) != 0) {
-                    if (!watch->state_failed)
-                        gate_log("ERROR", "mail_state", "state=failed");
-                    watch->state_failed = 1;
-                    gate->sent = 0;
-                } else {
-                    gate_log("INFO", "mail_alert", "gate=%s state=sent incident=%lld", gate->id,
-                             (long long)gate->incident);
-                    if (watch->state_failed)
-                        gate_log("INFO", "mail_state", "state=recovered");
-                    watch->state_failed = 0;
-                }
-            }
-            gate->sending = 0;
-        }
+        if (watch->dc_known && submit_entry(watch, &watch->data_centre, 1, now) != 0)
+            return NULL;
+        if (watch->uplink_heartbeat_file[0] &&
+            submit_entry(watch, &watch->uplink_watcher, 2, now) != 0)
+            return NULL;
         (void)pthread_mutex_unlock(&watch->lock);
     }
 }
@@ -289,6 +363,13 @@ int gate_watch_start(gate_watch *watch, const char *config_path) {
     if (load_config(watch, config_path ? config_path : "/etc/gatepost/hub.conf") != 0 ||
         load_state(watch) != 0)
         return -1;
+    if (!watch->data_centre.id[0])
+        memcpy(watch->data_centre.id, ":data-centre", sizeof ":data-centre");
+    if (!watch->uplink_watcher.id[0])
+        memcpy(watch->uplink_watcher.id, ":uplink-watcher", sizeof ":uplink-watcher");
+    watch->started = time(NULL);
+    if (watch->uplink_heartbeat_file[0] && !watch->uplink_watcher.sent)
+        watch->uplink_watcher.seen = watch->started;
     pthread_t thread;
     int rc = pthread_create(&thread, NULL, watch_loop, watch);
     if (rc) {
@@ -324,11 +405,28 @@ int gate_watch_seen(gate_watch *watch, const char *gate_id) {
     gate->sent = 0;
     gate->smtp_failed = 0;
     int result = save_state(watch);
-    if (result != 0 && !watch->state_failed)
-        gate_log("ERROR", "mail_state", "state=failed");
-    if (result == 0 && watch->state_failed)
-        gate_log("INFO", "mail_state", "state=recovered");
-    watch->state_failed = result != 0;
+    state_result(watch, result);
+    (void)pthread_mutex_unlock(&watch->lock);
+    return result;
+}
+int gate_watch_dc(gate_watch *watch, int connected) {
+    if (pthread_mutex_lock(&watch->lock) != 0)
+        return -1;
+    gate_alert_entry *entry = &watch->data_centre;
+    int first = !watch->dc_known;
+    watch->dc_known = 1;
+    int changed = 0;
+    if (connected) {
+        changed = entry->seen || entry->incident || entry->sent;
+        entry->seen = entry->incident = 0;
+        entry->sent = entry->smtp_failed = 0;
+    } else if (!entry->seen || (first && !entry->sent)) {
+        entry->seen = time(NULL);
+        changed = 1;
+    }
+    int result = changed ? save_state(watch) : 0;
+    if (changed)
+        state_result(watch, result);
     (void)pthread_mutex_unlock(&watch->lock);
     return result;
 }

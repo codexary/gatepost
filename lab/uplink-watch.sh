@@ -93,7 +93,15 @@ fi
 thresholds="failures_to_switch=$failures_to_switch successes_to_return=$successes_to_return"
 printf 'time=%s level=INFO event=uplink state=fibre %s interval_ms=%s\n' \
   "$(date +%s%6N)" "$thresholds" "$interval_ms" >&2
+heartbeat() {
+  [ "${GATEPOST_UPLINK_HEARTBEAT+x}" = x ] || return 0
+  stage=heartbeat_failed
+  # A shell has no portable monotonic clock; the hub shares this wall clock.
+  : > "$GATEPOST_UPLINK_HEARTBEAT"
+}
+heartbeat
 while :; do
+  heartbeat
   if [ "$interval_ms" -gt 0 ]; then
     stage=clock_failed
     started_ms=$(date +%s%3N)

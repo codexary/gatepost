@@ -836,7 +836,7 @@ static void *pool_worker(void *argument) {
     return NULL;
 }
 
-int dc_probe_start(void);
+int dc_probe_start(gate_watch *watch);
 int status_start(const char *path, SSL_CTX *context);
 int hub_sync_start(void);
 void status_set_duplicates(unsigned count);
@@ -905,7 +905,8 @@ int main(int argc, char **argv) {
         gate_log_errno("hub_sync_start");
         goto finish;
     }
-    if (getenv("GATEPOST_DC_PROBE") && dc_probe_start() != 0) {
+    if (getenv("GATEPOST_DC_PROBE") &&
+        dc_probe_start(getenv("GATEPOST_ALERTS") ? &owner.watch : NULL) != 0) {
         gate_log_errno("dc_probe_start");
         goto finish;
     }
