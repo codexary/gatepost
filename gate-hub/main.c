@@ -666,6 +666,13 @@ static void serve_binary(hub *owner, int fd, SSL *tls, const char *peer_gate,
                     reply_text(&reply, GATE_ERROR, "report rejected");
                 } else {
                     if (recorded == 1) {
+                        if (pthread_mutex_lock(&owner->metrics.store_lock) != 0)
+                            break;
+                        gate_ticket *found = gate_store_find(&owner->store, barcode);
+                        if (found)
+                            (void)admission_scan(&owner->entries[found - owner->store.items]);
+                        if (pthread_mutex_unlock(&owner->metrics.store_lock) != 0)
+                            break;
                         extern void status_set_duplicates(unsigned count);
                         status_set_duplicates(reports_duplicate_count(&owner->reports));
                         (void)metrics_record(&owner->metrics, NULL);

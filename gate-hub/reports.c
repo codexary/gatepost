@@ -68,10 +68,12 @@ static int add_entry(report_store *reports, const char *id, const char *gate_id,
     snprintf(entry->id, sizeof entry->id, "%s", id);
     snprintf(entry->gate_id, sizeof entry->gate_id, "%s", gate_id);
     snprintf(entry->barcode, sizeof entry->barcode, "%s", barcode);
+    return 0;
+}
+static void mark_used(report_store *reports, const char *barcode) {
     gate_ticket *ticket = gate_store_find(reports->tickets, barcode);
     if (ticket)
         (void)admission_scan(&reports->admissions[ticket - reports->tickets->items]);
-    return 0;
 }
 static int write_all(int fd, const char *line, size_t length) {
     while (length) {
@@ -110,6 +112,7 @@ int reports_init(report_store *reports, const char *path, gate_store *tickets,
             result = -1;
             break;
         }
+        mark_used(reports, barcode);
     }
     if (ferror(file))
         result = -1;

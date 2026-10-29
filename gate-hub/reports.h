@@ -41,6 +41,7 @@ hub_refusal reports_verify_mac(const char *directory, const char *id, const char
 int reports_init(report_store *reports, const char *path, gate_store *tickets,
                  admission *admissions);
 /* 1 new, 0 already recorded, -1 storage failure, -2 ID collision. */
+/* The caller marks a newly reported ticket under the hub's store lock. */
 int reports_record(report_store *reports, const char *id, const char *gate_id, const char *barcode);
 unsigned reports_duplicate_count(report_store *reports);
 void reports_free(report_store *reports);

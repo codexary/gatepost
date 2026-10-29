@@ -13,3 +13,8 @@ of these locks.
 A lookup or scan first acquires `store_lock`; a scan may then
 acquire a per-ticket admission mutex. No path acquires `store_lock` while
 holding a ticket mutex.
+
+The report store holds its own `lock` across journal writes and never holds it
+with `store_lock`. After `reports_record` returns for a new report, the hub
+marks its ticket under `store_lock`, then the ticket's admission lock, as a
+scan does. Startup journal loading marks tickets before any listener starts.
