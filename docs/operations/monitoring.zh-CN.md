@@ -22,7 +22,7 @@ docker compose -f lab/compose.yaml -f lab/monitoring.yaml rm -sfv prometheus gra
 | 分组 | 面板 | 值班时怎么读 |
 | --- | --- | --- |
 | Traffic | Scans per second by gate and result | 按闸机比较放行、重复票拒绝、未知票拒绝和错误的每秒次数。 |
-| Errors | Ticket HTTP errors | 按状态显示 `/tickets` 除 200、206、304 外的响应。`incomplete` 表示 hub 没能把响应全部交给内核；响应一旦全部交给内核，即使闸机最终没有收到，也计为 200 或 206。`404` 持续增长，说明有闸机向启用 TLS 的 hub 的 8081 端口取票。 |
+| Errors | Ticket HTTP errors | 按状态显示 `/tickets` 除 200、206、304 外的响应。`incomplete` 表示 hub 没能把响应全部交给内核；响应一旦全部交给内核，即使闸机最终没有收到，也计为 200 或 206，见 [ADR 0020](../adr/0020-keep-path-mtu-feedback-and-check-each-gate-list.zh-CN.md) 的第 1 条限制。`404` 持续增长，说明有闸机向启用 TLS 的 hub 的 8081 端口取票。 |
 | Errors | TLS handshake failures | 根据监听端口和原因，区分闸机 RPC 与状态服务的握手失败。 |
 | Errors | Rejections by result | 按闸机比较 `reject_used` 和 `reject_unknown`。 |
 | Errors | Data-centre sync runs | 比较最近一分钟成功和失败的数据中心同步次数。 |

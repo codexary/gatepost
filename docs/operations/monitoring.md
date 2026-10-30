@@ -22,7 +22,7 @@ The **Venue entrance** dashboard reads the hub's staff-side `/metrics` route. Pr
 | Row | Panel | On-call reading |
 | --- | --- | --- |
 | Traffic | Scans per second by gate and result | Compare accept, used-ticket rejection, unknown-ticket rejection and error rates by gate. |
-| Errors | Ticket HTTP errors | `/tickets` replies other than 200, 206 or 304, grouped by status. `incomplete` means the hub could not hand the whole reply to the kernel; a reply the kernel accepted in full counts as 200 or 206 even if the gate never received it. A rising `404` means a gate is fetching from 8081 on a TLS hub. |
+| Errors | Ticket HTTP errors | `/tickets` replies other than 200, 206 or 304, grouped by status. `incomplete` means the hub could not hand the whole reply to the kernel; a reply the kernel accepted in full counts as 200 or 206 even if the gate never received it; see [ADR 0020](../adr/0020-keep-path-mtu-feedback-and-check-each-gate-list.md), limit 1. A rising `404` means a gate is fetching from 8081 on a TLS hub. |
 | Errors | TLS handshake failures | Check the listener and reason to distinguish gate RPC from the status listener. |
 | Errors | Rejections by result | Compare `reject_used` and `reject_unknown` by gate. |
 | Errors | Data-centre sync runs | Compare successful and failed synchronization runs in the last minute. |
