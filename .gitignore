@@ -3,5 +3,6 @@ core*
 *.dSYM/
 __pycache__/
 lab/runtime/
+lab/dc-runtime/
 lab/data/*.gpb
 lab/keys/generated/

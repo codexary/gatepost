@@ -10,12 +10,11 @@ completed=0
 cut=0
 changed=0
 journal_changed=0
-hub_backup=
+backup=
 gate_backup=
 tag=ticket-trust-$$
-tickets=/tickets/tickets.txt
 local_tickets=/var/lib/gatepost/tickets.txt
-source_tickets=lab/keys/generated/tickets.txt
+. lab/season-extra.sh
 
 run() {
   service=$1
@@ -23,7 +22,7 @@ run() {
   $compose exec -T "$service" env LC_ALL=C "$@"
 }
 
-# The router keeps running while the hub restarts; all log clocks use epoch time.
+# The router keeps running during publication; all log clocks use epoch time.
 now_ms() {
   ns=$(run router date +%s%N) || return 1
   printf '%s\n' "$((ns / 1000000))"
@@ -134,29 +133,6 @@ except OSError:
   done
 }
 
-restart_hub() {
-  read_logs hub || return 1
-  hub_first=$(line_count) || return 1
-  hub_now=$(now_ms) || return 1
-  hub_deadline=$((hub_now + 60000))
-  $compose restart hub || return 1
-  while :; do
-    read_logs hub || return 1
-    hub_now=$(now_ms) || return 1
-    if printf '%s\n' "$logs" | awk -v first="$hub_first" '
-        NR > first && /^listening=0.0.0.0:7000 / { found = 1 }
-        END { exit !found }'; then
-      evidence hub "$hub_first"
-      [ "$hub_now" -le "$hub_deadline" ] || return 1
-      return 0
-    fi
-    if [ "$hub_now" -ge "$hub_deadline" ]; then
-      evidence hub "$hub_first"
-      return 1
-    fi
-  done
-}
-
 remove_cut() {
   if [ "$cut" -eq 0 ]; then return 0; fi
   run router sh -s -- "$tag" <<'SH'
@@ -190,9 +166,8 @@ SH
 
 restore_tickets() {
   if [ "$changed" -eq 0 ]; then return 0; fi
-  # Keep the inode: the hub has this file bind-mounted read-only.
-  cat "$hub_backup/tickets.txt" > "$source_tickets" || return 1
-  cmp "$hub_backup/tickets.txt" "$source_tickets"
+  season_extra_replace "$backup/season-extra.txt" || return 1
+  cmp "$backup/season-extra.txt" "$season_extra"
 }
 
 cleanup() {
@@ -215,14 +190,15 @@ cleanup() {
     failed=$((failed + 1))
     restored=0
   fi
+  if [ "$changed" -eq 1 ]; then cleanup_hub_first=$(season_hub_lines); fi
   if ! restore_tickets; then
-    printf 'cleanup hub ticket file: FAIL\n' >&2
+    printf 'cleanup data centre extra tickets: FAIL\n' >&2
     failed=$((failed + 1))
     restored=0
   fi
   if [ "$changed" -eq 1 ]; then
-    if ! restart_hub; then
-      printf 'cleanup hub restart: FAIL\n' >&2
+    if ! season_wait_hub "$cleanup_hub_first" "$original_count" "$original_hash" "$(( $(date +%s) + 90 ))"; then
+      printf 'cleanup hub original list: FAIL\n' >&2
       failed=$((failed + 1))
       restored=0
     fi
@@ -256,10 +232,10 @@ cleanup() {
       restored=0
     fi
   fi
-  # Keep backups available if recovery failed; never discard the only original.
+  # Keep backups available if recovery failed.
   if [ "$restored" -eq 1 ]; then
-    if [ -n "$hub_backup" ] && ! rm -r "$hub_backup"; then
-      printf 'cleanup hub backup: FAIL\n' >&2
+    if [ -n "$backup" ] && ! rm -r "$backup"; then
+      printf 'cleanup backup: FAIL\n' >&2
       failed=$((failed + 1))
     fi
     if [ -n "$gate_backup" ] && ! run gate1 rm -r "$gate_backup"; then
@@ -349,9 +325,12 @@ printf 'kernel='
 run router uname -srm
 started=$(now_ms)
 ready_deadline=$((started + 90000))
-original_hash=$(run hub sha256sum "$tickets")
+backup=$(mktemp -d lab/keys/generated/.ticket-trust.XXXXXX)
+cp -p "$season_extra" "$backup/season-extra.txt"
+season_served_file "$backup/original.txt"
+original_hash=$(sha256sum "$backup/original.txt")
 original_hash=${original_hash%% *}
-original_count=$(run hub awk 'END { print NR }' "$tickets")
+original_count=$(wc -l < "$backup/original.txt" | tr -d ' ')
 for gate in gate1 gate2; do
   # Startup can install the list before the main loop and emit no reload event.
   wait_gate "$gate" "$original_hash" "$original_count" 0 "$ready_deadline" 0
@@ -365,10 +344,6 @@ done
 printf 'readiness: ok\n'
 
 stage='add tickets the data centre did not issue'
-hub_backup=$(mktemp -d lab/keys/generated/.ticket-trust.XXXXXX)
-cp -p "$source_tickets" "$hub_backup/tickets.txt"
-run hub cat "$tickets" > "$hub_backup/mounted.txt"
-cmp "$hub_backup/tickets.txt" "$hub_backup/mounted.txt"
 gate_backup=$(run gate1 mktemp -d /tmp/ticket-trust.XXXXXX)
 run gate1 sh -s -- "$gate_backup" <<'SH'
 set -eu
@@ -378,19 +353,14 @@ else
   touch "$1/absent"
 fi
 SH
-control=$(run hub sh -s -- "$tickets" <<'SH'
-set -eu
-reports=/var/lib/gatepost/reports.log
-if [ ! -f "$reports" ]; then reports=/dev/null; fi
-awk '
+run hub sh -c 'test ! -f /var/lib/gatepost/reports.log || cat /var/lib/gatepost/reports.log' > "$backup/reports.log"
+control=$(awk '
   FILENAME == ARGV[1] { used[$3] = 1; next }
   /^GP1\|season1\|event7\|/ && !($0 in used) { print; exit }
-' "$reports" "$1"
-SH
-)
+' "$backup/reports.log" "$backup/original.txt")
 [ -n "$control" ]
 # Rejected barcodes never enter used state, so each entry is scanned in both conditions.
-unsigned_ticket=$(run hub awk '
+unsigned_ticket=$(awk '
   { present[$0] = 1 }
   END {
     for (n = 999999999999; n >= 999999000000 && !found; n--) {
@@ -398,7 +368,7 @@ unsigned_ticket=$(run hub awk '
       if (!(ticket in present)) { print ticket; found++ }
     }
     if (!found) exit 1
-  }' "$tickets")
+  }' "$backup/original.txt")
 # Alter one character of the signed seat field, keeping its signature unchanged.
 changed_ticket=$(printf '%s\n' "$control" | awk -F'|' 'BEGIN { OFS = "|" }
   { $5 = (substr($5, 1, 1) == "x" ? "y" : "x") substr($5, 2); print }')
@@ -413,7 +383,7 @@ foreign_ticket=$(printf '%s\n' "$control" | awk -F'|' '{ print "event8," $4 "," 
       exec /src/build/debug/ticket_sign sign /signing-secret.hex season1 /tmp/event8.csv')
 test -n "$foreign_ticket"
 for ticket in "$unsigned_ticket" "$changed_ticket" "$foreign_ticket"; do
-  run hub sh -s -- "$tickets" "$ticket" <<'SH'
+  sh -s -- "$backup/original.txt" "$ticket" <<'SH'
 set -eu
 status=0
 grep -Fxq "$2" "$1" || status=$?
@@ -422,13 +392,16 @@ SH
 done
 read_logs gate1
 install_first=$(line_count)
+hub_first=$(season_hub_lines)
 changed=1
-# Append through the host path; the hub's mount remains read-only and keeps this inode.
-printf '%s\n%s\n%s\n' "$unsigned_ticket" "$changed_ticket" "$foreign_ticket" >> "$source_tickets"
-new_hash=$(run hub sha256sum "$tickets")
+# The data centre publishing a bad line is what this drill acts out. The hub serves it
+# without checking signatures (ADR 0018, limit 1); each gate verifies and rejects it.
+printf '%s\n%s\n%s\n' "$unsigned_ticket" "$changed_ticket" "$foreign_ticket" > "$backup/new.txt"
+season_extra_append "$backup/new.txt"
+cat "$backup/original.txt" "$backup/new.txt" > "$backup/expected.txt"
+new_hash=$(sha256sum "$backup/expected.txt")
 new_hash=${new_hash%% *}
-# The admission store is loaded only at startup; /tickets reads the file on each GET.
-restart_hub
+season_wait_hub "$hub_first" "$((original_count + 3))" "$new_hash" "$(( $(date +%s) + 90 ))"
 stage='gate1 installs the changed list'
 install_deadline=$(($(now_ms) + 60000))
 wait_gate gate1 "$new_hash" "$((original_count + 3))" "$install_first" "$install_deadline"

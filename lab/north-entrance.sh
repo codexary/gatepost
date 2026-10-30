@@ -13,7 +13,7 @@ case ${MTU:-1400} in
 esac
 
 compose='docker compose -f lab/compose.yaml'
-tickets=lab/keys/generated/tickets.txt
+. lab/season-extra.sh
 backup=
 changed=0
 mtu_changed=0
@@ -41,14 +41,7 @@ hub_saw_gate() {
   logs hub | awk -v first="$2" -v gate="event=connection_close gate=$1 " 'NR > first && index($0, gate) { found=1 } END { exit !found }'
 }
 list_hash() { run "$1" sha256sum /var/lib/gatepost/tickets.txt | awk '{ print $1 }'; }
-wait_hub() {
-  hub_deadline=$(( $(now) + 60 ))
-  until run hub curl -fsS --max-time 2 -H 'Host: hub.venue.lan' \
-      http://10.77.20.10:8081/status >/dev/null 2>&1; do
-    [ "$(now)" -lt "$hub_deadline" ] || return 1
-    sleep 1
-  done
-}
+gate_etag() { run "$1" cat /var/lib/gatepost/tickets.txt.etag 2>/dev/null || :; }
 scan() {
   gate=$1; barcode=$2; id=$3
   first=$(lines "$gate")
@@ -113,30 +106,38 @@ cleanup() {
   if [ -n "$backup" ]; then
     if ! restore_journal; then printf 'cleanup: north1 offline journal FAIL\n' >&2; bad=1; fi
     if [ "$changed" -eq 1 ]; then
-      if cat "$backup/tickets.txt" > "$tickets" && cmp -s "$backup/tickets.txt" "$tickets"; then
-        printf 'cleanup: original list ok\n'
+      cleanup_hub_first=$(season_hub_lines)
+      if season_extra_replace "$backup/season-extra.txt" &&
+          cmp -s "$backup/season-extra.txt" "$season_extra"; then
+        printf 'cleanup: data centre extra tickets restored ok\n'
       else
-        printf 'cleanup: original list FAIL\n' >&2; bad=1
+        printf 'cleanup: data centre extra tickets FAIL\n' >&2; bad=1
       fi
-      restart_first=$(lines hub)
-      # The restart also starts the hub with a fresh network namespace, which drops any path MTU
-      # it learned (/proc/sys is read-only in the container, so ip route flush cache cannot run).
-      if ! $compose restart hub || ! wait_hub; then
-        printf 'cleanup: hub restart FAIL\n' >&2; bad=1
+      if ! season_wait_hub "$cleanup_hub_first" "$original_count" "$original_hash" "$(( $(now) + 90 ))"; then
+        printf 'cleanup: hub original list FAIL\n' >&2; bad=1
       fi
+      # The hub keeps a learned path MTU on the route's next hop; the north route has its own metric (lab/compose.yaml),
+      # so removing and re-adding it also forgets that MTU.
+      # ip route flush cache needs a writable /proc/sys, which the lab containers do not have.
+      if ! run hub ip route del 10.77.11.0/24 via 10.77.20.2 metric 10 ||
+          ! run hub ip route add 10.77.11.0/24 via 10.77.20.2 metric 10; then
+        printf 'cleanup: hub north route refresh FAIL\n' >&2; bad=1
+      fi
+      # Reload north1's in-memory used flags from the restored offline journal.
       if [ "$offline_recorded" -eq 1 ] && ! $compose restart north1; then
         printf 'cleanup: north1 restart FAIL\n' >&2; bad=1
       fi
       recovery_deadline=$(( $(now) + 90 ))
-      original_hash=$(sha256sum "$backup/tickets.txt" | awk '{ print $1 }')
       recovered=' '
       recovered_count=0
-      # A connection and the original hash must both be observed before the shared deadline.
+      # Each periodic link check opens and closes a HELLO/CONFIG connection, once per second.
+      # Require contact after cleanup started and the original list before the shared deadline.
       while [ "$(now)" -lt "$recovery_deadline" ]; do
         for gate in gate1 gate2 north1 north2; do
           case "$recovered" in *" $gate "*) continue ;; esac
-          if hub_saw_gate "$gate" "$restart_first" &&
-              [ "$(list_hash "$gate")" = "$original_hash" ]; then
+          if [ "$(list_hash "$gate")" = "$original_hash" ] &&
+              [ "$(gate_etag "$gate")" = "\"$original_hash\"" ] &&
+              hub_saw_gate "$gate" "$cleanup_hub_first"; then
             recovered="$recovered$gate "
             recovered_count=$((recovered_count + 1))
           fi
@@ -166,12 +167,12 @@ cleanup() {
     fi
   fi
   if [ "$bad" -ne 0 ]; then
-    [ -z "$backup" ] || printf 'cleanup: backup=%s/tickets.txt\n' "$backup" >&2
+    [ -z "$backup" ] || printf 'cleanup: backup=%s/season-extra.txt\n' "$backup" >&2
     status=2
   elif [ -n "$backup" ]; then
     if ! rm -r "$backup"; then
       printf 'cleanup: backup removal FAIL\n' >&2
-      printf 'cleanup: backup=%s/tickets.txt\n' "$backup" >&2
+      printf 'cleanup: backup=%s/season-extra.txt\n' "$backup" >&2
       status=2
     fi
   fi
@@ -185,10 +186,14 @@ trap cleanup 0
 trap 'exit 1' HUP INT TERM
 
 backup=$(mktemp -d lab/keys/generated/.north-entrance.XXXXXX)
-cp -p "$tickets" "$backup/tickets.txt"
-[ "$(wc -l < "$tickets")" -eq 100 ] || mismatch 'original list is not 100 tickets'
-run hub cat /tickets/tickets.txt > "$backup/mounted.txt"
-cmp -s "$tickets" "$backup/mounted.txt" || mismatch 'original list differs from hub mounted copy'
+cp -p "$season_extra" "$backup/season-extra.txt"
+season_served_file "$backup/original.txt"
+original_count=$(wc -l < "$backup/original.txt" | tr -d ' ')
+[ "$original_count" -ge 20000 ] || mismatch 'hub served list has fewer than 20000 tickets'
+head -n 100 "$backup/original.txt" > "$backup/first100.txt"
+cmp -s lab/keys/generated/tickets.txt "$backup/first100.txt" || mismatch 'hub served first 100 tickets differ from generated tickets'
+original_hash=$(sha256sum "$backup/original.txt" | awk '{ print $1 }')
+[ "$(season_served_etag)" = "\"$original_hash\"" ] || mismatch 'hub served ETag differs from its list'
 iface=$(run router ip -o -4 addr show | awk '$4 ~ /^10\.77\.11\.2\// { print $2 }')
 [ "$(printf '%s\n' "$iface" | awk 'NF { n++ } END { print n+0 }')" -eq 1 ] || mismatch 'north router interface'
 original_mtu=$(run router cat "/sys/class/net/$iface/mtu")
@@ -207,7 +212,7 @@ run hub sh -c 'test ! -f /var/lib/gatepost/reports.log || cat /var/lib/gatepost/
 old=$(awk 'FILENAME==ARGV[1] || FILENAME==ARGV[2] { used[$3]=1; next }
   FILENAME==ARGV[3] { seen[$1]=1; next }
   $0 ~ /^GP1\|/ && !($0 in used) { split($0, f, "|"); if (!(f[4] in seen)) { print; exit } }' \
-  "$backup/reports.log" "$backup/north1.offline" "$backup/scanned.ids" "$tickets")
+  "$backup/reports.log" "$backup/north1.offline" "$backup/scanned.ids" "$backup/original.txt")
 [ -n "$old" ] || mismatch 'no unused old ticket'
 old_id=$(printf '%s\n' "$old" | cut -d '|' -f 4)
 
@@ -215,7 +220,7 @@ old_id=$(printf '%s\n' "$old" | cut -d '|' -f 4)
 if ! awk -F '|' '{ used[$4]=1 } END { for (n=900000000001;n<=900000000003;n++) {
   id=sprintf("GP-%012.0f",n); if (id in used) exit 1;
   printf "event7,%s,north-%d\n",id,n-900000000000
-} }' "$tickets" > "$backup/new.csv"; then mismatch 'three new tickets cannot be reserved'; fi
+} }' "$backup/original.txt" > "$backup/new.csv"; then mismatch 'three new tickets cannot be reserved'; fi
 if ! docker run --rm -i --user "$(id -u):$(id -g)" \
   -v "$PWD/lab/keys/generated/signing-secret.hex:/signing-secret.hex:ro" \
   gatepost-venue:local sh -c 'cat > /tmp/north.csv; exec /src/build/debug/ticket_sign sign /signing-secret.hex season1 /tmp/north.csv' \
@@ -230,7 +235,7 @@ new_north=$(sed -n '3p' "$backup/new.txt")
   mismatch 'three new ticket ids'
 
 # The north link already runs at this MTU, behind the router's own firewall, when the hub
-# is given the new list; the drill sets only the link MTU and leaves the firewall as it is.
+# sees the newly published list; the drill sets only the link MTU and leaves the firewall as it is.
 mtu_changed=1
 run router ip link set dev "$iface" mtu "$mtu"
 printf 'fault: router %s mtu=%s\n' "$iface" "$mtu"
@@ -238,19 +243,18 @@ printf 'observation: router OUTPUT rules for ICMP\n'
 grep -- '-p icmp' "$backup/output.before" || printf 'none\n'
 [ "$(run router cat "/sys/class/net/$iface/mtu")" = "$mtu" ] ||
   mismatch 'router MTU did not read back'
-printf 'precondition: hub is given a new list and restarted to load it before doors open\n'
+printf 'precondition: the data centre publishes three new tickets before doors open\n'
 changed=1
-cat "$backup/new.txt" >> "$tickets"
-new_hash=$(sha256sum "$tickets" | awk '{ print $1 }')
-if ! $compose restart hub; then
-  mismatch 'hub restart command failed'
-fi
-if ! wait_hub; then mismatch 'hub did not serve after restart'; fi
-# Fetch failures while the hub restarts are not evidence; count only those after it serves again.
+hub_first=$(season_hub_lines)
+season_extra_append "$backup/new.txt" || mismatch 'data centre extra tickets were not published'
+cat "$backup/original.txt" "$backup/new.txt" > "$backup/expected.txt"
+new_hash=$(sha256sum "$backup/expected.txt" | awk '{ print $1 }')
+season_wait_hub "$hub_first" "$((original_count + 3))" "$new_hash" "$(( $(now) + 90 ))" || mismatch 'hub did not install data centre list'
+# Count fetch failures only after the hub has installed the published list.
 served_first=$(lines north1)
 served_start=$(now)
 metric > "$backup/metrics.before" || :
-printf 'observation: /tickets counters after hub restart\n'; cat "$backup/metrics.before"
+printf 'observation: /tickets counters after hub install\n'; cat "$backup/metrics.before"
 scan north1 "$new_opening" GP-900000000001
 printf 'observation: at opening north1 scans GP-900000000001: %s %s\n' "${scan_result:-TIMEOUT}" "$scan_reason"
 
@@ -287,8 +291,8 @@ gate1_installed=0
 gate1_scanned=0
 north_installed=0
 while [ "$(now)" -lt "$deadline" ]; do
-  [ "$(list_hash gate1)" != "$new_hash" ] || gate1_installed=1
-  [ "$(list_hash north1)" != "$new_hash" ] || north_installed=1
+  if [ "$(list_hash gate1)" = "$new_hash" ] && [ "$(gate_etag gate1)" = "\"$new_hash\"" ]; then gate1_installed=1; fi
+  if [ "$(list_hash north1)" = "$new_hash" ] && [ "$(gate_etag north1)" = "\"$new_hash\"" ]; then north_installed=1; fi
   if [ "$gate1_installed" -eq 1 ] && [ "$gate1_scanned" -eq 0 ]; then
     scan gate1 "$new_gate1" GP-900000000002
     if [ "$scan_result" != ACCEPT ] || [ "$(now)" -gt "$deadline" ]; then

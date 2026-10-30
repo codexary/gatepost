@@ -16,7 +16,57 @@ HUB_URI = 'urn:elsworne:gatepost:hub:hub01'
 DATA = b''
 ETAG = ''
 SEASON = None
-SEASON_ETAG = ''
+
+
+class SeasonPublisher:
+    def __init__(self, generated, count, extra=None):
+        self.generated = generated
+        self.count = count
+        self.extra = extra
+        self.value = (generated, '"' + sha256(generated).hexdigest() + '"')
+        self.fingerprint = None
+        if extra is not None:
+            self.refresh(log=False)
+
+    def refresh(self, log=True):
+        try:
+            stat = self.extra.stat()
+            fingerprint = (stat.st_ino, stat.st_size, stat.st_mtime_ns)
+        except FileNotFoundError:
+            fingerprint = None
+        except OSError:
+            print(f'time={time.time_ns() // 1000} level=ERROR event=season '
+                  'state=rejected reason=stat_failed', file=sys.stderr, flush=True)
+            return
+        if fingerprint == self.fingerprint:
+            return
+        self.fingerprint = fingerprint
+        try:
+            extra = self.extra.read_bytes() if fingerprint is not None else b''
+            lines = extra.splitlines(keepends=True)
+            for line in lines:
+                if not line.endswith(b'\n'):
+                    raise ValueError('missing_newline')
+                if b'\0' in line:
+                    raise ValueError('nul')
+                if len(line) - 1 > 511:
+                    raise ValueError('line_too_long')
+        except (OSError, ValueError) as exc:
+            reason = str(exc) if isinstance(exc, ValueError) else 'read_failed'
+            print(f'time={time.time_ns() // 1000} level=ERROR event=season '
+                  f'state=rejected reason={reason}', file=sys.stderr, flush=True)
+            return
+        body = self.generated + extra
+        self.value = (body, '"' + sha256(body).hexdigest() + '"')
+        if log:
+            print(f'time={time.time_ns() // 1000} level=INFO event=season '
+                  f'state=published count={self.count + len(lines)} bytes={len(body)}',
+                  file=sys.stderr, flush=True)
+
+    def watch(self):
+        while True:
+            time.sleep(0.5)
+            self.refresh()
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
@@ -28,7 +78,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(403)
                 return
         if self.path == '/season.txt' and SEASON is not None:
-            data, etag = SEASON, SEASON_ETAG
+            data, etag = SEASON.value
             content_type = 'text/plain; charset=us-ascii'
         elif self.path in ('/tickets.gpb', '/tickets-chunked.gpb'):
             data, etag = DATA, ETAG
@@ -130,26 +180,33 @@ def main():
     parser.add_argument('--credentials-dir', type=Path, default=Path('/etc/gatepost/tls'))
     parser.add_argument('--season-key', type=Path)
     parser.add_argument('--season-count', type=int, default=20000)
+    parser.add_argument('--season-extra', type=Path)
     parser.add_argument('--season-signer', type=Path,
                         default=Path('/src/build/debug/ticket_sign'))
     args = parser.parse_args()
 
-    global DATA, ETAG, SEASON, SEASON_ETAG
+    global DATA, ETAG, SEASON
     DATA = args.data.read_bytes()
     ETAG = '"' + sha256(DATA).hexdigest() + '"'
     if args.season_key is not None:
         if args.season_count < 0:
             parser.error('--season-count must be non-negative')
         try:
-            SEASON, sign_ms = sign_season(args.season_key, args.season_count,
-                                          args.season_signer)
+            generated, sign_ms = sign_season(args.season_key, args.season_count,
+                                             args.season_signer)
         except (OSError, subprocess.CalledProcessError, ValueError) as exc:
             print(f'season signing failed: {exc}', file=sys.stderr)
             return 1
-        SEASON_ETAG = '"' + sha256(SEASON).hexdigest() + '"'
+        SEASON = SeasonPublisher(generated, args.season_count, args.season_extra)
+        body, _ = SEASON.value
+        published_count = body.count(b'\n')
         print(f'time={time.time_ns() // 1000} level=INFO event=season '
-              f'state=published count={args.season_count} bytes={len(SEASON)} '
+              f'state=published count={published_count} bytes={len(body)} '
               f'sign_ms={sign_ms}', file=sys.stderr, flush=True)
+        if args.season_extra is not None:
+            threading.Thread(target=SEASON.watch, daemon=True).start()
+    elif args.season_extra is not None:
+        parser.error('--season-extra requires --season-key')
     credentials = args.credentials_dir
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_3

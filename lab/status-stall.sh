@@ -6,7 +6,9 @@ umask 077
 cd "$(dirname "$0")/.."
 compose='docker compose -f lab/compose.yaml'
 watch=${WATCH:-30}
-tickets=lab/keys/generated/tickets.txt
+. lab/season-extra.sh
+stall_extra=${STALL_EXTRA:-0}
+[[ "$stall_extra" =~ ^[0-9]+$ ]] || { echo 'STALL_EXTRA must be a non-negative integer' >&2; exit 2; }
 backup=$(mktemp -d lab/keys/generated/.status-stall.XXXXXX)
 changed=0
 status() {  # Fatima's check: the hub's own /status, five seconds at most
@@ -21,36 +23,79 @@ tls_status() {  # Gate1 asks the held TLS listener with its own certificate.
         https://hub.venue.lan:8444/status || echo ' (no reply within 5 s)'
 }
 cleanup() {
+    result=$?
+    trap - EXIT
     $compose exec -T gate2 sh -c 'p=$(cat /tmp/stall-port 2>/dev/null)
         if [ -n "$p" ]; then iptables -D OUTPUT -p tcp --sport "$p" -j DROP
             iptables -D INPUT -p tcp --dport "$p" -j DROP; fi
         [ -s /tmp/stall-pid ] && kill "$(cat /tmp/stall-pid)"; rm -f /tmp/stall-port /tmp/stall-pid' \
         >/dev/null 2>&1 || true
     if [ "$changed" -eq 1 ]; then
-        # Preserve the inode used by the hub's read-only bind mount.
-        if ! cat "$backup/tickets.txt" > "$tickets" || ! cmp "$backup/tickets.txt" "$tickets"; then
-            printf 'cleanup original signed list: FAIL; backup=%s/tickets.txt\n' "$backup" >&2
-            exit 1
+        cleanup_first=$(season_hub_lines)
+        if ! season_extra_replace "$backup/season-extra.txt" ||
+            ! cmp "$backup/season-extra.txt" "$season_extra"; then
+            printf 'cleanup data centre extra tickets: FAIL; backup=%s/season-extra.txt\n' "$backup" >&2
+            result=1
+        elif ! season_wait_hub "$cleanup_first" "$original_count" "$original_hash" "$(( $(date +%s) + 90 ))"; then
+            printf 'cleanup hub original list: FAIL\n' >&2
+            result=1
+        else
+            for gate in gate1 gate2; do
+                if ! season_wait_gate "$gate" "$original_hash" "$(( $(date +%s) + 90 ))"; then
+                    result=1
+                fi
+            done
         fi
     fi
-    rm -r "$backup"
+    if [ "$result" -eq 0 ]; then rm -r "$backup"; fi
+    exit "$result"
 }
 trap cleanup EXIT
-cp -p "$tickets" "$backup/tickets.txt"
+cp -p "$season_extra" "$backup/season-extra.txt"
 $compose exec -T hub uname -srm
-# Generate a larger signed list with the same ids and seats as the normal lab list.
-docker run --rm --user "$(id -u):$(id -g)" \
-    -v "$PWD/lab/keys/generated/signing-secret.hex:/signing-secret.hex:ro" \
-    gatepost-venue:local sh -c '
-        set -eu
-        umask 077
-        python3 /src/tools/gen_tickets.py 200000 /tmp/unsigned.txt
-        awk '\''{ printf "event7,%s,seat-%d\n", $0, NR - 1 }'\'' /tmp/unsigned.txt > /tmp/tickets.csv
-        exec /src/build/debug/ticket_sign sign /signing-secret.hex season1 /tmp/tickets.csv' \
-    > "$backup/large.txt"
-changed=1
-cat "$backup/large.txt" > "$tickets"
-printf 'hub signed list: 200000 tickets\n'
+season_served_file "$backup/original.txt"
+original_count=$(wc -l < "$backup/original.txt" | tr -d ' ')
+original_hash=$(sha256sum "$backup/original.txt" | awk '{ print $1 }')
+if [ "$stall_extra" -gt 0 ]; then
+    python3 - "$stall_extra" > "$backup/extra.csv" <<'PY'
+import sys
+for number in range(20000, 20000 + int(sys.argv[1])):
+    print(f'event7,GP-{number:012d},stall-{number}')
+PY
+    if ! python3 - "$backup/original.txt" "$backup/extra.csv" <<'PY'
+import sys
+present = {line.split('|')[3] for line in open(sys.argv[1]) if line.startswith('GP1|')}
+sys.exit(0 if all(row.split(',')[1] not in present for row in open(sys.argv[2])) else 1)
+PY
+    then
+        echo 'STALL_EXTRA ticket id collides with the served list' >&2
+        exit 2
+    fi
+    docker run --rm -i --user "$(id -u):$(id -g)" \
+        -v "$PWD/lab/keys/generated/signing-secret.hex:/signing-secret.hex:ro" \
+        gatepost-venue:local sh -c '
+            set -eu
+            umask 077
+            cat > /tmp/stall.csv
+            exec /src/build/debug/ticket_sign sign /signing-secret.hex season1 /tmp/stall.csv' \
+        < "$backup/extra.csv" > "$backup/extra.txt"
+    [ "$(wc -l < "$backup/extra.txt")" -eq "$stall_extra" ]
+    hub_first=$(season_hub_lines)
+    changed=1
+    season_extra_append "$backup/extra.txt"
+    cat "$backup/original.txt" "$backup/extra.txt" > "$backup/expected.txt"
+    expected_hash=$(sha256sum "$backup/expected.txt" | awk '{ print $1 }')
+    expected_count=$((original_count + stall_extra))
+    season_wait_hub "$hub_first" "$expected_count" "$expected_hash" "$(( $(date +%s) + 90 ))"
+    for gate in gate1 gate2; do
+        season_wait_gate "$gate" "$expected_hash" "$(( $(date +%s) + 90 ))"
+    done
+fi
+season_served_file "$backup/served.txt"
+served_hash=$(sha256sum "$backup/served.txt" | awk '{ print $1 }')
+[ "$(season_served_etag)" = "\"$served_hash\"" ]
+printf 'hub served list: %s tickets, %s bytes\n' \
+    "$(wc -l < "$backup/served.txt" | tr -d ' ')" "$(wc -c < "$backup/served.txt" | tr -d ' ')"
 echo "status before (8081): $(status)"
 echo "status before (8444): $(tls_status)"
 since=$(date -u +%Y-%m-%dT%H:%M:%SZ)

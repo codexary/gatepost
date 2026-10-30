@@ -12,6 +12,10 @@ case "$#:$*" in
 esac
 mkdir -p lab/keys/generated
 chmod 700 lab/keys/generated
+mkdir -p lab/dc-runtime
+if [ ! -e lab/dc-runtime/season-extra.txt ]; then
+  : > lab/dc-runtime/season-extra.txt
+fi
 # Use the build image's compiler and libsodium, with a disposable build directory.
 # Only the generated directory is writable; no host compiler or build cache is used.
 docker run --rm -i --user "$(id -u):$(id -g)" \

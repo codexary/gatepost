@@ -76,9 +76,23 @@ ticket_id=$(printf '%s\n' "$ticket" | awk -F'|' '
   length($4) >= 1 && length($4) <= 63 && $4 ~ /^[A-Za-z0-9-]+$/ &&
   length($6) == 128 && $6 ~ /^[0-9a-f]+$/ { print $4 }')
 test -n "$ticket_id"
-original_hash=$(run hub sha256sum /tickets/tickets.txt)
-original_hash=${original_hash%% *}
-run hub test -s /tickets/tickets.txt
+dc_etag=$(run hub curl -fsS --noproxy '*' --max-time 30 \
+  -H 'Range: bytes=0-' -o /dev/null -D - \
+  --cacert /etc/gatepost/tls/ca.pem \
+  --cert /etc/gatepost/tls/chain.pem --key /etc/gatepost/tls/key.pem \
+  https://api.elsworne.example:8443/season.txt |
+  tr -d '\r' | awk 'tolower($1) == "etag:" { print $2; exit }')
+test -n "$dc_etag"
+original_hash=$(run gate1 sh -c '
+  curl -fsS --noproxy "*" --max-time 30 \
+    --cacert /etc/gatepost/tls/ca.pem \
+    --cert /etc/gatepost/tls/chain.pem --key /etc/gatepost/tls/key.pem \
+    --connect-to hub.venue.lan:8444:10.77.20.10:8444 \
+    https://hub.venue.lan:8444/tickets | sha256sum' | awk '{ print $1 }')
+[ "$dc_etag" = "\"$original_hash\"" ] || {
+  printf 'readiness: hub /tickets SHA-256 differs from data centre /season.txt ETag\n' >&2
+  exit 1
+}
 run gate1 sh -c '[ "$(readlink /proc/1/exe)" = /src/build/debug/gated ]'
 staff_tmp=$(run staff-laptop mktemp -d /tmp/device-tls.XXXXXX)
 gate_tmp=$(run gate1 mktemp -d /tmp/device-tls.XXXXXX)
