@@ -41,6 +41,8 @@ With the lab running, `sh lab/tls/record.sh` writes small text records to `lab/c
 
 Run `sh lab/status-stall.sh` to stall gate2’s ticket download over TLS on port 8444. By default it uses the data centre’s 20000-ticket season list; set `STALL_EXTRA` to sign and publish that many additional tickets before the stall. It prints the served ticket count and byte size, asks `/status` every five seconds on hub port 8081 and gate1 port 8444 with its certificate, and reports the hub send queue and relevant logs. `WATCH` sets the observation time. Cleanup restores the previous data-centre extra file, waits for the hub and checked gates to install the restored list, and removes the network rules.
 
+Run `sh lab/status-stall-blackhole.sh` with all four gates running to remove the router's ICMP fragmentation-needed ACCEPT rule, set the north interface MTU to 1400, and publish three signed tickets through the data centre. For 60 seconds it probes 8444 `/status` from gate1, reports waits over one second, hub and venue-gate logs, whether both venue gates installed the new list, and the hub's 8081 `/status` time. A wait over one second prints the held-listener result and exits 1; otherwise it exits 0, while an environment mismatch or failed cleanup exits 2. Cleanup stops the probe, restores the MTU and exact OUTPUT chain, restores the extra ticket file, restarts the hub to clear learned path MTU, and waits for all four gates to reinstall the original list. A client that stops reading holds 8444 the same way on a healthy network, because 8444 serves one connection at a time.
+
 ```mermaid
 flowchart LR
   gate1[gate1 10.77.10.11] --> router[router 10.77.10.2 / 10.77.20.2] --> hub[hub 10.77.20.10:7000]
