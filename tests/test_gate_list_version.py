@@ -6,6 +6,7 @@ import http.client
 import os
 from pathlib import Path
 import select
+import signal
 import socket
 import struct
 import subprocess
@@ -240,12 +241,22 @@ with tempfile.TemporaryDirectory() as directory:
         finally:
             other.terminate()
             other.communicate(timeout=5)
-        SeasonHandler.body = b'GP-000000000002\n'
-        next_etag = '"' + hashlib.sha256(SeasonHandler.body).hexdigest() + '"'
-        until(lambda: list_etag() == next_etag, 30,
-              'hub did not install the changed data-centre list within 30 seconds')
-        data = metrics()
-        assert value(data, 'fresh', 'stale') == 1, 'gate did not become stale after hub list changed'
+        # Keep the gate from fetching the new list before the stale metric is read.
+        os.kill(gate.pid, signal.SIGSTOP)
+        try:
+            SeasonHandler.body = b'GP-000000000002\n'
+            next_etag = '"' + hashlib.sha256(SeasonHandler.body).hexdigest() + '"'
+            until(lambda: list_etag() == next_etag, 30,
+                  'hub did not install the changed data-centre list within 30 seconds')
+            data = metrics()
+            state = Path(f'/proc/{gate.pid}/stat').read_text().rsplit(')', 1)[1].split()[0]
+            if state != 'T':
+                print(f'setup error: fresh gate is not stopped (state {state})')
+                sys.exit(2)
+            assert value(data, 'fresh', 'stale') == 1, 'gate did not become stale after hub list changed'
+        finally:
+            if gate.poll() is None:
+                os.kill(gate.pid, signal.SIGCONT)
         until(lambda: has_status(metrics(), 'fresh', 'current'), 25,
               'gate did not fetch the changed list within 25 seconds')
         assert age(metrics(), 'fresh') is not None and age(metrics(), 'fresh') < 25, \
