@@ -17,8 +17,6 @@ typedef struct {
     unsigned duplicates;
     char path[512];
     int directory_synced;
-    gate_store *tickets;
-    admission *admissions;
     int initialized;
 } report_store;
 /* Shared request outcomes: callers emit diagnostics, never the verifiers. */
@@ -43,6 +41,9 @@ int reports_init(report_store *reports, const char *path, gate_store *tickets,
 /* 1 new, 0 already recorded, -1 storage failure, -2 ID collision. */
 /* The caller marks a newly reported ticket under the hub's store lock. */
 int reports_record(report_store *reports, const char *id, const char *gate_id, const char *barcode);
+/* Caller frees the copied barcode array. */
+int reports_barcodes_copy(report_store *reports, char (**barcodes)[GATE_BARCODE_MAX + 1],
+                          size_t *count);
 unsigned reports_duplicate_count(report_store *reports);
 void reports_free(report_store *reports);
 #endif

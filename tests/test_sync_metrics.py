@@ -82,4 +82,4 @@ with tempfile.TemporaryDirectory() as directory:
         server.shutdown()
         server.server_close()
         for suffix in ('', '.etag', '.part'):
-            Path('/tmp/gatepost-tickets.gpb' + suffix).unlink(missing_ok=True)
+            Path('/tmp/gatepost-season.txt' + suffix).unlink(missing_ok=True)

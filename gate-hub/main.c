@@ -7,7 +7,9 @@
 #include "protocol_io.h"
 #include "report.h"
 #include "reports.h"
+#include "season.h"
 #include "security.h"
+#include "sync.h"
 #include "ticket_signature.h"
 #include "tickets.h"
 #include "tls.h"
@@ -17,10 +19,12 @@
 #include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
@@ -49,6 +53,219 @@ typedef struct {
     SSL_CTX *tls_context;
     queue work;
 } hub;
+static long long timestamp_us(clockid_t clock);
+static int read_list(const char *path, unsigned char **bytes, size_t *length) {
+    FILE *file = fopen(path, "rb");
+    if (!file)
+        return -1;
+    struct stat st;
+    if (fstat(fileno(file), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0 ||
+        (uintmax_t)st.st_size > SIZE_MAX - 1) {
+        fclose(file);
+        errno = EINVAL;
+        return -1;
+    }
+    *length = (size_t)st.st_size;
+    *bytes = malloc(*length + 1);
+    if (!*bytes) {
+        fclose(file);
+        return -1;
+    }
+    size_t received = fread(*bytes, 1, *length, file);
+    int extra = fgetc(file);
+    int failed = received != *length || extra != EOF || ferror(file);
+    if (fclose(file) != 0)
+        failed = 1;
+    if (failed) {
+        free(*bytes);
+        *bytes = NULL;
+        errno = EAGAIN;
+        return -1;
+    }
+    (*bytes)[*length] = 0;
+    return 0;
+}
+static void free_admissions(admission *entries, size_t count) {
+    for (size_t i = 0; i < count; ++i)
+        admission_destroy(&entries[i]);
+    free(entries);
+}
+#ifdef GATEPOST_TEST_BUILD
+/* Test builds only: hold a season switch between the report copy and store_lock until the
+   file named by GATEPOST_TEST_SEASON_HOLD exists (at most 10 s), so a test can record a
+   report in between. */
+static void season_test_hold(void) {
+    const char *release = getenv("GATEPOST_TEST_SEASON_HOLD");
+    if (!release)
+        return;
+    gate_log("INFO", "season_list", "state=test_hold");
+    for (int i = 0; i < 1000 && access(release, F_OK) != 0; ++i) {
+        struct timespec pause = {.tv_nsec = 10L * 1000 * 1000};
+        while (nanosleep(&pause, &pause) < 0 && errno == EINTR) {
+        }
+    }
+}
+#endif
+static int season_install(int download_ok, const char *path, void *context) {
+    if (!download_ok)
+        return 0;
+    hub *owner = context;
+    long long started = timestamp_us(CLOCK_MONOTONIC);
+    unsigned char *bytes = NULL;
+    size_t length = 0;
+    season_snapshot *next = NULL;
+    gate_store store = {0};
+    admission *entries = NULL;
+    size_t initialized = 0;
+    char(*report_barcodes)[GATE_BARCODE_MAX + 1] = NULL;
+    size_t report_count = 0;
+    char etag_path[512], confirmed[100] = {0};
+    const char *reason = "digest";
+    int saved_errno = 0;
+    if (snprintf(etag_path, sizeof etag_path, "%s.etag", path) >= (int)sizeof etag_path)
+        goto rejected;
+    FILE *meta = fopen(etag_path, "r");
+    if (!meta)
+        goto rejected;
+    int got_etag = fgets(confirmed, sizeof confirmed, meta) != NULL;
+    fclose(meta);
+    if (!got_etag)
+        goto rejected;
+    confirmed[strcspn(confirmed, "\r\n")] = 0;
+    season_snapshot *current = season_snapshot_acquire();
+    int already_current = current && strcmp(current->etag, confirmed) == 0;
+    season_snapshot_release(current);
+    if (already_current)
+        return 1;
+    if (read_list(path, &bytes, &length) != 0)
+        goto rejected;
+    next = season_snapshot_new(bytes, length);
+    if (!next)
+        goto rejected;
+    bytes = NULL;
+    if (strcmp(next->etag, confirmed) != 0)
+        goto rejected;
+    reason = "load";
+    if (gate_store_load_bytes(&store, (const char *)next->bytes, next->length) != 0) {
+        saved_errno = errno;
+        goto rejected;
+    }
+    /* A downloaded list with no ticket is refused; the start file keeps its own rules. */
+    if (!store.count) {
+        saved_errno = EINVAL;
+        goto rejected;
+    }
+    entries = calloc(store.count, sizeof *entries);
+    if (!entries) {
+        saved_errno = errno;
+        goto rejected;
+    }
+    for (size_t i = 0; i < store.count; ++i) {
+        if (admission_init(&entries[i], owner->admission_mode) != 0) {
+            saved_errno = EINVAL;
+            goto rejected;
+        }
+        ++initialized;
+    }
+    if (reports_barcodes_copy(&owner->reports, &report_barcodes, &report_count) != 0) {
+        saved_errno = errno;
+        goto rejected;
+    }
+#ifdef GATEPOST_TEST_BUILD
+    season_test_hold();
+#endif
+    int lock_error = pthread_mutex_lock(&owner->metrics.store_lock);
+    if (lock_error) {
+        saved_errno = lock_error;
+        goto rejected;
+    }
+    lock_error = pthread_mutex_lock(&owner->metrics.stats_lock);
+    if (lock_error) {
+        pthread_mutex_unlock(&owner->metrics.store_lock);
+        saved_errno = lock_error;
+        goto rejected;
+    }
+    size_t used = 0;
+    for (size_t i = 0; i < store.count; ++i) {
+        gate_ticket *old = gate_store_find(&owner->store, store.items[i].barcode);
+        if (old && atomic_load(&owner->entries[old - owner->store.items].entered))
+            atomic_store(&entries[i].entered, true);
+    }
+    /* A report recorded after the copy marks its old entry, which is carried above by
+       barcode; if its ticket is only in this list, the second copy after the switch
+       marks it. */
+    for (size_t i = 0; i < report_count; ++i) {
+        gate_ticket *ticket = gate_store_find(&store, report_barcodes[i]);
+        if (ticket)
+            atomic_store(&entries[ticket - store.items].entered, true);
+    }
+    for (size_t i = 0; i < store.count; ++i)
+        used += atomic_load(&entries[i].entered);
+    gate_store old_store = owner->store;
+    admission *old_entries = owner->entries;
+    size_t old_count = owner->initialized;
+    owner->store = store;
+    owner->entries = entries;
+    owner->initialized = initialized;
+    season_snapshot *old_snapshot = season_snapshot_swap(next);
+    owner->metrics.tickets = (unsigned)store.count;
+    pthread_mutex_unlock(&owner->metrics.stats_lock);
+    pthread_mutex_unlock(&owner->metrics.store_lock);
+    free(report_barcodes);
+    report_barcodes = NULL;
+    report_count = 0;
+    free_admissions(old_entries, old_count);
+    gate_store_free(&old_store);
+    season_snapshot_release(old_snapshot);
+    size_t late = 0;
+    int report_marks_error = 0;
+    /* Reports recorded between the first copy and the switch whose ticket was not in the
+       old list marked nothing; copy again and mark them here. A report recorded after
+       this copy marks the new entry itself. */
+    if (reports_barcodes_copy(&owner->reports, &report_barcodes, &report_count) != 0) {
+        report_marks_error = errno;
+    } else {
+        lock_error = pthread_mutex_lock(&owner->metrics.store_lock);
+        if (lock_error) {
+            report_marks_error = lock_error;
+        } else {
+            for (size_t i = 0; i < report_count; ++i) {
+                gate_ticket *ticket = gate_store_find(&owner->store, report_barcodes[i]);
+                if (ticket && admission_scan(&owner->entries[ticket - owner->store.items]) ==
+                                  ADMISSION_ACCEPT)
+                    ++late;
+            }
+            pthread_mutex_unlock(&owner->metrics.store_lock);
+        }
+    }
+    free(report_barcodes);
+    used += late;
+    gate_log("INFO", "season_list", "state=installed tickets=%zu used=%zu load_ms=%lld",
+             store.count, used, (timestamp_us(CLOCK_MONOTONIC) - started) / 1000);
+    if (report_marks_error)
+        gate_log("ERROR", "season_list", "state=report_marks_incomplete errno=%d",
+                 report_marks_error);
+    return 1;
+rejected:
+    if (!saved_errno)
+        saved_errno = errno ? errno : EINVAL;
+    static char last_etag[100];
+    static char last_reason[16];
+    if (strcmp(last_etag, confirmed) != 0 || strcmp(last_reason, reason) != 0) {
+        if (strcmp(reason, "load") == 0)
+            gate_log("ERROR", "season_list", "state=rejected reason=load errno=%d", saved_errno);
+        else
+            gate_log("ERROR", "season_list", "state=rejected reason=digest");
+        snprintf(last_etag, sizeof last_etag, "%s", confirmed);
+        snprintf(last_reason, sizeof last_reason, "%s", reason);
+    }
+    free(bytes);
+    free(report_barcodes);
+    season_snapshot_release(next);
+    free_admissions(entries, initialized);
+    gate_store_free(&store);
+    return 0;
+}
 typedef struct {
     hub *owner;
     accepted_client accepted;
@@ -233,6 +450,7 @@ static void serve_line(hub *owner, int fd, const struct sockaddr_in *address) {
             if (pthread_mutex_lock(&owner->metrics.store_lock) != 0)
                 break;
             gate_ticket *found = gate_store_find(&owner->store, ticket);
+            bool known = found != NULL;
             admission_result decision =
                 found ? admission_scan(&owner->entries[found - owner->store.items])
                       : ADMISSION_REJECT;
@@ -247,7 +465,7 @@ static void serve_line(hub *owner, int fd, const struct sockaddr_in *address) {
             prometheus_scan(gate,
                             decision == ADMISSION_ERROR    ? "error"
                             : decision == ADMISSION_ACCEPT ? "accept"
-                            : !found                       ? "reject_unknown"
+                            : !known                       ? "reject_unknown"
                                                            : "reject_used",
                             (double)(timestamp_us(CLOCK_MONOTONIC) - started) / 1000000.0);
             log_scan(gate, ticket,
@@ -606,6 +824,7 @@ static void serve_binary(hub *owner, int fd, SSL *tls, const char *peer_gate,
                 if (pthread_mutex_lock(&owner->metrics.store_lock) != 0)
                     break;
                 gate_ticket *found = gate_store_find(&owner->store, barcode);
+                bool known = found != NULL;
                 admission_result decision = ADMISSION_REJECT;
                 if (found && request.type == GATE_SCAN)
                     decision = admission_scan(&owner->entries[found - owner->store.items]);
@@ -618,7 +837,7 @@ static void serve_binary(hub *owner, int fd, SSL *tls, const char *peer_gate,
                     prometheus_scan(gate,
                                     decision == ADMISSION_ERROR    ? "error"
                                     : decision == ADMISSION_ACCEPT ? "accept"
-                                    : !found                       ? "reject_unknown"
+                                    : !known                       ? "reject_unknown"
                                                                    : "reject_used",
                                     (double)(timestamp_us(CLOCK_MONOTONIC) - started) / 1000000.0);
                     log_scan(diagnostic.gate, barcode,
@@ -631,7 +850,7 @@ static void serve_binary(hub *owner, int fd, SSL *tls, const char *peer_gate,
                                : decision == ADMISSION_ERROR ? "ERROR"
                                                              : "REJECT");
                 } else
-                    reply_text(&reply, GATE_LOOKUP_REPLY, found ? "FOUND" : "MISSING");
+                    reply_text(&reply, GATE_LOOKUP_REPLY, known ? "FOUND" : "MISSING");
             }
         } else if (request.type == GATE_CONFIG) {
             char hex[65];
@@ -666,13 +885,15 @@ static void serve_binary(hub *owner, int fd, SSL *tls, const char *peer_gate,
                     reply_text(&reply, GATE_ERROR, "report rejected");
                 } else {
                     if (recorded == 1) {
-                        if (pthread_mutex_lock(&owner->metrics.store_lock) != 0)
+                        if (pthread_mutex_lock(&owner->metrics.store_lock) != 0) {
                             break;
+                        }
                         gate_ticket *found = gate_store_find(&owner->store, barcode);
                         if (found)
                             (void)admission_scan(&owner->entries[found - owner->store.items]);
-                        if (pthread_mutex_unlock(&owner->metrics.store_lock) != 0)
+                        if (pthread_mutex_unlock(&owner->metrics.store_lock) != 0) {
                             break;
+                        }
                         extern void status_set_duplicates(unsigned count);
                         status_set_duplicates(reports_duplicate_count(&owner->reports));
                         (void)metrics_record(&owner->metrics, NULL);
@@ -844,9 +1065,6 @@ static void *pool_worker(void *argument) {
 }
 
 int dc_probe_start(gate_watch *watch);
-int status_start(const char *path, SSL_CTX *context);
-int hub_sync_start(void);
-void status_set_duplicates(unsigned count);
 
 int main(int argc, char **argv) {
     if (argc != 4 || (strcmp(argv[3], "per-connection") != 0 && strcmp(argv[3], "pool") != 0)) {
@@ -867,10 +1085,24 @@ int main(int argc, char **argv) {
     owner.admission_mode = ADMISSION_MUTEX;
     owner.mac_directory = getenv("GATEPOST_MAC_KEY_DIR");
     int listener = -1;
-    if (gate_store_load(&owner.store, argv[1]) != 0) {
+    unsigned char *start_bytes = NULL;
+    size_t start_length = 0;
+    if (read_list(argv[1], &start_bytes, &start_length) != 0) {
         gate_log_errno("tickets");
         goto finish;
     }
+    if (gate_store_load_bytes(&owner.store, (const char *)start_bytes, start_length) != 0) {
+        free(start_bytes);
+        gate_log_errno("tickets");
+        goto finish;
+    }
+    season_snapshot *first = season_snapshot_new(start_bytes, start_length);
+    if (!first) {
+        free(start_bytes);
+        gate_log_errno("tickets");
+        goto finish;
+    }
+    (void)season_snapshot_swap(first);
     owner.entries = calloc(owner.store.count ? owner.store.count : 1, sizeof *owner.entries);
     if (!owner.entries) {
         gate_log_errno("calloc");
@@ -904,11 +1136,11 @@ int main(int argc, char **argv) {
         gate_log_errno("gate_watch_start");
         goto finish;
     }
-    if (getenv("GATEPOST_STATUS") && status_start(argv[1], owner.tls_context) != 0) {
+    if (getenv("GATEPOST_STATUS") && status_start(owner.tls_context) != 0) {
         gate_log_errno("status_start");
         goto finish;
     }
-    if (getenv("GATEPOST_SYNC") && hub_sync_start() != 0) {
+    if (getenv("GATEPOST_SYNC") && hub_sync_start(season_install, &owner) != 0) {
         gate_log_errno("hub_sync_start");
         goto finish;
     }

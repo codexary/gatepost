@@ -17,4 +17,19 @@ holding a ticket mutex.
 The report store holds its own `lock` across journal writes and never holds it
 with `store_lock`. After `reports_record` returns for a new report, the hub
 marks its ticket under `store_lock`, then the ticket's admission lock, as a
-scan does. Startup journal loading marks tickets before any listener starts.
+scan does. Before a season switch takes `store_lock`, it copies the recorded
+barcodes under the report store's lock and releases that lock. Under `store_lock`,
+it carries used marks from the old entries by barcode, then marks the copied
+barcodes. A report recorded after that copy and before the switch marks its ticket
+in the old list, where the switch carries it; but if the ticket is only in the new
+list, the old list has no entry to mark. So after the switch, with no lock held,
+the hub copies the barcodes a second time, then takes `store_lock` again and marks
+them in the new entries, as a report does. A report recorded after the second copy
+marks the new entry itself. Startup journal loading marks tickets before any
+listener starts.
+
+The snapshot leaf lock protects the current list pointer and reference counts.
+`/tickets` and `/metrics` take a reference under this lock, release it, then
+write from the immutable snapshot. A season switch takes the leaf lock while
+holding `store_lock`; no path takes `store_lock` while holding the leaf lock.
+No I/O occurs under the leaf lock.

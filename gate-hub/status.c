@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "log.h"
 #include "prometheus.h"
+#include "season.h"
 #include "tls.h"
 #include <arpa/inet.h>
 #include <errno.h>
@@ -21,7 +22,57 @@
 #include <unistd.h>
 
 enum { STATUS_STEP_MS = 2000, STATUS_CONNECTION_MS = 10000 };
-static const char *ticket_path;
+/* A sender takes one reference, then releases this leaf lock before writing. */
+static pthread_mutex_t snapshot_lock = PTHREAD_MUTEX_INITIALIZER;
+static season_snapshot *current_snapshot;
+season_snapshot *season_snapshot_new(unsigned char *bytes, size_t length) {
+    season_snapshot *snapshot = calloc(1, sizeof *snapshot);
+    unsigned char digest[32];
+    unsigned length_out = 0;
+    if (!snapshot || EVP_Digest(bytes, length, digest, &length_out, EVP_sha256(), NULL) != 1 ||
+        length_out != sizeof digest) {
+        free(snapshot);
+        return NULL;
+    }
+    static const char hex[] = "0123456789abcdef";
+    snapshot->etag[0] = '"';
+    for (size_t i = 0; i < sizeof digest; ++i) {
+        snapshot->etag[1 + i * 2] = hex[digest[i] >> 4];
+        snapshot->etag[2 + i * 2] = hex[digest[i] & 15];
+    }
+    snapshot->etag[65] = '"';
+    snapshot->bytes = bytes;
+    snapshot->length = length;
+    snapshot->installed_at = time(NULL);
+    snapshot->references = 1;
+    return snapshot;
+}
+season_snapshot *season_snapshot_acquire(void) {
+    pthread_mutex_lock(&snapshot_lock);
+    season_snapshot *snapshot = current_snapshot;
+    if (snapshot)
+        ++snapshot->references;
+    pthread_mutex_unlock(&snapshot_lock);
+    return snapshot;
+}
+void season_snapshot_release(season_snapshot *snapshot) {
+    if (!snapshot)
+        return;
+    pthread_mutex_lock(&snapshot_lock);
+    int last = --snapshot->references == 0;
+    pthread_mutex_unlock(&snapshot_lock);
+    if (last) {
+        free(snapshot->bytes);
+        free(snapshot);
+    }
+}
+season_snapshot *season_snapshot_swap(season_snapshot *snapshot) {
+    pthread_mutex_lock(&snapshot_lock);
+    season_snapshot *old = current_snapshot;
+    current_snapshot = snapshot;
+    pthread_mutex_unlock(&snapshot_lock);
+    return old;
+}
 /* Each status thread serves one connection at a time; this is its connection's deadline. */
 static _Thread_local long long connection_deadline_ms;
 static _Thread_local bool connection_timed_out;
@@ -146,54 +197,20 @@ static int send_reply(int fd, SSL *tls, const char *status, const char *type, co
         connection_reply_complete = true;
     return result;
 }
-static int file_etag(FILE *file, char etag[68]) {
-    EVP_MD_CTX *hash = EVP_MD_CTX_new();
-    if (!hash || EVP_DigestInit_ex(hash, EVP_sha256(), NULL) != 1) {
-        EVP_MD_CTX_free(hash);
-        return -1;
-    }
-    char block[8192];
-    size_t n;
-    while ((n = fread(block, 1, sizeof block, file)) > 0)
-        if (EVP_DigestUpdate(hash, block, n) != 1) {
-            EVP_MD_CTX_free(hash);
-            return -1;
-        }
-    unsigned char digest[EVP_MAX_MD_SIZE];
-    unsigned length = 0;
-    int failed = ferror(file) || EVP_DigestFinal_ex(hash, digest, &length) != 1 || length != 32;
-    EVP_MD_CTX_free(hash);
-    if (failed || fseeko(file, 0, SEEK_SET) != 0)
-        return -1;
-    static const char digits[] = "0123456789abcdef";
-    etag[0] = '"';
-    for (size_t i = 0; i < 32; ++i) {
-        etag[1 + i * 2] = digits[digest[i] >> 4];
-        etag[2 + i * 2] = digits[digest[i] & 15];
-    }
-    etag[65] = '"';
-    etag[66] = 0;
-    return 0;
-}
 static void serve_tickets(int fd, SSL *tls, const char *matching, const char *range) {
-    FILE *file = fopen(ticket_path, "rb");
-    if (!file) {
+    season_snapshot *snapshot = season_snapshot_acquire();
+    if (!snapshot) {
         (void)send_reply(fd, tls, "503 Service Unavailable", "text/plain", "", "unavailable\n", 12);
         prometheus_http("tickets", 503);
         return;
     }
-    struct stat st;
-    char etag[68], extra[512];
-    if (fstat(fileno(file), &st) != 0 || st.st_size < 0 || file_etag(file, etag) != 0) {
-        prometheus_http("tickets", 500);
-        fclose(file);
-        return;
-    }
+    const char *etag = snapshot->etag;
+    char extra[512];
     if (matching && strcmp(matching, etag) == 0) {
         snprintf(extra, sizeof extra, "ETag: %s\r\nAccept-Ranges: bytes\r\n", etag);
         (void)send_reply(fd, tls, "304 Not Modified", "application/octet-stream", extra, NULL, 0);
         prometheus_http("tickets", 304);
-        fclose(file);
+        season_snapshot_release(snapshot);
         return;
     }
     off_t start = 0;
@@ -203,14 +220,14 @@ static void serve_tickets(int fd, SSL *tls, const char *matching, const char *ra
         if (sscanf(range, "bytes=%lld-%c", &requested, &tail) != 1 || requested < 0) {
             (void)send_reply(fd, tls, "400 Bad Request", "text/plain", "", "bad range\n", 10);
             prometheus_http("tickets", 400);
-            fclose(file);
+            season_snapshot_release(snapshot);
             return;
         }
-        if (requested >= st.st_size) {
-            snprintf(extra, sizeof extra, "Content-Range: bytes */%lld\r\n", (long long)st.st_size);
+        if ((unsigned long long)requested >= snapshot->length) {
+            snprintf(extra, sizeof extra, "Content-Range: bytes */%zu\r\n", snapshot->length);
             (void)send_reply(fd, tls, "416 Range Not Satisfiable", "text/plain", extra, NULL, 0);
             prometheus_http("tickets", 416);
-            fclose(file);
+            season_snapshot_release(snapshot);
             return;
         }
         start = (off_t)requested;
@@ -219,8 +236,8 @@ static void serve_tickets(int fd, SSL *tls, const char *matching, const char *ra
         snprintf(extra, sizeof extra,
                  "ETag: %s\r\nX-Content-SHA256: %.64s\r\nAccept-Ranges: bytes\r\n"
                  "Content-Range: bytes %lld-%lld/%lld\r\n",
-                 etag, etag + 1, (long long)start, (long long)st.st_size - 1,
-                 (long long)st.st_size);
+                 etag, etag + 1, (long long)start, (long long)snapshot->length - 1,
+                 (long long)snapshot->length);
     else
         snprintf(extra, sizeof extra,
                  "ETag: %s\r\nX-Content-SHA256: %.64s\r\n"
@@ -232,32 +249,37 @@ static void serve_tickets(int fd, SSL *tls, const char *matching, const char *ra
     if (now == (time_t)-1 || !gmtime_r(&now, &utc) ||
         !strftime(date, sizeof date, "%a, %d %b %Y %H:%M:%S GMT", &utc)) {
         prometheus_http_tickets_incomplete();
-        fclose(file);
+        season_snapshot_release(snapshot);
         return;
     }
     int n = snprintf(
         header, sizeof header,
         "HTTP/1.1 %s\r\nDate: %s\r\nContent-Type: application/octet-stream\r\nContent-Length: "
-        "%lld\r\n%sConnection: close\r\n\r\n",
-        range ? "206 Partial Content" : "200 OK", date, (long long)(st.st_size - start), extra);
-    if (n <= 0 || (size_t)n >= sizeof header || write_full(fd, tls, header, (size_t)n) != 0 ||
-        fseeko(file, start, SEEK_SET) != 0) {
+        "%zu\r\n%sConnection: close\r\n\r\n",
+        range ? "206 Partial Content" : "200 OK", date, snapshot->length - (size_t)start, extra);
+    if (n <= 0 || (size_t)n >= sizeof header || write_full(fd, tls, header, (size_t)n) != 0) {
         prometheus_http_tickets_incomplete();
-        fclose(file);
+        season_snapshot_release(snapshot);
         return;
     }
-    char block[8192];
-    size_t count;
-    while ((count = fread(block, 1, sizeof block, file)) > 0)
-        if (write_full(fd, tls, block, count) != 0)
+    int sent = 1;
+    for (size_t offset = (size_t)start; offset < snapshot->length;) {
+        size_t count = snapshot->length - offset;
+        if (count > 8192)
+            count = 8192;
+        if (write_full(fd, tls, snapshot->bytes + offset, count) != 0) {
+            sent = 0;
             break;
-    if (count == 0 && !ferror(file))
+        }
+        offset += count;
+    }
+    if (sent)
         connection_reply_complete = true;
     if (connection_reply_complete)
         prometheus_http("tickets", range ? 206 : 200);
     else
         prometheus_http_tickets_incomplete();
-    fclose(file);
+    season_snapshot_release(snapshot);
 }
 static bool metrics_peer_allowed(const struct sockaddr_in *peer) {
     uint32_t address = ntohl(peer->sin_addr.s_addr);
@@ -275,26 +297,24 @@ static void serve_metrics(int fd, SSL *tls, const struct sockaddr_in *peer) {
         (void)send_reply(fd, tls, "403 Forbidden", "text/plain", "", "forbidden\n", 10);
         return;
     }
-    FILE *file = fopen(ticket_path, "rb");
-    struct stat st;
-    char version[68] = {0};
-    if (!file || fstat(fileno(file), &st) != 0 || file_etag(file, version) != 0) {
-        if (file)
-            fclose(file);
+    season_snapshot *snapshot = season_snapshot_acquire();
+    if (!snapshot) {
         (void)send_reply(fd, tls, "503 Service Unavailable", "text/plain", "", "unavailable\n", 12);
         return;
     }
-    fclose(file);
     time_t now = time(NULL);
-    double age = now >= st.st_mtime ? difftime(now, st.st_mtime) : 0;
-    version[65] = 0;
+    double age = now >= snapshot->installed_at ? difftime(now, snapshot->installed_at) : 0;
+    char version[65];
+    memcpy(version, snapshot->etag + 1, 64);
+    version[64] = 0;
     char *body = NULL;
     size_t length = 0;
-    if (prometheus_render(version + 1, age, &body, &length) == 0) {
+    if (prometheus_render(version, age, &body, &length) == 0) {
         (void)send_reply(fd, tls, "200 OK", "text/plain; version=0.0.4; charset=utf-8", "", body,
                          length);
         free(body);
     }
+    season_snapshot_release(snapshot);
 }
 static void serve_status(int fd, SSL *tls, bool tickets_tls_only, const struct sockaddr_in *peer) {
     char request[2048] = {0};
@@ -486,8 +506,7 @@ static int start_listener(status_listener *settings) {
     }
     return 0;
 }
-int status_start(const char *path, SSL_CTX *context) {
-    ticket_path = path;
+int status_start(SSL_CTX *context) {
     plain_listener.tickets_tls_only = context != NULL;
     if (start_listener(&plain_listener) != 0)
         return -1;

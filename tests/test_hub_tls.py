@@ -540,10 +540,15 @@ class HubTLS(unittest.TestCase):
                 plain_port = listener.getsockname()[1]
         data = self.root / 'tickets.gpb'
         data.write_bytes(b'GPST0001' + b'\0' * 64)
+        public, secret = self.root / 'season-public.hex', self.root / 'season-secret.hex'
+        subprocess.run([str(Path(HUB).with_name('ticket_sign')), 'keygen', str(public),
+                        str(secret)], check=True, capture_output=True, timeout=5)
         stub_log = self.root / 'stub.log'
         command = [sys.executable, str(SOURCE / 'lab/stub.py'),
                    '--data', str(data), '--plain-port', str(plain_port),
-                   '--tls-port', '8443', '--credentials-dir', str(self.certs / 'dc')]
+                   '--tls-port', '8443', '--credentials-dir', str(self.certs / 'dc'),
+                   '--season-key', str(secret), '--season-count', '100', '--season-signer',
+                   str(Path(HUB).with_name('ticket_sign'))]
         with stub_log.open('wb') as log:
             stub = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=log)
             try:
@@ -563,7 +568,7 @@ class HubTLS(unittest.TestCase):
                                 'hub startup timed out')
                 self.assertTrue(self.hub.stdout.readline().startswith(b'listening='))
                 self.wait_for_log(b'event=dc_sync state=available', timeout=15)
-                self.assertIn('GET /tickets.gpb HTTP/1.1', stub_log.read_text())
+                self.assertIn('GET /season.txt HTTP/1.1', stub_log.read_text())
             finally:
                 self.stop()
                 stub.terminate()

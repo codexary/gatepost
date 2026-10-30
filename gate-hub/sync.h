@@ -10,5 +10,6 @@ int hub_sync_tls_files_set(void);
 const char *hub_dc_host(void);
 int hub_sync_once(const char *url, const char *output, const char *connect_to,
                   hub_sync_failure *failure);
-int hub_sync_start(void);
+typedef int (*hub_sync_install)(int download_ok, const char *output, void *context);
+int hub_sync_start(hub_sync_install install, void *context);
 #endif

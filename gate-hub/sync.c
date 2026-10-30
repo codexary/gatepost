@@ -206,7 +206,7 @@ int hub_sync_once(const char *url, const char *output, const char *connect_to,
                 snprintf(conditional, sizeof conditional, "If-Range: %s", etag);
                 headers = curl_slist_append(headers, conditional);
             }
-        } else if (etag[0] && access(output, F_OK) == 0) {
+        } else if (etag[0] && digest_matches(output, etag)) {
             snprintf(conditional, sizeof conditional, "If-None-Match: %s", etag);
             headers = curl_slist_append(headers, conditional);
         }
@@ -311,15 +311,21 @@ configure_failed:
     curl_global_cleanup();
     return -1;
 }
-static void *sync_loop(void *unused) {
-    (void)unused;
+typedef struct {
+    hub_sync_install install;
+    void *context;
+} sync_context;
+static void *sync_loop(void *opaque) {
+    sync_context settings = *(sync_context *)opaque;
+    free(opaque);
     int last_result = -2;
     const char *last_reason = NULL;
     for (;;) {
         int tls = hub_sync_tls_files_set();
         const char *port = tls ? "8443" : "8080";
-        const char *url = tls ? "https://api.elsworne.example:8443/tickets.gpb"
-                              : "http://api.elsworne.example:8080/tickets.gpb";
+        const char *url = tls ? "https://api.elsworne.example:8443/season.txt"
+                              : "http://api.elsworne.example:8080/season.txt";
+        const char *output = "/tmp/gatepost-season.txt";
         const char *host = hub_dc_host();
         char connect_to[512];
         int length = host ? snprintf(connect_to, sizeof connect_to, "api.elsworne.example:%s:%s:%s",
@@ -328,13 +334,13 @@ static void *sync_loop(void *unused) {
         hub_sync_failure failure = {.curl_result = CURLE_FAILED_INIT};
         int result = length < 0 || length >= (int)sizeof connect_to
                          ? -1
-                         : hub_sync_once(url, "/tmp/gatepost-tickets.gpb", host ? connect_to : NULL,
-                                         &failure);
+                         : hub_sync_once(url, output, host ? connect_to : NULL, &failure);
         const char *reason = result == 0            ? NULL
                              : failure.local_reason ? failure.local_reason
                                                     : gate_curl_failure_reason(failure.curl_result,
                                                                                failure.http_status);
-        prometheus_sync(result == 0);
+        int installed = settings.install(result == 0, output, settings.context);
+        prometheus_sync(installed);
         if (result != last_result ||
             (result != 0 && last_reason && strcmp(last_reason, reason) != 0)) {
             if (result == 0)
@@ -348,10 +354,15 @@ static void *sync_loop(void *unused) {
     }
     return NULL;
 }
-int hub_sync_start(void) {
+int hub_sync_start(hub_sync_install install, void *context) {
+    sync_context *settings = malloc(sizeof *settings);
+    if (!settings)
+        return -1;
+    *settings = (sync_context){install, context};
     pthread_t thread;
-    int rc = pthread_create(&thread, NULL, sync_loop, NULL);
+    int rc = pthread_create(&thread, NULL, sync_loop, settings);
     if (rc) {
+        free(settings);
         errno = rc;
         return -1;
     }

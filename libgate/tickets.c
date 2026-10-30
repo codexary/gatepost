@@ -22,48 +22,9 @@ void gate_store_free(gate_store *store) {
 #define GATE_STORE_BUDGET ((size_t)128 * 1024 * 1024)
 #endif
 
-int gate_store_load(gate_store *store, const char *path) {
-    FILE *file = fopen(path, "rb");
-    if (!file)
-        return -1;
-    struct stat before, after;
-    int fd = fileno(file);
-    if (fd < 0 || fstat(fd, &before) != 0 || !S_ISREG(before.st_mode) || before.st_size < 0) {
-        fclose(file);
-        errno = EINVAL;
-        return -1;
-    }
-    size_t old_bytes = store->capacity * sizeof *store->items;
-    if (store->arena_bytes > GATE_STORE_BUDGET - old_bytes) {
-        fclose(file);
-        errno = EFBIG;
-        return -1;
-    }
-    old_bytes += store->arena_bytes;
-    if ((uintmax_t)before.st_size >= GATE_STORE_BUDGET ||
-        old_bytes > GATE_STORE_BUDGET - (size_t)before.st_size - 1) {
-        fclose(file);
-        errno = EFBIG;
-        return -1;
-    }
-    size_t bytes = (size_t)before.st_size;
-    char *data = malloc(bytes + 1);
-    if (!data) {
-        fclose(file);
-        return -1;
-    }
-    size_t read_bytes = fread(data, 1, bytes, file);
-    int extra = fgetc(file);
-    int read_error = ferror(file);
-    int stat_error = fstat(fd, &after);
-    int close_error = fclose(file);
-    if (read_bytes != bytes || extra != EOF || read_error || stat_error || close_error ||
-        before.st_size != after.st_size || before.st_mtim.tv_sec != after.st_mtim.tv_sec ||
-        before.st_mtim.tv_nsec != after.st_mtim.tv_nsec) {
-        free(data);
-        errno = EAGAIN;
-        return -1;
-    }
+/* Parse a list in DATA (BYTES bytes plus room for a terminator), which this function owns and
+   frees on failure. OLD_BYTES is the current store's memory, already checked against the budget. */
+static int load_owned(gate_store *store, char *data, size_t bytes, size_t old_bytes) {
     data[bytes] = '\0';
     size_t count = 0;
     for (size_t start = 0; start < bytes;) {
@@ -122,6 +83,69 @@ int gate_store_load(gate_store *store, const char *path) {
     gate_store_free(store);
     *store = next;
     return 0;
+}
+
+int gate_store_load(gate_store *store, const char *path) {
+    FILE *file = fopen(path, "rb");
+    if (!file)
+        return -1;
+    struct stat before, after;
+    int fd = fileno(file);
+    if (fd < 0 || fstat(fd, &before) != 0 || !S_ISREG(before.st_mode) || before.st_size < 0) {
+        fclose(file);
+        errno = EINVAL;
+        return -1;
+    }
+    size_t old_bytes = store->capacity * sizeof *store->items;
+    if (store->arena_bytes > GATE_STORE_BUDGET - old_bytes) {
+        fclose(file);
+        errno = EFBIG;
+        return -1;
+    }
+    old_bytes += store->arena_bytes;
+    if ((uintmax_t)before.st_size >= GATE_STORE_BUDGET ||
+        old_bytes > GATE_STORE_BUDGET - (size_t)before.st_size - 1) {
+        fclose(file);
+        errno = EFBIG;
+        return -1;
+    }
+    size_t bytes = (size_t)before.st_size;
+    char *data = malloc(bytes + 1);
+    if (!data) {
+        fclose(file);
+        return -1;
+    }
+    size_t read_bytes = fread(data, 1, bytes, file);
+    int extra = fgetc(file);
+    int read_error = ferror(file);
+    int stat_error = fstat(fd, &after);
+    int close_error = fclose(file);
+    if (read_bytes != bytes || extra != EOF || read_error || stat_error || close_error ||
+        before.st_size != after.st_size || before.st_mtim.tv_sec != after.st_mtim.tv_sec ||
+        before.st_mtim.tv_nsec != after.st_mtim.tv_nsec) {
+        free(data);
+        errno = EAGAIN;
+        return -1;
+    }
+    return load_owned(store, data, bytes, old_bytes);
+}
+
+int gate_store_load_bytes(gate_store *store, const char *source, size_t bytes) {
+    size_t old_bytes = store->capacity * sizeof *store->items;
+    if (store->arena_bytes > GATE_STORE_BUDGET - old_bytes) {
+        errno = EFBIG;
+        return -1;
+    }
+    old_bytes += store->arena_bytes;
+    if (bytes >= GATE_STORE_BUDGET || old_bytes > GATE_STORE_BUDGET - bytes - 1) {
+        errno = EFBIG;
+        return -1;
+    }
+    char *data = malloc(bytes + 1);
+    if (!data)
+        return -1;
+    memcpy(data, source, bytes);
+    return load_owned(store, data, bytes, old_bytes);
 }
 
 gate_ticket *gate_store_find(gate_store *store, const char *barcode) {

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Exercise gate list heartbeats, compatibility, and the bounded metric table."""
+import atexit
 import hashlib
+import http.client
 import os
 from pathlib import Path
 import select
@@ -11,9 +13,52 @@ import sys
 import tempfile
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 GATED, HUB = sys.argv[1:]
 STATUS = ('127.0.0.1', 8081)
+SYNC_OUTPUT = Path('/tmp/gatepost-season.txt')
+
+
+def clean_sync_files():
+    for path in SYNC_OUTPUT.parent.glob(SYNC_OUTPUT.name + '*'):
+        path.unlink(missing_ok=True)
+
+
+class SeasonHandler(BaseHTTPRequestHandler):
+    body = b''
+
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        if self.path != '/season.txt':
+            self.send_error(404)
+            return
+        body = self.body
+        etag = '"' + hashlib.sha256(body).hexdigest() + '"'
+        matching = self.headers.get('If-None-Match') == etag
+        if matching:
+            self.send_response(304)
+        else:
+            self.send_response(200)
+        self.send_header('ETag', etag)
+        if not matching:
+            self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        if not matching:
+            self.wfile.write(body)
+
+
+def list_etag():
+    peer = http.client.HTTPConnection(*STATUS, timeout=2)
+    try:
+        peer.request('GET', '/tickets')
+        answer = peer.getresponse()
+        answer.read()
+        return answer.getheader('ETag')
+    finally:
+        peer.close()
 
 
 def free_port():
@@ -101,8 +146,13 @@ def until(check, timeout, message):
     raise AssertionError(message)
 
 
-def start_hub(source, port):
+def start_hub(source, port, sync=False):
     env = dict(os.environ, GATEPOST_STATUS='1')
+    if sync:
+        env.update(GATEPOST_SYNC='1', GATEPOST_DC_HOST='127.0.0.1')
+    else:
+        env.pop('GATEPOST_SYNC', None)
+        env.pop('GATEPOST_DC_HOST', None)
     hub = subprocess.Popen([HUB, str(source), str(port), 'pool'], env=env,
                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     until(lambda: hub.poll() is None and status_ready(), 4, 'hub status listener did not start')
@@ -147,13 +197,19 @@ def fake_hub(listener, stop, seen, scans):
 
 
 with tempfile.TemporaryDirectory() as directory:
+    atexit.register(clean_sync_files)
+    clean_sync_files()
     root = Path(directory)
     source = root / 'hub.txt'
     source.write_text('GP-000000000001\n')
+    SeasonHandler.body = source.read_bytes()
+    server = ThreadingHTTPServer(('127.0.0.1', 8080), SeasonHandler)
+    server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    server_thread.start()
     gate_file = root / 'gate.txt'
     gate_file.write_text('GP-999999999999\n')
     port = free_port()
-    hub = start_hub(source, port)
+    hub = start_hub(source, port, sync=True)
     gate = None
     try:
         gate = subprocess.Popen([GATED, '--hub', f'127.0.0.1:{port}', '--gate-id', 'fresh',
@@ -184,7 +240,10 @@ with tempfile.TemporaryDirectory() as directory:
         finally:
             other.terminate()
             other.communicate(timeout=5)
-        source.write_text('GP-000000000002\n')
+        SeasonHandler.body = b'GP-000000000002\n'
+        next_etag = '"' + hashlib.sha256(SeasonHandler.body).hexdigest() + '"'
+        until(lambda: list_etag() == next_etag, 30,
+              'hub did not install the changed data-centre list within 30 seconds')
         data = metrics()
         assert value(data, 'fresh', 'stale') == 1, 'gate did not become stale after hub list changed'
         until(lambda: has_status(metrics(), 'fresh', 'current'), 25,
@@ -197,7 +256,7 @@ with tempfile.TemporaryDirectory() as directory:
             kind, body = rpc(peer, 2, 3, 1, b'GP-999999999999')
             assert (kind, body) == (4, b'REJECT'), \
                 f'unidentified SCAN reply changed: {(kind, body)!r}'
-            version = hashlib.sha256(source.read_bytes()).hexdigest().encode()
+            version = hashlib.sha256(SeasonHandler.body).hexdigest().encode()
             kind, body = rpc(peer, 2, 5, 2, b'list=' + version)
             assert kind == 6 and body.startswith(b'scans='), \
                 f'unidentified CONFIG reply changed: {(kind, body)!r}'
@@ -249,6 +308,10 @@ with tempfile.TemporaryDirectory() as directory:
             gate.communicate(timeout=5)
         hub.terminate()
         _, logs = hub.communicate(timeout=5)
+        server.shutdown()
+        server.server_close()
+        server_thread.join(timeout=2)
+        clean_sync_files()
     assert logs.count(b'event=gate_list state=invalid gate=invalid') == 1, \
         f'invalid CONFIG warning should appear once for two requests: {logs!r}'
     assert b'event=gate_list state=invalid gate=unknown' not in logs, \

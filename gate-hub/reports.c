@@ -5,6 +5,7 @@
 #include "security.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -70,10 +71,10 @@ static int add_entry(report_store *reports, const char *id, const char *gate_id,
     snprintf(entry->barcode, sizeof entry->barcode, "%s", barcode);
     return 0;
 }
-static void mark_used(report_store *reports, const char *barcode) {
-    gate_ticket *ticket = gate_store_find(reports->tickets, barcode);
+static void mark_used(gate_store *tickets, admission *admissions, const char *barcode) {
+    gate_ticket *ticket = gate_store_find(tickets, barcode);
     if (ticket)
-        (void)admission_scan(&reports->admissions[ticket - reports->tickets->items]);
+        (void)admission_scan(&admissions[ticket - tickets->items]);
 }
 static int write_all(int fd, const char *line, size_t length) {
     while (length) {
@@ -96,8 +97,6 @@ int reports_init(report_store *reports, const char *path, gate_store *tickets,
         return -1;
     reports->initialized = 1;
     strcpy(reports->path, path);
-    reports->tickets = tickets;
-    reports->admissions = admissions;
     FILE *file = fopen(path, "r");
     if (!file)
         return errno == ENOENT ? 0 : -1;
@@ -112,7 +111,7 @@ int reports_init(report_store *reports, const char *path, gate_store *tickets,
             result = -1;
             break;
         }
-        mark_used(reports, barcode);
+        mark_used(tickets, admissions, barcode);
     }
     if (ferror(file))
         result = -1;
@@ -210,6 +209,34 @@ unsigned reports_duplicate_count(report_store *reports) {
     unsigned count = reports->duplicates;
     (void)pthread_mutex_unlock(&reports->lock);
     return count;
+}
+int reports_barcodes_copy(report_store *reports, char (**barcodes)[GATE_BARCODE_MAX + 1],
+                          size_t *count) {
+    int rc = pthread_mutex_lock(&reports->lock);
+    if (rc) {
+        errno = rc;
+        return -1;
+    }
+    size_t length = reports->count;
+    char(*copy)[GATE_BARCODE_MAX + 1] = NULL;
+    if (length) {
+        if (length > SIZE_MAX / sizeof *copy) {
+            pthread_mutex_unlock(&reports->lock);
+            errno = ENOMEM;
+            return -1;
+        }
+        copy = malloc(length * sizeof *copy);
+        if (!copy) {
+            pthread_mutex_unlock(&reports->lock);
+            return -1;
+        }
+        for (size_t i = 0; i < length; ++i)
+            strcpy(copy[i], reports->entries[i].barcode);
+    }
+    pthread_mutex_unlock(&reports->lock);
+    *barcodes = copy;
+    *count = length;
+    return 0;
 }
 void reports_free(report_store *reports) {
     free(reports->entries);

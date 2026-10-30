@@ -277,7 +277,7 @@ int prometheus_render(const char *version, double age, char **body, size_t *leng
             "gatepost_ticket_list_info{version=\"%s\"} 1\n",
             version);
     fprintf(out,
-            "# HELP gatepost_ticket_list_age_seconds Seconds since list modification.\n"
+            "# HELP gatepost_ticket_list_age_seconds Seconds since the active list was installed.\n"
             "# TYPE gatepost_ticket_list_age_seconds gauge\n"
             "gatepost_ticket_list_age_seconds %.0f\n",
             age);

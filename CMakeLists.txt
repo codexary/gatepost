@@ -204,21 +204,19 @@ add_test(NAME sync_metrics COMMAND ${Python3_EXECUTABLE}
 add_test(NAME hub_season_reload COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_hub_season_reload.py
   $<TARGET_FILE:gate-hub-test> $<TARGET_FILE:ticket_sign>)
-# This commit records the failure; the next commit removes this property so the test must pass.
-set_tests_properties(hub_season_reload PROPERTIES TIMEOUT 90
-  PASS_REGULAR_EXPRESSION "result: season-only ticket still rejected 10 s after a successful sync [(]successes=[0-9]+[)]")
+set_tests_properties(hub_season_reload PROPERTIES TIMEOUT 90)
+add_test(NAME hub_season_report_switch COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/tests/test_hub_season_report_switch.py
+  $<TARGET_FILE:gate-hub-test> $<TARGET_FILE:ticket_sign>)
+set_tests_properties(hub_season_report_switch PROPERTIES TIMEOUT 90 RESOURCE_LOCK status_ports)
 add_test(NAME hub_served_list COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_hub_served_list.py
   $<TARGET_FILE:gate-hub-test> $<TARGET_FILE:ticket_sign>)
-# This commit records the failure; the next commit removes this property so the test must pass.
-set_tests_properties(hub_served_list PROPERTIES TIMEOUT 40
-  PASS_REGULAR_EXPRESSION "result: /tickets served the changed file while the hub decides with the list it loaded")
+set_tests_properties(hub_served_list PROPERTIES TIMEOUT 40)
 add_test(NAME hub_tickets_send_change COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_hub_tickets_send_change.py
   $<TARGET_FILE:gate-hub-test> $<TARGET_FILE:ticket_sign>)
-# This commit records the failure; the next commit removes this property so the test must pass.
-set_tests_properties(hub_tickets_send_change PROPERTIES TIMEOUT 240
-  PASS_REGULAR_EXPRESSION "result: grown file: sent 1048576 bytes beyond Content-Length [0-9]+[\r\n]+result: shrunk file: sent [0-9]+ of [0-9]+ body bytes and counted the reply as 200")
+set_tests_properties(hub_tickets_send_change PROPERTIES TIMEOUT 240)
 add_test(NAME monitoring_config COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_monitoring_config.py $<TARGET_FILE:gate-hub-test>)
 add_test(NAME hub_shutdown COMMAND ${Python3_EXECUTABLE}
@@ -247,6 +245,9 @@ add_test(NAME ticket_reply_count COMMAND ${Python3_EXECUTABLE}
 set_tests_properties(ticket_reply_count PROPERTIES TIMEOUT 60)
 add_test(NAME http_sync_integrity COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_http_sync.py $<TARGET_FILE:hub-sync>)
+add_test(NAME hub_sync_stale_etag COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_SOURCE_DIR}/tests/test_hub_sync_stale_etag.py $<TARGET_FILE:hub-sync>)
+set_tests_properties(hub_sync_stale_etag PROPERTIES TIMEOUT 20)
 add_test(NAME protocol_compat COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_protocol_compat.py $<TARGET_FILE:gate-hub-test>)
 add_test(NAME gate_list_version COMMAND ${Python3_EXECUTABLE}
@@ -276,6 +277,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     ${CMAKE_SOURCE_DIR}/tests/test_ticket_install_fsync.py $<TARGET_FILE:gated-test>)
   add_test(NAME hub_sync_fsync COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_SOURCE_DIR}/tests/test_hub_sync_fsync.py $<TARGET_FILE:hub-sync>)
+  add_test(NAME hub_season_fsync COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_SOURCE_DIR}/tests/test_hub_season_fsync.py $<TARGET_FILE:gate-hub-test>)
+  set_tests_properties(hub_season_fsync PROPERTIES TIMEOUT 30 RESOURCE_LOCK status_ports)
 endif()
 add_test(NAME status_deadline COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_status_deadline.py $<TARGET_FILE:gate-hub-test> $<TARGET_FILE:gate-hub>)
