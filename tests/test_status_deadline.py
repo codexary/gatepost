@@ -5,7 +5,7 @@ Three clients each hold a connection while another client asks for /status:
 a silent client sends nothing; a stalled reader asks for the ticket list and reads nothing;
 a slow reader takes what has arrived every 1.5 seconds, so each send by the hub completes
 within two seconds. The hub must cut the first two after the two-second step and the third at the
-ten-second connection deadline, and /status must answer once each one is cut. A client that
+ten-second connection deadline, while /status must answer with each one still held. A client that
 then reads the whole list must still get all of it: the deadlines must not cut a normal download.
 """
 import os
@@ -228,6 +228,13 @@ with tempfile.TemporaryDirectory() as directory:
         port = reserved.getsockname()[1]
     hub = subprocess.Popen([HUB, str(tickets), str(port), 'pool'], env=environment,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    log_lines = []
+    def collect_log():
+        for entry in iter(hub.stderr.readline, b''):
+            log_lines.append(entry)
+
+    logger = threading.Thread(target=collect_log, daemon=True)
+    logger.start()
     gate = tls_context(certs)
     try:
         assert select.select([hub.stdout], [], [], 5)[0], 'TLS hub startup timed out'
@@ -266,23 +273,36 @@ with tempfile.TemporaryDirectory() as directory:
                                       b'Host: 10.77.20.10:8444\r\n\r\n')
         assert head.startswith(b'HTTP/1.1 400 Bad Request')
 
+        # Each client is cut by the hub before the next starts, so the three timeout
+        # logs stay in order and held[0], held[1], held[2] keep their meaning.
         silent = socket.create_connection(('127.0.0.1', 8444), timeout=15)
         time.sleep(.2)
         line, waited = tls_status(gate, 5)
         print(f'tls_silent_client status={line} waited_s={waited:.1f}')
-        assert line == 'HTTP/1.1 200 OK' and waited <= 3
+        assert line == 'HTTP/1.1 200 OK' and waited <= 1
+        silent.settimeout(5)
+        try:
+            assert silent.recv(1) == b''
+        except ConnectionResetError:
+            pass
         silent.close()
 
+        stalled_started = time.monotonic()
         stalled = tls_client(gate, window=4096)
         stalled.sendall(TICKETS)
         time.sleep(.5)
         line, waited = tls_status(gate, 12)
         print(f'tls_stalled_reader status={line} waited_s={waited:.1f}')
-        # Once reading stops, buffer sizes determine how long the kernel still takes bytes.
-        # Only require the listener to recover before the connection deadline.
-        assert line == 'HTTP/1.1 200 OK' and waited < 9
+        assert line == 'HTTP/1.1 200 OK' and waited <= 1
+        while time.monotonic() - stalled_started <= 10.5:
+            if sum(b'event=status_client state=timeout' in item for item in list(log_lines)) >= 2:
+                break
+            time.sleep(.02)
+        else:
+            assert False, 'stalled reader was not cut by the hub'
         stalled.close()
 
+        slow_started = time.monotonic()
         slow = tls_client(gate, window=262144)
         slow.sendall(TICKETS)
         stop = threading.Event()
@@ -291,7 +311,15 @@ with tempfile.TemporaryDirectory() as directory:
         time.sleep(.5)
         line, waited = tls_status(gate, 15)
         print(f'tls_slow_reader status={line} waited_s={waited:.1f}')
-        assert line == 'HTTP/1.1 200 OK' and 8 <= waited <= 11
+        assert line == 'HTTP/1.1 200 OK' and waited <= 1
+        # The hub's close comes after the data still in its send buffer, so the reader may see
+        # end of file seconds after the cut; the hub's own timeout line marks the cut.
+        while time.monotonic() - slow_started <= 15:
+            if sum(b'event=status_client state=timeout' in item for item in list(log_lines)) >= 3:
+                break
+            time.sleep(.02)
+        else:
+            assert False, 'slow reader was not cut by the hub within 15 s'
         stop.set()
         reader.join(timeout=2)
         slow.close()
@@ -304,13 +332,20 @@ with tempfile.TemporaryDirectory() as directory:
             except (OSError, ssl.SSLError):
                 reply = b''
             assert not reply.startswith(b'HTTP/'), (device, reply)
-        # Port 8444 serves one connection at a time, in the order the hub accepts them, so when
-        # this reply arrives the hub has finished both refused handshakes, their log lines included.
-        line, waited = tls_status(gate, 5)
-        assert line == 'HTTP/1.1 200 OK', (line, waited)
+        # With four workers both refused handshakes can still be logging when their clients see the
+        # refusal, so asking for status once more no longer proves anything: wait for both lines.
+        logged_started = time.monotonic()
+        while time.monotonic() - logged_started <= 5:
+            if sum(b'event=status_client state=handshake_failed' in item for item in list(log_lines)) >= 2:
+                break
+            time.sleep(.02)
+        else:
+            assert False, 'refused handshakes were not logged within 5 s'
     finally:
         hub.terminate()
-        _, log = hub.communicate(timeout=5)
+        hub.wait(timeout=5)
+        logger.join(timeout=2)
+        log = b''.join(log_lines)
     held = [int(ms) for ms in re.findall(rb'event=status_client state=timeout .*held_ms=(\d+)', log)]
     failed = re.findall(rb'level=WARN event=status_client state=handshake_failed[^\n]*\n', log)
     listener = re.findall(rb'level=INFO event=ticket_listener port=8444 state=tls', log)
@@ -320,10 +355,11 @@ with tempfile.TemporaryDirectory() as directory:
     assert (len(held) == 3 and held[0] <= 3000 and held[1] < 9000 and
             9500 <= held[2] <= 10500), held
     # The silent client timed out before its handshake: that is a timeout, not a refusal.
-    assert failed == [
+    # With four workers either refusal may be logged first, so the order is not checked.
+    assert sorted(failed) == sorted([
         b'level=WARN event=status_client state=handshake_failed '
         b'reason=no_certificate peer=127.0.0.1\n',
         b'level=WARN event=status_client state=handshake_failed '
         b'reason=certificate_invalid peer=127.0.0.1\n',
-    ], failed
+    ]), failed
     assert len(listener) == 1, listener

@@ -33,3 +33,5 @@ The snapshot leaf lock protects the current list pointer and reference counts.
 write from the immutable snapshot. A season switch takes the leaf lock while
 holding `store_lock`; no path takes `store_lock` while holding the leaf lock.
 No I/O occurs under the leaf lock.
+
+The 8444 work queue mutex is a leaf. It is held only while adding or taking a connection; no other lock is held and no I/O occurs under it. The full-queue counter is updated after the mutex is released. The 7000 queue keeps its existing behavior: it updates `gatepost_worker_queue_depth` while holding its queue mutex.

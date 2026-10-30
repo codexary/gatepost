@@ -45,6 +45,7 @@ static struct {
     unsigned long long http_other[HTTP_STATUSES];
     unsigned long long http_tickets_incomplete;
     unsigned long long tls_failures[2][TLS_REASONS];
+    unsigned long long status_queue_full;
 } data = {.lock = PTHREAD_MUTEX_INITIALIZER};
 
 static gate_record *find_gate(const char *name, int fold_when_full) {
@@ -197,6 +198,12 @@ void prometheus_tls_failure(int status_listener, const char *reason) {
     ++data.tls_failures[status_listener ? 1 : 0][index < TLS_REASONS ? index : protocol];
     (void)pthread_mutex_unlock(&data.lock);
 }
+void prometheus_status_queue_full(void) {
+    if (pthread_mutex_lock(&data.lock) != 0)
+        return;
+    ++data.status_queue_full;
+    (void)pthread_mutex_unlock(&data.lock);
+}
 int prometheus_render(const char *version, double age, char **body, size_t *length) {
     FILE *out = open_memstream(body, length);
     if (!out)
@@ -314,6 +321,12 @@ int prometheus_render(const char *version, double age, char **body, size_t *leng
                     "gatepost_tls_handshake_failures_total{listener=\"%s\",reason=\"%s\"} %llu\n",
                     listener ? "status" : "gate", tls_reasons[reason],
                     data.tls_failures[listener][reason]);
+    fprintf(out,
+            "# HELP gatepost_status_queue_full_total TLS status connections refused when the work "
+            "queue is full.\n"
+            "# TYPE gatepost_status_queue_full_total counter\n"
+            "gatepost_status_queue_full_total{listener=\"status\"} %llu\n",
+            data.status_queue_full);
     (void)pthread_mutex_unlock(&data.lock);
     if (fclose(out) != 0) {
         free(*body);

@@ -5,6 +5,7 @@
 #include "metrics.h"
 #include "prometheus.h"
 #include "protocol_io.h"
+#include "queue.h"
 #include "report.h"
 #include "reports.h"
 #include "season.h"
@@ -31,16 +32,6 @@
 
 /* SCAN, gate ID and barcode, with room to read LF and append NUL. */
 enum { LINE_SIZE = 5 + 63 + 1 + GATE_BARCODE_MAX + 2, QUEUE_SIZE = 64, WORKERS = 8 };
-typedef struct {
-    int fd;
-    struct sockaddr_in address;
-} accepted_client;
-typedef struct {
-    accepted_client sockets[QUEUE_SIZE];
-    size_t head, tail, count;
-    pthread_mutex_t mutex;
-    pthread_cond_t not_empty, not_full;
-} queue;
 typedef struct {
     gate_store store;
     admission *entries;
@@ -1000,59 +991,6 @@ static void *connection_thread(void *argument) {
     return NULL;
 }
 
-static int queue_init(queue *q) {
-    if (pthread_mutex_init(&q->mutex, NULL) != 0)
-        return -1;
-    if (pthread_cond_init(&q->not_empty, NULL) != 0) {
-        pthread_mutex_destroy(&q->mutex);
-        return -1;
-    }
-    if (pthread_cond_init(&q->not_full, NULL) != 0) {
-        pthread_cond_destroy(&q->not_empty);
-        pthread_mutex_destroy(&q->mutex);
-        return -1;
-    }
-    return 0;
-}
-
-static int queue_put(queue *q, accepted_client accepted) {
-    if (pthread_mutex_lock(&q->mutex) != 0)
-        return -1;
-    while (q->count == QUEUE_SIZE)
-        if (pthread_cond_wait(&q->not_full, &q->mutex) != 0) {
-            pthread_mutex_unlock(&q->mutex);
-            return -1;
-        }
-    q->sockets[q->tail] = accepted;
-    q->tail = (q->tail + 1) % QUEUE_SIZE;
-    ++q->count;
-    prometheus_queue(q->count);
-    int result = pthread_cond_signal(&q->not_empty);
-    if (pthread_mutex_unlock(&q->mutex) != 0)
-        return -1;
-    return result == 0 ? 0 : -1;
-}
-
-static int queue_get(queue *q, accepted_client *accepted) {
-    if (pthread_mutex_lock(&q->mutex) != 0)
-        return -1;
-    while (q->count == 0)
-        if (pthread_cond_wait(&q->not_empty, &q->mutex) != 0) {
-            pthread_mutex_unlock(&q->mutex);
-            return -1;
-        }
-    *accepted = q->sockets[q->head];
-    q->head = (q->head + 1) % QUEUE_SIZE;
-    --q->count;
-    prometheus_queue(q->count);
-    int result = pthread_cond_signal(&q->not_full);
-    if (pthread_mutex_unlock(&q->mutex) != 0 || result != 0) {
-        close(accepted->fd);
-        return -1;
-    }
-    return 0;
-}
-
 static void *pool_worker(void *argument) {
     hub *owner = argument;
     for (;;) {
@@ -1165,7 +1103,7 @@ int main(int argc, char **argv) {
     }
     bool pooled = strcmp(argv[3], "pool") == 0;
     if (pooled) {
-        if (queue_init(&owner.work) != 0) {
+        if (queue_init(&owner.work, QUEUE_SIZE, prometheus_queue) != 0) {
             gate_log_errno("queue_init");
             goto finish;
         }

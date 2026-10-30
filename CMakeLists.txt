@@ -65,7 +65,7 @@ endif()
 find_package(Threads REQUIRED)
 set(GATE_HUB_SOURCES gate-hub/main.c gate-hub/admission.c gate-hub/metrics.c
   gate-hub/prometheus.c gate-hub/dc_probe.c gate-hub/alert.c gate-hub/sync.c
-  gate-hub/status.c gate-hub/reports.c gate-hub/tls.c)
+  gate-hub/status.c gate-hub/reports.c gate-hub/tls.c gate-hub/queue.c)
 foreach(target gate-hub gate-hub-test)
   add_executable(${target} ${GATE_HUB_SOURCES})
   target_link_libraries(${target} PRIVATE gate gate_security gate_ticket_signature Threads::Threads)
@@ -285,8 +285,6 @@ add_test(NAME status_deadline COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_status_deadline.py $<TARGET_FILE:gate-hub-test> $<TARGET_FILE:gate-hub>)
 add_test(NAME status_tls_workers COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_SOURCE_DIR}/tests/test_status_tls_workers.py $<TARGET_FILE:gate-hub>)
-# This commit records the failure; the next commit removes this property so the test must pass.
-set_tests_properties(status_tls_workers PROPERTIES TIMEOUT 120
-  PASS_REGULAR_EXPRESSION "result: 8444 /status (waited [0-9.]+ s|got no reply within 5 s) behind one client that stopped reading(.|\n)*result: 8444 /status (waited [0-9.]+ s|got no reply within 5 s) behind three clients that stopped reading(.|\n)*result: connection beyond the queue was not closed within 1 s(.|\n)*result: queue-full refusals not counted")
+set_tests_properties(status_tls_workers PROPERTIES TIMEOUT 120)
 set_tests_properties(gated_tls hub_tls device_tls second_hello tls_failure_reasons ticket_fetch_progress http_distribution ticket_reply_count offline_reports protocol_compat gate_list_version status_deadline status_tls_workers sync_metrics hub_season_reload hub_served_list hub_tickets_send_change monitoring_config dc_alerts
   PROPERTIES RESOURCE_LOCK status_ports)

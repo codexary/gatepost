@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "log.h"
 #include "prometheus.h"
+#include "queue.h"
 #include "season.h"
 #include "tls.h"
 #include <arpa/inet.h>
@@ -21,7 +22,12 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { STATUS_STEP_MS = 2000, STATUS_CONNECTION_MS = 10000 };
+enum {
+    STATUS_STEP_MS = 2000,
+    STATUS_CONNECTION_MS = 10000,
+    STATUS_TLS_WORKERS = 4,
+    STATUS_TLS_QUEUE = 16
+};
 /* A sender takes one reference, then releases this leaf lock before writing. */
 static pthread_mutex_t snapshot_lock = PTHREAD_MUTEX_INITIALIZER;
 static season_snapshot *current_snapshot;
@@ -73,7 +79,7 @@ season_snapshot *season_snapshot_swap(season_snapshot *snapshot) {
     pthread_mutex_unlock(&snapshot_lock);
     return old;
 }
-/* Each status thread serves one connection at a time; this is its connection's deadline. */
+/* Each status worker serves one connection at a time; this is its connection's deadline. */
 static _Thread_local long long connection_deadline_ms;
 static _Thread_local bool connection_timed_out;
 static _Thread_local bool connection_tls_fatal;
@@ -410,9 +416,61 @@ typedef struct {
     SSL_CTX *context;
     unsigned short port;
     bool tickets_tls_only;
+    queue work;
 } status_listener;
 static status_listener plain_listener = {.port = 8081};
 static status_listener tls_listener = {.port = 8444};
+
+static void serve_connection(status_listener *settings, accepted_client accepted) {
+    int fd = accepted.fd;
+    struct sockaddr_in peer = accepted.address;
+    SSL_CTX *context = settings->context;
+    long long started = now_ms();
+    connection_deadline_ms = started + STATUS_CONNECTION_MS;
+    connection_timed_out = false;
+    connection_tls_fatal = false;
+    connection_reply_complete = false;
+    char address[INET_ADDRSTRLEN];
+    (void)inet_ntop(AF_INET, &peer.sin_addr, address, sizeof address);
+    char gate_id[64];
+    const char *reason = NULL;
+    SSL *tls = context ? hub_tls_accept(context, fd, gate_id, deadline_io, 0, &reason) : NULL;
+    if (context && !tls) {
+        /* A handshake that ran out of time is logged once below, as a timeout. */
+        if (!connection_timed_out)
+            hub_tls_failure_note(1, &peer, reason);
+        else
+            prometheus_tls_failure(1, "timeout");
+    } else {
+        if (tls)
+            hub_tls_success_note(1, &peer);
+        serve_status(fd, tls, settings->tickets_tls_only, &peer);
+    }
+    bool timed_out_before_close = connection_timed_out;
+    if (tls && connection_reply_complete && !timed_out_before_close && !connection_tls_fatal) {
+        /* A failed close_notify cannot turn a complete reply into a timeout. */
+        (void)SSL_shutdown(tls);
+    }
+    if (timed_out_before_close) {
+        gate_log("WARN", "status_client", "state=timeout peer=%s held_ms=%lld", address,
+                 now_ms() - started);
+    }
+    SSL_free(tls);
+    if (close(fd) != 0)
+        gate_log_errno("status_close");
+}
+
+static void *status_worker(void *argument) {
+    status_listener *settings = argument;
+    for (;;) {
+        accepted_client accepted;
+        if (queue_get(&settings->work, &accepted) < 0)
+            break;
+        serve_connection(settings, accepted);
+    }
+    SSL_CTX_free(settings->context);
+    return NULL;
+}
 
 static void *status_loop(void *argument) {
     status_listener *settings = argument;
@@ -440,6 +498,36 @@ static void *status_loop(void *argument) {
     }
     if (context)
         gate_log("INFO", "ticket_listener", "port=8444 state=tls");
+    if (context) {
+        if (queue_init(&settings->work, STATUS_TLS_QUEUE, NULL) != 0) {
+            gate_log_errno("status_queue_init");
+            close(listener);
+            goto done;
+        }
+        for (int i = 0; i < STATUS_TLS_WORKERS; ++i) {
+            if (SSL_CTX_up_ref(context) != 1) {
+                close(listener);
+                goto done;
+            }
+            pthread_t worker;
+            int rc = pthread_create(&worker, NULL, status_worker, settings);
+            if (rc) {
+                SSL_CTX_free(context);
+                errno = rc;
+                gate_log_errno("pthread_create");
+                close(listener);
+                goto done;
+            }
+            rc = pthread_detach(worker);
+            if (rc) {
+                errno = rc;
+                gate_log_errno("pthread_detach");
+                close(listener);
+                goto done;
+            }
+        }
+    }
+    long long last_full_log = 0;
     for (;;) {
         struct sockaddr_in peer = {0};
         socklen_t peer_length = sizeof peer;
@@ -449,39 +537,26 @@ static void *status_loop(void *argument) {
                 continue;
             break;
         }
-        long long started = now_ms();
-        connection_deadline_ms = started + STATUS_CONNECTION_MS;
-        connection_timed_out = false;
-        connection_tls_fatal = false;
-        connection_reply_complete = false;
-        char address[INET_ADDRSTRLEN];
-        (void)inet_ntop(AF_INET, &peer.sin_addr, address, sizeof address);
-        char gate_id[64];
-        const char *reason = NULL;
-        SSL *tls = context ? hub_tls_accept(context, fd, gate_id, deadline_io, 0, &reason) : NULL;
-        if (context && !tls) {
-            /* A handshake that ran out of time is logged once below, as a timeout. */
-            if (!connection_timed_out)
-                hub_tls_failure_note(1, &peer, reason);
-            else
-                prometheus_tls_failure(1, "timeout");
-        } else {
-            if (tls)
-                hub_tls_success_note(1, &peer);
-            serve_status(fd, tls, settings->tickets_tls_only, &peer);
+        accepted_client accepted = {.fd = fd, .address = peer};
+        if (!context) {
+            serve_connection(settings, accepted);
+            continue;
         }
-        bool timed_out_before_close = connection_timed_out;
-        if (tls && connection_reply_complete && !timed_out_before_close && !connection_tls_fatal) {
-            /* A failed close_notify cannot turn a complete reply into a timeout. */
-            (void)SSL_shutdown(tls);
+        int result = queue_try_put(&settings->work, accepted);
+        if (result == 1) {
+            (void)close(fd);
+            prometheus_status_queue_full();
+            long long now = now_ms();
+            if (now - last_full_log >= 1000) {
+                char address[INET_ADDRSTRLEN];
+                (void)inet_ntop(AF_INET, &peer.sin_addr, address, sizeof address);
+                gate_log("WARN", "status_queue", "state=full peer=%s", address);
+                last_full_log = now;
+            }
+        } else if (result != 0) {
+            (void)close(fd);
+            break;
         }
-        if (timed_out_before_close) {
-            gate_log("WARN", "status_client", "state=timeout peer=%s held_ms=%lld", address,
-                     now_ms() - started);
-        }
-        SSL_free(tls);
-        if (close(fd) != 0)
-            gate_log_errno("status_close");
     }
     if (close(listener) != 0)
         gate_log_errno("status_listener_close");

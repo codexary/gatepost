@@ -13,5 +13,6 @@ void prometheus_sync(int success);
 void prometheus_http(const char *route, int status);
 void prometheus_http_tickets_incomplete(void);
 void prometheus_tls_failure(int status_listener, const char *reason);
+void prometheus_status_queue_full(void);
 int prometheus_render(const char *version, double list_age_seconds, char **body, size_t *length);
 #endif
