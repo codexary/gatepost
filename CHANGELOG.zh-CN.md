@@ -1,0 +1,14 @@
+[English](CHANGELOG.md) | 简体中文
+
+# 更新记录
+
+## 1.0.0 - 2026-11-02
+
+- 在同一个 `gated` daemon 中整合本地扫描、hub 入场决定、离线日志和报告，以及票据列表的原子安装。
+- 闸机在联系 hub 前验证 Ed25519 签名的 event 门票；扫描和离线报告使用每台闸机独立的 HMAC。
+- 将 TLS 1.3 双向认证放入 C hub 与 gate 客户端；gate 证书设备 ID 必须与其声明的 ID 一致。hub 到数据中心的同步使用带客户端证书的 HTTPS。
+- 重现北入口 PMTU 故障，并确认真实闸机在修复后安装了 ETag 和哈希匹配的新列表。
+- 增加预配置的「Venue entrance」看板，展示扫描流量、拒绝情况、p50/p95/p99 决策延迟、闸机心跳、票单确认后经过的秒数，以及数据中心同步次数。
+- 增加独立的 Debian 软件包、加固的 systemd 单元、发布 SBOM 及固定版本的 Trivy 镜像扫描。构建和实验镜像的第三方基础镜像均固定 digest。
+
+合成票据和实验室签发的密钥仍只是测试数据。参见[安全策略](SECURITY.zh-CN.md)、[软件包配置](docs/operations/packages.zh-CN.md)和[日志兼容性](docs/operations/logging.zh-CN.md)。

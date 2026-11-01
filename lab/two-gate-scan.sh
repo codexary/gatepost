@@ -7,6 +7,7 @@ ticket=$(sed -n '11p' lab/keys/generated/tickets.txt)
 next_ticket=$(sed -n '12p' lab/keys/generated/tickets.txt)
 test -n "$ticket" && test -n "$next_ticket"
 trap '$compose down -v; rm -rf lab/runtime' EXIT
+rm -rf lab/runtime
 $compose up -d --build
 waited=0
 until [ "$($compose exec -T gate1 readlink /proc/1/exe)" = /src/build/debug/gated ] &&

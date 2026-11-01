@@ -6,6 +6,8 @@ English | [简体中文](README.zh-CN.md)
 
 Gatepost is Elsworne's venue entry system. `gated` runs on a Linux gate device, reads barcodes and drives its lights and turnstile. It can use a local synthetic ticket list when the venue is offline. The venue hub will coordinate gates and distribute ticket lists. `libgate` owns the local ticket store.
 
+The 1.0.0 release includes [offline ticket signatures](docs/security/ticket-signing.md), [device TLS](docs/adr/0019-authenticate-devices-with-mutual-tls.md), [two uplinks and NAT](docs/adr/0017-add-a-backup-exit.md), and the [north-entrance diagnosis](docs/adr/0020-keep-path-mtu-feedback-and-check-each-gate-list.md). Review [SECURITY.md](SECURITY.md) before deployment.
+
 ## Quick start
 
 Install Docker. From the repository root, build the debug binaries and open the build container:

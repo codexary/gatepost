@@ -1,10 +1,10 @@
 # Copy to /etc/gatepost/hub.conf and set paths for this host.
 smtp_url=smtp://mail.venue.lan:587
-smtp_ca=/etc/gatepost/mail-ca.pem
+smtp_ca=/run/credentials/gate-hub.service/mail-ca.pem
 smtp_from=alerts@elsworne.example
 smtp_to=manager@elsworne.example
 smtp_user=gatepost
-smtp_password_file=/etc/gatepost/smtp-password
+smtp_password_file=/run/credentials/gate-hub.service/smtp-password
 state_file=/var/lib/gatepost/alerts.state
 alert_after_seconds=10
 # Optional: the watcher's heartbeat file; its mtime uses the hub's shared wall clock.

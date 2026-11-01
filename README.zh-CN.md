@@ -6,6 +6,8 @@
 
 Gatepost 是 Elsworne 的场馆入场系统。闸机上的 Linux 设备运行 `gated`，读取条码，控制指示灯和转闸。场馆断网时，它仍能根据本地票单放行。场馆的 `hub` 将负责协调各台闸机并分发票单；`libgate` 管理本地票单。
 
+1.0.0 版本包含[离线票据签名](docs/security/ticket-signing.zh-CN.md)、[设备 TLS](docs/adr/0019-authenticate-devices-with-mutual-tls.zh-CN.md)、[双上行与 NAT](docs/adr/0017-add-a-backup-exit.zh-CN.md)及[北入口诊断](docs/adr/0020-keep-path-mtu-feedback-and-check-each-gate-list.zh-CN.md)。部署前请阅读 [SECURITY.zh-CN.md](SECURITY.zh-CN.md)。
+
 ## 快速开始
 
 安装 Docker。在仓库根目录编译调试版本，然后进入构建容器：

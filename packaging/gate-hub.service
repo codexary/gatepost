@@ -23,6 +23,8 @@ ReadWritePaths=/var/lib/gatepost
 LoadCredential=ca.pem:/etc/gatepost/credentials/ca.pem
 LoadCredential=server-chain.crt:/etc/gatepost/credentials/server-chain.crt
 LoadCredential=server.key:/etc/gatepost/credentials/server.key
+LoadCredential=mail-ca.pem:/etc/gatepost/credentials/mail-ca.pem
+LoadCredential=smtp-password:/etc/gatepost/credentials/smtp-password
 
 [Install]
 WantedBy=multi-user.target

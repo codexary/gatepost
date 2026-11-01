@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(gatepost VERSION 0.3.0 LANGUAGES C)
+project(gatepost VERSION 1.0.0 LANGUAGES C)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
