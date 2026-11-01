@@ -1,0 +1,44 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  packages-and-images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Build pinned tool image
+        run: docker build -f Dockerfile.build -t gatepost-build:current .
+      - name: Build, test and package
+        run: |
+          docker run --rm --security-opt seccomp=unconfined -v "$PWD:/src" -w /src gatepost-build:current sh -c '
+            cmake --preset release && cmake --build --preset release && ctest --preset release --output-on-failure &&
+            cmake --install build/release --prefix /tmp/gatepost-stage &&
+            cpack --config build/release/CPackConfig.cmake -G DEB -B build/packages'
+      - name: Build lab image
+        run: docker build -f lab/Dockerfile -t gatepost-venue:release .
+      - name: Generate package SBOM with Syft 1.55.0
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work ghcr.io/anchore/syft:v1.55.0@sha256:4cc92b64ca74ffca4c94d4c8fcc01f217731375300be14d0b6eeb2e82eaa110a \
+            dir:build/packages -o spdx-json=/work/build/packages.spdx.json
+      - name: Scan build and lab images with Trivy 0.71.1
+        run: |
+          for image in gatepost-build:current gatepost-venue:release; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/work" \
+              ghcr.io/aquasecurity/trivy:0.71.1@sha256:53570e6911c2361ebe7995228088cf83a6b9b73e7f3cdca44bd8f8f425e80fa7 \
+              image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$image"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gatepost-debian-and-sbom
+          path: |
+            build/packages/*.deb
+            build/packages.spdx.json
+          if-no-files-found: error

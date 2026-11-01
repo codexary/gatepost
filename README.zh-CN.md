@@ -38,6 +38,10 @@ time=1775170804236133 level=WARN event=hub_link gate=north state=offline reason=
 time=1775170804235739 level=INFO event=hub_link gate=south state=online
 ```
 
+设备安装可按[软件包与设备配置](docs/operations/packages.zh-CN.md)使用 CPack 构建独立的 Debian 软件包，并配置加固的 systemd 单元。发布工作流构建软件包、生成 Syft SBOM，并用 Trivy 扫描构建和实验镜像。[日志兼容性](docs/operations/logging.zh-CN.md)说明 journal 和入场记录。
+
+## 扫描器监督与 systemd
+
 输入 `exit` 离开容器。要观察指示灯和转闸动作，可使用团队的独立仓库 `gatepost-sim`；通信格式见[模拟器协议](docs/device/simulator-protocol.zh-CN.md)。
 
 ## 构建与测试

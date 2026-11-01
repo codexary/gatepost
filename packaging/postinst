@@ -1,0 +1,16 @@
+#!/bin/sh
+set -e
+if ! getent group gatepost >/dev/null; then
+    addgroup --system gatepost
+fi
+install -d -m 0750 /var/lib/gatepost
+if ! id gatepost >/dev/null 2>&1; then
+    adduser --system --ingroup gatepost --home /var/lib/gatepost --no-create-home --shell /usr/sbin/nologin gatepost
+fi
+install -d -o gatepost -g gatepost -m 0750 /var/lib/gatepost
+install -d -o root -g root -m 0700 /etc/gatepost/credentials
+install -d -o root -g gatepost -m 0750 /etc/gatepost/mac-keys
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl daemon-reload >/dev/null 2>&1 || :
+fi
+exit 0

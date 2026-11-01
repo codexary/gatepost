@@ -285,7 +285,7 @@ services:
     networks:
       venue: {ipv4_address: 10.77.20.53}
   mail:
-    image: axllent/mailpit:v1.27.7
+    image: axllent/mailpit:v1.27.7@sha256:cae83a33cd9b9598e4acb210be673dda7e741d5271ed4045310ab456950a136a
     environment:
       MP_SMTP_BIND_ADDR: 0.0.0.0:587
       MP_SMTP_TLS_CERT: /tls/test-cert.pem

@@ -40,6 +40,8 @@ time=1775170804236133 level=WARN event=hub_link gate=north state=offline reason=
 time=1775170804235739 level=INFO event=hub_link gate=south state=online
 ```
 
+For device installation, build the separate Debian packages with CPack and configure the hardened systemd units as described in [packages and device setup](docs/operations/packages.md). The release workflow builds packages, emits a Syft SBOM, and scans build and lab images with Trivy. [Logging compatibility](docs/operations/logging.md) explains the journal and admission records.
+
 Exit the container with `exit`. For lights and turnstile movement, use the team's separate `gatepost-sim` repository with the [simulator protocol](docs/device/simulator-protocol.md).
 
 ## Build and test
