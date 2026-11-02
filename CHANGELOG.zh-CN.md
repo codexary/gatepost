@@ -2,6 +2,12 @@
 
 # 更新记录
 
+## 未发布
+
+### 修复
+
+- 未设置 `GATEPOST_GRAFANA_ADMIN_PASSWORD` 时，`lab/monitoring-check.sh` 不再报"a monitored gate has not installed its ticket list"而失败。原来等待各闸机装好票单时，`docker compose exec` 带上了要求密码的 `lab/monitoring.yaml`，而检查要到这一步之后才生成临时密码；现在等待只用场馆的 compose 文件。
+
 ## 1.0.0 - 2026-11-02
 
 - 在同一个 `gated` daemon 中整合本地扫描、hub 入场决定、离线日志和报告，以及票据列表的原子安装。

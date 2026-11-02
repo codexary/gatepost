@@ -2,6 +2,12 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `lab/monitoring-check.sh` no longer fails with "a monitored gate has not installed its ticket list" when `GATEPOST_GRAFANA_ADMIN_PASSWORD` is unset. The wait for each gate's ticket list ran `docker compose exec` through `lab/monitoring.yaml`, which requires the password, before the check generated its temporary one; it now uses the venue compose file only.
+
 ## 1.0.0 - 2026-11-02
 
 - Integrated local scanning, hub admission, offline journals and reports, and atomic ticket-list installation in one `gated` daemon.

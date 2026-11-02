@@ -50,7 +50,7 @@ done
 for attempt in $(seq 1 90); do
   ready=1
   for gate in gate1 gate2 north1 north2; do
-    compose_monitor exec -T "$gate" test -f /var/lib/gatepost/tickets.txt.etag 2>/dev/null || ready=0
+    docker compose -f lab/compose.yaml exec -T "$gate" test -f /var/lib/gatepost/tickets.txt.etag 2>/dev/null || ready=0
   done
   [ "$ready" -eq 0 ] || break
   sleep 1
