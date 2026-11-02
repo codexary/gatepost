@@ -8,7 +8,7 @@ RUN rm -f /etc/apt/sources.list.d/debian.sources && \
       'http://snapshot.debian.org/archive/debian-security/20261030T000000Z' \
       >> /etc/apt/sources.list && \
     apt-get -o Acquire::Check-Valid-Until=false update && \
-    apt-get upgrade -y && apt-get install -y --no-install-recommends \
+    apt-get install -y --no-install-recommends \
     build-essential \
     ninja-build \
     clang \
