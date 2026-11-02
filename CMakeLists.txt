@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.28)
-project(gatepost VERSION 1.0.0 LANGUAGES C)
+project(gatepost VERSION 1.1.0 LANGUAGES C)
+# CMake project(VERSION) accepts numeric components only.
+set(PROJECT_VERSION "1.1.0-dev")
+set(gatepost_VERSION "${PROJECT_VERSION}")
+message(STATUS "Gatepost ${PROJECT_VERSION}")
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
