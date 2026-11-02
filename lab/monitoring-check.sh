@@ -46,6 +46,17 @@ running=$(docker compose -f lab/compose.yaml ps --status running --services 2>/d
 for service in hub gate1 gate2; do
   printf '%s\n' "$running" | grep -qx "$service" || mismatch "venue $service is not running"
 done
+# Wait for all monitored gates to install their ticket lists.
+for attempt in $(seq 1 90); do
+  ready=1
+  for gate in gate1 gate2 north1 north2; do
+    compose_monitor exec -T "$gate" test -f /var/lib/gatepost/tickets.txt.etag 2>/dev/null || ready=0
+  done
+  [ "$ready" -eq 0 ] || break
+  sleep 1
+done
+[ "$ready" -eq 1 ] || fail 'a monitored gate has not installed its ticket list'
+
 if [ -z "${GATEPOST_GRAFANA_ADMIN_PASSWORD:-}" ]; then
   GATEPOST_GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 24) || mismatch 'cannot generate password'
   printf '%s\n' 'Generated a temporary Grafana administrator password for this check.'
