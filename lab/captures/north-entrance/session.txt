@@ -1,0 +1,49 @@
+fault: router eth3 mtu=1400
+observation: router OUTPUT rules for ICMP
+-A OUTPUT -p icmp -m icmp --icmp-type 3/4 -j ACCEPT
+-A OUTPUT -p icmp -m icmp --icmp-type 3 -j DROP
+precondition: the data centre publishes three new tickets before doors open
+observation: /tickets counters after hub install
+gatepost_http_requests_total{route="tickets",status="200"} 14
+gatepost_http_requests_total{route="tickets",status="206"} 2
+gatepost_http_requests_total{route="tickets",status="304"} 4
+gatepost_http_requests_total{route="tickets",status="400"} 0
+gatepost_http_requests_total{route="tickets",status="403"} 0
+gatepost_http_requests_total{route="tickets",status="404"} 0
+gatepost_http_requests_total{route="tickets",status="405"} 0
+gatepost_http_requests_total{route="tickets",status="416"} 0
+gatepost_http_requests_total{route="tickets",status="503"} 0
+gatepost_http_requests_total{route="tickets",status="500"} 0
+gatepost_http_requests_total{route="tickets",status="incomplete"} 0
+scan: north1 ticket=GP-900000000001
+scan: north1 ticket=GP-900000000001 result=REJECT reason=not_in_list
+observation: at opening north1 scans GP-900000000001: REJECT not_in_list
+scan: north1 ticket=GP-000000000000
+scan: north1 ticket=GP-000000000000 result=ACCEPT reason=
+north1 hub_link: online
+scan: gate1 ticket=GP-900000000002
+scan: gate1 ticket=GP-900000000002 result=ACCEPT reason=
+scan: north1 ticket=GP-900000000003
+scan: north1 ticket=GP-900000000003 result=ACCEPT reason=
+observation: north1 post-fault ticket_fetch lines (time removed)
+observation: /tickets counters at end
+gatepost_http_requests_total{route="tickets",status="200"} 18
+gatepost_http_requests_total{route="tickets",status="206"} 2
+gatepost_http_requests_total{route="tickets",status="304"} 4
+gatepost_http_requests_total{route="tickets",status="400"} 0
+gatepost_http_requests_total{route="tickets",status="403"} 0
+gatepost_http_requests_total{route="tickets",status="404"} 0
+gatepost_http_requests_total{route="tickets",status="405"} 0
+gatepost_http_requests_total{route="tickets",status="416"} 0
+gatepost_http_requests_total{route="tickets",status="503"} 0
+gatepost_http_requests_total{route="tickets",status="500"} 0
+gatepost_http_requests_total{route="tickets",status="incomplete"} 0
+result: north1 ok
+cleanup: router mtu 1500 ok
+cleanup: router firewall unchanged ok
+cleanup: data centre extra tickets restored ok
+cleanup: gate1 online with original list ok
+cleanup: gate2 online with original list ok
+cleanup: north1 online with original list ok
+cleanup: north2 online with original list ok
+cleanup: hub route cache ok
