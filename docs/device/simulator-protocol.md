@@ -4,6 +4,8 @@ English | [简体中文](simulator-protocol.zh-CN.md)
 
 This is the wire contract between `gated` and a simulator. The simulator is a TCP server; `gated` opens **two independent connections per gate**, one for scanner input and one for outputs. Each connection carries ASCII lines terminated by LF (`\n`). Scanner input lines may be at most 517 bytes **including LF** (`SCAN ` plus a 511-byte barcode and LF); all other lines remain limited to 256 bytes including LF. Senders must not emit a longer line. Receivers log and ignore unknown, malformed, or overlong lines; they discard an overlong line through its LF before accepting another. CRLF is not part of this protocol. There is no binary framing or acknowledgement. A command is complete only after LF. No command may contain an embedded LF, CR, NUL, or non-ASCII byte.
 
+The team's browser simulator, [`gatepost-sim`](https://github.com/codexary/gatepost-sim), implements the simulator side of this protocol.
+
 `gated` is the client for both connections. It retries a lost or refused connection once per second. The simulator accepts either connection in any order and associates it using the gate id in `HELLO`. A missing simulator is treated as unplugged hardware: `gated` logs the loss, keeps its ticket state, and continues trying. Scanner scans cannot arrive while its connection is down. Output commands issued while the outputs connection is down may be lost; the simulator must not infer a past relay action after reconnect. On each new outputs connection, `gated` sends its current network LED state after `HELLO`.
 
 ## Handshake and identifiers

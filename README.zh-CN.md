@@ -50,7 +50,7 @@ time=1793674200093496 level=INFO event=scan gate=south ticket=GP-000000000000 re
 
 ## 扫描器监督与 systemd
 
-输入 `exit` 离开容器。要观察指示灯和转闸动作，可使用团队的独立仓库 `gatepost-sim`；通信格式见[模拟器协议](docs/device/simulator-protocol.zh-CN.md)。
+输入 `exit` 离开容器。要观察指示灯和转闸动作，可使用团队的独立仓库 [`gatepost-sim`](https://github.com/codexary/gatepost-sim)；通信格式见[模拟器协议](docs/device/simulator-protocol.zh-CN.md)。
 
 ## 构建与测试
 

@@ -50,7 +50,7 @@ The hub logs `result=REJECT` for the south gate's scan, and the south gate adds 
 
 For device installation, build the separate Debian packages with CPack and configure the hardened systemd units as described in [packages and device setup](docs/operations/packages.md). The release workflow builds packages, emits a Syft SBOM, and scans build and lab images with Trivy. [Logging compatibility](docs/operations/logging.md) explains the journal and admission records.
 
-Exit the container with `exit`. For lights and turnstile movement, use the team's separate `gatepost-sim` repository with the [simulator protocol](docs/device/simulator-protocol.md).
+Exit the container with `exit`. For lights and turnstile movement, use the team's separate [`gatepost-sim`](https://github.com/codexary/gatepost-sim) repository with the [simulator protocol](docs/device/simulator-protocol.md).
 
 ## Build and test
 
