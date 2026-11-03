@@ -29,16 +29,22 @@ python3 scripts/quick-start.py build/debug/gated-test build/debug/gate-hub-test
 north: ACCEPT
 south: REJECT
 north, hub stopped: ACCEPT
-time=1775170804235529 level=INFO event=connection_open gate=unknown peer=127.0.0.1:46658
-time=1775170804235538 level=INFO event=scan gate=north ticket=GP-000000000000 result=ACCEPT decision_us=1
-time=1775170804235578 level=INFO event=connection_close gate=north peer=127.0.0.1:46658
-time=1775170804235703 level=INFO event=connection_open gate=unknown peer=127.0.0.1:46660
-time=1775170804235709 level=INFO event=scan gate=south ticket=GP-000000000000 result=REJECT decision_us=0
-time=1775170804235747 level=INFO event=connection_close gate=south peer=127.0.0.1:46660
-time=1775170804235570 level=INFO event=hub_link gate=north state=online
-time=1775170804236133 level=WARN event=hub_link gate=north state=offline reason=refused
-time=1775170804235739 level=INFO event=hub_link gate=south state=online
+time=1793674200093081 level=INFO event=connection_open gate=unknown peer=127.0.0.1:35176
+time=1793674200093160 level=INFO event=scan gate=north ticket=GP-000000000000 result=ACCEPT decision_us=2
+time=1793674200093205 level=INFO event=connection_close gate=north peer=127.0.0.1:35176
+time=1793674200093273 level=INFO event=connection_open gate=unknown peer=127.0.0.1:35188
+time=1793674200093367 level=INFO event=connection_open gate=unknown peer=127.0.0.1:35190
+time=1793674200093370 level=INFO event=connection_close gate=north peer=127.0.0.1:35188
+time=1793674200093435 level=INFO event=scan gate=south ticket=GP-000000000000 result=REJECT decision_us=1
+time=1793674200093490 level=INFO event=connection_close gate=south peer=127.0.0.1:35190
+time=1793674200093554 level=INFO event=connection_open gate=unknown peer=127.0.0.1:35198
+time=1793674200093198 level=INFO event=hub_link gate=north state=online
+time=1793674200093889 level=WARN event=hub_link gate=north state=offline reason=refused
+time=1793674200093482 level=INFO event=hub_link gate=south state=online
+time=1793674200093496 level=INFO event=scan gate=south ticket=GP-000000000000 result=REJECT reason=hub_rejected
 ```
+
+南门那次扫描，hub 记 `result=REJECT`，南门自己再记一行 `reason=hub_rejected`，这是闸机每次拒绝扫描都会写的诊断。每台闸机大约每秒检查一次与 `hub` 的连接，所以输出里可能有不属于任何一次扫描的 `connection_open`、`connection_close`，条数随时序变化。
 
 设备安装可按[软件包与设备配置](docs/operations/packages.zh-CN.md)使用 CPack 构建独立的 Debian 软件包，并配置加固的 systemd 单元。发布工作流构建软件包、生成 Syft SBOM，并用 Trivy 扫描构建和实验镜像。[日志兼容性](docs/operations/logging.zh-CN.md)说明 journal 和入场记录。
 
@@ -49,6 +55,10 @@ time=1775170804235739 level=INFO event=hub_link gate=south state=online
 ## 构建与测试
 
 `./scripts/dev.sh test debug` 在固定的 Linux 构建镜像中运行测试。还可以使用 `release`、`asan` 和 `tsan` 配置。镜像包含排查问题所需的 gdb 和 strace。
+
+`hub_integration` 和 `hub_link_logs` 让闸机连接一个无法解析的主机名，并预期解析立即失败。它们要求名字服务器会应答或直接拒绝；如果配置的名字服务器把查询静默丢弃，比如隔离的机器上容器退回到公共解析器时，这两项都会超时。
+
+在 Linux 的 Docker Engine 上，容器以 root 身份写出 `build/` 和 `lab/runtime/`。之后在宿主上往这两处写文件的脚本，如 `scripts/ticket-leaks.sh`、`scripts/ticket-paging.sh`、`scripts/lookup-locality.sh` 和 `lab/two-gate-scan.sh`，会因 `Permission denied` 停下。先运行 `sudo chown -R "$USER" build lab/runtime`，再重跑脚本。Docker Desktop 会把文件属主映射成当前用户，不受影响。
 
 
 ## 各部分如何协作
@@ -63,7 +73,7 @@ time=1775170804235739 level=INFO event=hub_link gate=south state=online
 
 `gated --arp-interface IF` 监听指定接口上的 ARP；收到其他设备以闸机当前 IPv4 地址为发送方地址的广播 ARP 时，记录 `event=address_conflict`，因此只有收到这类广播才能发现冲突，并非持续检测，闸机也不会发送 ARP 应答或主动宣告地址来保住该地址。监听需要 `CAP_NET_RAW`（Docker 默认授予，systemd 单元仅授予这一项能力）；不传此选项就不监听，打开监听失败时记录 `event=address_watch state=unavailable`，闸机仍继续验票放行。
 
-`gate-hub TICKETS PORT per-connection|pool` 在本机监听，接受帧格式的 LOOKUP、SCAN、HELLO 和 CONFIG RPC；旧的 `LOOKUP barcode` 与 `SCAN gate-id barcode` 文本行仍暂时兼容。协议探测在 100 毫秒后截止，并关闭未发送完整前四个字节的连接。详见[闸机协议](docs/protocol/gate-protocol.zh-CN.md)。前一种运行模式为每个连接启动一个 `pthread`；`pool` 模式使用八个工作线程和最多容纳 64 个连接的队列。`gated --hub HOST:PORT` 向 `hub` 查询已知门票；不同闸机同时扫描时，以 `hub` 首次放行为准。独立进程定期解析 `hub` 地址，不占用扫描路径。查询和地址解析均在 300 毫秒后截止。无法取得回答时，闸机改用本机的已使用记录；断网期间，两台闸机可能各放行同一张票一次，后续的离线记录上报会让工作人员发现重复入场。
+`gate-hub TICKETS PORT per-connection|pool` 在本机监听，接受帧格式的 LOOKUP、SCAN、HELLO 和 CONFIG RPC；旧的 `LOOKUP barcode` 与 `SCAN gate-id barcode` 文本行仍暂时兼容。协议探测在 100 毫秒后截止，并关闭未发送完整前四个字节的连接。详见[闸机协议](docs/protocol/gate-protocol.zh-CN.md)。前一种运行模式为每个连接启动一个 `pthread`；`pool` 模式使用八个工作线程和最多容纳 64 个连接的队列。`gated --hub HOST:PORT` 向 `hub` 查询已知门票；不同闸机同时扫描时，以 `hub` 首次放行为准。独立进程定期解析 `hub` 地址，不占用扫描路径；向 `hub` 的请求在 300 毫秒后截止。下载票单是例外：libcurl 自己解析主机名，所以 `--hub` 写的是主机名而 DNS 服务器不应答时，这次下载以及排在它后面的扫描，要等到系统解析器自己放弃（默认 `resolv.conf` 配了两个不应答的服务器时约 20 秒），每 20 秒一次的重新下载也会再等一遍。`--hub` 写 IP 地址可以避开，详见[更新记录](CHANGELOG.zh-CN.md)里的已知问题。无法取得回答时，闸机改用本机的已使用记录；断网期间，两台闸机可能各放行同一张票一次，后续的离线记录上报会让工作人员发现重复入场。
 
 `hub` 用 `mutex` 保护每张票的入场状态；入场性能测试另有基于原子操作 CAS 的模式。票单锁必须先于统计锁获取。统计失败会留下错误日志，但不会撤销已放行的记录，也不会改变扫描结果。`scripts/two-gates-race.py`、`scripts/admission-tsan.sh` 和 `scripts/lock-order-helgrind.sh` 可重现并检查这些并发问题。
 

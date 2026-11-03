@@ -8,6 +8,11 @@
 
 - 未设置 `GATEPOST_GRAFANA_ADMIN_PASSWORD` 时，`lab/monitoring-check.sh` 不再报"a monitored gate has not installed its ticket list"而失败。原来等待各闸机装好票单时，`docker compose exec` 带上了要求密码的 `lab/monitoring.yaml`，而检查要到这一步之后才生成临时密码；现在等待只用场馆的 compose 文件。
 
+### 已知问题
+
+- `--hub` 写主机名时，闸机在扫描循环里通过 libcurl 下载票单，主机名由 libcurl 解析。DNS 服务器不应答时，这次下载会超过 300 毫秒的期限，一直等到系统解析器放弃（两个不应答的名字服务器约 20 秒），期间扫描都在等；每 20 秒一次的重新下载还会再等一遍，停止闸机也要等。请给 `--hub` 配 IP 地址。同样的环境下 `hub_integration` 和 `hub_link_logs` 会超时。
+- 在 Linux 的 Docker Engine 上，容器在 `build/` 和 `lab/runtime/` 下写出的文件属于 root，之后在宿主上往这里写文件的脚本会因 `Permission denied` 失败。先运行 `sudo chown -R "$USER" build lab/runtime` 再重试。
+
 ## 1.0.0 - 2026-11-02
 
 - 在同一个 `gated` daemon 中整合本地扫描、hub 入场决定、离线日志和报告，以及票据列表的原子安装。

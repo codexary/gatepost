@@ -31,16 +31,22 @@ The hub starts, and the north and south gates scan the same synthetic ticket. Th
 north: ACCEPT
 south: REJECT
 north, hub stopped: ACCEPT
-time=1775170804235529 level=INFO event=connection_open gate=unknown peer=127.0.0.1:46658
-time=1775170804235538 level=INFO event=scan gate=north ticket=GP-000000000000 result=ACCEPT decision_us=1
-time=1775170804235578 level=INFO event=connection_close gate=north peer=127.0.0.1:46658
-time=1775170804235703 level=INFO event=connection_open gate=unknown peer=127.0.0.1:46660
-time=1775170804235709 level=INFO event=scan gate=south ticket=GP-000000000000 result=REJECT decision_us=0
-time=1775170804235747 level=INFO event=connection_close gate=south peer=127.0.0.1:46660
-time=1775170804235570 level=INFO event=hub_link gate=north state=online
-time=1775170804236133 level=WARN event=hub_link gate=north state=offline reason=refused
-time=1775170804235739 level=INFO event=hub_link gate=south state=online
+time=1793674200093081 level=INFO event=connection_open gate=unknown peer=127.0.0.1:35176
+time=1793674200093160 level=INFO event=scan gate=north ticket=GP-000000000000 result=ACCEPT decision_us=2
+time=1793674200093205 level=INFO event=connection_close gate=north peer=127.0.0.1:35176
+time=1793674200093273 level=INFO event=connection_open gate=unknown peer=127.0.0.1:35188
+time=1793674200093367 level=INFO event=connection_open gate=unknown peer=127.0.0.1:35190
+time=1793674200093370 level=INFO event=connection_close gate=north peer=127.0.0.1:35188
+time=1793674200093435 level=INFO event=scan gate=south ticket=GP-000000000000 result=REJECT decision_us=1
+time=1793674200093490 level=INFO event=connection_close gate=south peer=127.0.0.1:35190
+time=1793674200093554 level=INFO event=connection_open gate=unknown peer=127.0.0.1:35198
+time=1793674200093198 level=INFO event=hub_link gate=north state=online
+time=1793674200093889 level=WARN event=hub_link gate=north state=offline reason=refused
+time=1793674200093482 level=INFO event=hub_link gate=south state=online
+time=1793674200093496 level=INFO event=scan gate=south ticket=GP-000000000000 result=REJECT reason=hub_rejected
 ```
+
+The hub logs `result=REJECT` for the south gate's scan, and the south gate adds its own `reason=hub_rejected` line, the rejection diagnostic a gate writes for every refused scan. Each gate also checks its hub link about once a second, so a run can include `connection_open` and `connection_close` lines that belong to no scan; how many appear depends on timing.
 
 For device installation, build the separate Debian packages with CPack and configure the hardened systemd units as described in [packages and device setup](docs/operations/packages.md). The release workflow builds packages, emits a Syft SBOM, and scans build and lab images with Trivy. [Logging compatibility](docs/operations/logging.md) explains the journal and admission records.
 
@@ -49,6 +55,10 @@ Exit the container with `exit`. For lights and turnstile movement, use the team'
 ## Build and test
 
 `./scripts/dev.sh test debug` runs the test suite in the pinned Linux build image. The `release`, `asan` and `tsan` presets are also available. The image includes gdb and strace for the investigations in `docs/`.
+
+`hub_integration` and `hub_link_logs` start gates with a host name that cannot resolve and expect the lookup to fail at once. They need name servers that answer or refuse; when the configured name servers silently drop queries, for example on an isolated machine whose containers fall back to public resolvers, both tests time out.
+
+On Docker Engine for Linux, containers write `build/` and `lab/runtime/` as root. Host-side scripts that write there afterwards, such as `scripts/ticket-leaks.sh`, `scripts/ticket-paging.sh`, `scripts/lookup-locality.sh` and `lab/two-gate-scan.sh`, then stop with `Permission denied`. Run `sudo chown -R "$USER" build lab/runtime` and run the script again. Docker Desktop maps file ownership to your user and is not affected.
 
 
 ## How the parts fit
@@ -63,7 +73,7 @@ Exit the container with `exit`. For lights and turnstile movement, use the team'
 
 `gated --arp-interface IF` watches ARP on that interface and logs `event=address_conflict` when another device’s broadcast ARP claims the gate’s current IPv4 address; detection happens when such a broadcast arrives, not continuously, and the gate never sends ARP replies or defends the address. Watching requires `CAP_NET_RAW` (Docker grants it by default; the systemd unit grants only this capability); without the option no watch is started, and if opening it fails, the gate logs `event=address_watch state=unavailable` and keeps admitting.
 
-`gate-hub TICKETS PORT per-connection|pool` listens on loopback. It accepts framed LOOKUP, SCAN, HELLO and CONFIG RPCs; the older `LOOKUP barcode` and `SCAN gate-id barcode` lines remain temporarily compatible. A 100 ms probe selects the protocol and closes incomplete connections. See the [gate protocol](docs/protocol/gate-protocol.md). In `per-connection` mode it starts a thread for each client; `pool` uses eight worker threads and a 64-connection queue. `gated --hub HOST:PORT` asks the hub for a known ticket; the hub's first admission wins across gates. A resolver process refreshes the hub address outside the scan path. Requests and lookups stop after 300 ms. When the hub cannot answer, each gate uses its own used set. During an outage, two gates can each admit the same ticket once; later offline reporting detects this for staff.
+`gate-hub TICKETS PORT per-connection|pool` listens on loopback. It accepts framed LOOKUP, SCAN, HELLO and CONFIG RPCs; the older `LOOKUP barcode` and `SCAN gate-id barcode` lines remain temporarily compatible. A 100 ms probe selects the protocol and closes incomplete connections. See the [gate protocol](docs/protocol/gate-protocol.md). In `per-connection` mode it starts a thread for each client; `pool` uses eight worker threads and a 64-connection queue. `gated --hub HOST:PORT` asks the hub for a known ticket; the hub's first admission wins across gates. A resolver process refreshes the hub address outside the scan path, and hub requests stop after 300 ms. Ticket-list downloads are the exception: libcurl resolves the host name itself, so when `--hub` names a host and the DNS server does not answer, a download, and any scan waiting behind it, lasts until the system resolver gives up (about 20 seconds with two unresponsive name servers in the default `resolv.conf`), and the download repeated every 20 seconds meets the same wait. Give `--hub` an IP address to avoid it; see the known issues in the [changelog](CHANGELOG.md). When the hub cannot answer, each gate uses its own used set. During an outage, two gates can each admit the same ticket once; later offline reporting detects this for staff.
 
 The hub protects each ticket's admission state with a mutex; a separate atomic CAS mode is used in the admission benchmark. The store lock precedes the statistics lock. A statistics failure is logged but does not undo an admission or change its answer. `scripts/two-gates-race.py`, `scripts/admission-tsan.sh` and `scripts/lock-order-helgrind.sh` reproduce and check the concurrency failures.
 

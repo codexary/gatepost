@@ -8,6 +8,11 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 - `lab/monitoring-check.sh` no longer fails with "a monitored gate has not installed its ticket list" when `GATEPOST_GRAFANA_ADMIN_PASSWORD` is unset. The wait for each gate's ticket list ran `docker compose exec` through `lab/monitoring.yaml`, which requires the password, before the check generated its temporary one; it now uses the venue compose file only.
 
+### Known issues
+
+- With `--hub` set to a host name, a gate's ticket-list download resolves the name through libcurl on the scan loop. If the DNS server does not answer, that download runs past the 300 ms limit until the system resolver gives up (about 20 seconds with two unresponsive name servers), scans wait meanwhile, and the wait recurs with the download repeated every 20 seconds; stopping the gate waits too. Configure `--hub` with an IP address. `hub_integration` and `hub_link_logs` time out in the same environment.
+- On Docker Engine for Linux, files the containers write under `build/` and `lab/runtime/` belong to root, so host-side scripts that write there afterwards fail with `Permission denied`. Run `sudo chown -R "$USER" build lab/runtime` and retry.
+
 ## 1.0.0 - 2026-11-02
 
 - Integrated local scanning, hub admission, offline journals and reports, and atomic ticket-list installation in one `gated` daemon.
