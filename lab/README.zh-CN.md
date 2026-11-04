@@ -170,4 +170,4 @@ hub 从有 frame 的 `HELLO` 消息获取闸机身份，不依靠来源 IP。若
 
 ## UDP 测量与离线放行
 
-运行 `sh lab/udp-window.sh`，在 `tc netem` 延迟和丢包条件下测量 stop-and-wait 与八包窗口。测量用的 UDP datagram 携带闸机 ID，hub 分别跟踪各台闸机。产品中的扫描和离线报告使用带 frame 的 TCP 闸机协议。启动场馆环境后运行 `sh lab/offline-reports.sh`：脚本停止 hub、让两台闸机放行同一张票、重启 hub，并检查 `/status` 中的重复数量。`GATEPOST_OFFLINE_FILE` 选择闸机的追加式日志；每台闸机应有独立且持久的可写路径。hub 的 `GATEPOST_REPORT_FILE` 位于场馆实验环境的持久 bind mount 上。如果闸机运行期间离线日志被截短或替换，闸机会记录 `offset_reset`，再从头上传，hub 会忽略已保存的报告。
+运行 `sh lab/udp-window.sh`，在 `tc netem` 延迟和丢包条件下测量 stop-and-wait 与八包窗口。测量用的 UDP datagram 携带闸机 ID，hub 分别跟踪各台闸机。产品中的扫描和离线报告使用带 frame 的 TCP 闸机协议。启动场馆环境后运行 `bash lab/offline-reports.sh`：脚本停止 hub、让两台闸机放行同一张票、重启 hub，并检查 `/status` 中的重复数量。它打印的 `ACCEPT` 取自每台闸机的整个容器日志，同一次实验里更早的扫描也会算进去，所以 `ACCEPT` 行数可以多于这次补报的条数。`GATEPOST_OFFLINE_FILE` 选择闸机的追加式日志；每台闸机应有独立且持久的可写路径。hub 的 `GATEPOST_REPORT_FILE` 位于场馆实验环境的持久 bind mount 上。如果闸机运行期间离线日志被截短或替换，闸机会记录 `offset_reset`，再从头上传，hub 会忽略已保存的报告。
