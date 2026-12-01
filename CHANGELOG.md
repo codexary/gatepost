@@ -7,6 +7,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 ### Fixed
 
 - `lab/monitoring-check.sh` no longer fails with "a monitored gate has not installed its ticket list" when `GATEPOST_GRAFANA_ADMIN_PASSWORD` is unset. The wait for each gate's ticket list ran `docker compose exec` through `lab/monitoring.yaml`, which requires the password, before the check generated its temporary one; it now uses the venue compose file only.
+- A gate whose certificate the hub rejects now always reports the rejection: `event=hub_link ... reason=rejected_by_peer` and, for its ticket download, `curl=56 reason=connection`. With TLS 1.3 the hub could close the connection while the gate's last handshake messages were still unread, which turned the close into a reset. A gate that received the reset before reading the alert logged `reason=timeout`, and its download `curl=55`. After a failed handshake the hub now closes its sending side first and reads what the client still sends, for at most 500 ms, before closing the connection.
 
 ### Security
 

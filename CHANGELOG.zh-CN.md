@@ -7,6 +7,7 @@
 ### 修复
 
 - 未设置 `GATEPOST_GRAFANA_ADMIN_PASSWORD` 时，`lab/monitoring-check.sh` 不再报"a monitored gate has not installed its ticket list"而失败。原来等待各闸机装好票单时，`docker compose exec` 带上了要求密码的 `lab/monitoring.yaml`，而检查要到这一步之后才生成临时密码；现在等待只用场馆的 compose 文件。
+- hub 拒绝闸机证书时，闸机现在总能报出拒绝：链路记录 `event=hub_link ... reason=rejected_by_peer`，取票记录 `curl=56 reason=connection`。在 TLS 1.3 下，hub 可能在闸机最后几条握手消息还没读完时就关闭连接，关闭因此变成了连接重置；闸机如果在读到告警之前收到重置，链路会记成 `reason=timeout`，取票会记成 `curl=55`。现在握手失败后，hub 先关闭发送方向，读掉客户端仍在发送的数据，最多等 500 毫秒，再关闭连接。
 
 ### 安全
 

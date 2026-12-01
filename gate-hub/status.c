@@ -437,9 +437,14 @@ static void serve_connection(status_listener *settings, accepted_client accepted
     SSL *tls = context ? hub_tls_accept(context, fd, gate_id, deadline_io, 0, &reason) : NULL;
     if (context && !tls) {
         /* A handshake that ran out of time is logged once below, as a timeout. */
-        if (!connection_timed_out)
+        if (!connection_timed_out) {
             hub_tls_failure_note(1, &peer, reason);
-        else
+            long long remaining = connection_deadline_ms - now_ms();
+            if (remaining > 0)
+                hub_tls_linger_rejected(fd, remaining < HUB_TLS_REJECT_LINGER_MS
+                                                ? (int)remaining
+                                                : HUB_TLS_REJECT_LINGER_MS);
+        } else
             prometheus_tls_failure(1, "timeout");
     } else {
         if (tls)

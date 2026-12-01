@@ -29,6 +29,8 @@ class StalledHub:
         self.context.verify_mode = ssl.CERT_REQUIRED
         self.listener = socket.socket()
         try:
+            # Earlier tests leave hub connections on 8444 in TIME_WAIT.
+            self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             self.listener.bind(('127.0.0.1', 8444))
             self.listener.listen(1)
             self.listener.settimeout(.1)

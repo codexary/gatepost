@@ -18,4 +18,9 @@ void hub_tls_success_note(int status_listener, const struct sockaddr_in *peer);
 int hub_tls_receive(SSL *tls, gate_frame_reader *reader, gate_message *message, int *tls_error,
                     int timeout_ms);
 int hub_tls_send(SSL *tls, const gate_message *message, int *tls_error, int timeout_ms);
+/* Longest wait for a rejected client to close after its failed handshake. */
+enum { HUB_TLS_REJECT_LINGER_MS = 500 };
+/* Call after a failed handshake, before close: sends FIN after the hub's alert and
+   reads what the client still sends, so the close does not reset the connection. */
+void hub_tls_linger_rejected(int fd, int linger_ms);
 #endif

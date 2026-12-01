@@ -946,6 +946,8 @@ static void serve(hub *owner, accepted_client accepted) {
             serve_binary(owner, fd, tls, peer_gate, &accepted.address);
         } else {
             hub_tls_failure_note(0, &accepted.address, reason);
+            if (strcmp(reason, "timeout") != 0)
+                hub_tls_linger_rejected(fd, HUB_TLS_REJECT_LINGER_MS);
             (void)close(fd);
         }
         return;

@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <time.h>
 
 enum { FAILURE_PEERS = 64 };
@@ -343,6 +344,28 @@ fail:
     SSL_free(tls);
     ERR_clear_error();
     return NULL;
+}
+
+/* With TLS 1.3 the hub can reject a client certificate before it has read the
+   client's whole flight. Closing with those bytes unread sends a reset, and a
+   client that sees the reset before reading loses the alert that names the
+   rejection. Send FIN after the alert and discard input until the client closes. */
+void hub_tls_linger_rejected(int fd, int linger_ms) {
+    long long deadline = now_ms() + linger_ms;
+    if (shutdown(fd, SHUT_WR) != 0)
+        return;
+    unsigned char discard[4096];
+    while (before_deadline(deadline)) {
+        ssize_t count = recv(fd, discard, sizeof discard, MSG_DONTWAIT);
+        if (count > 0)
+            continue;
+        if (count == 0)
+            return;
+        if (errno == EINTR)
+            continue;
+        if ((errno != EAGAIN && errno != EWOULDBLOCK) || wait_fd(fd, POLLIN, deadline) != 0)
+            return;
+    }
 }
 
 int hub_tls_receive(SSL *tls, gate_frame_reader *reader, gate_message *message, int *tls_error,
