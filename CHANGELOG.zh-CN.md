@@ -8,6 +8,10 @@
 
 - 未设置 `GATEPOST_GRAFANA_ADMIN_PASSWORD` 时，`lab/monitoring-check.sh` 不再报"a monitored gate has not installed its ticket list"而失败。原来等待各闸机装好票单时，`docker compose exec` 带上了要求密码的 `lab/monitoring.yaml`，而检查要到这一步之后才生成临时密码；现在等待只用场馆的 compose 文件。
 
+### 安全
+
+- 构建镜像和实验室镜像改为从 2026-12-01 的 Debian 快照安装软件包。2026-10-30 的快照早于之后的 bookworm 安全更新，缺少 apt、PAM、zlib、zstd 和内核头文件等包的修复，发布时的镜像扫描因此报出 256 个高危、4 个严重漏洞而失败，这些漏洞都已有修复版本。
+
 ### 已知问题
 
 - `--hub` 写主机名时，闸机在扫描循环里通过 libcurl 下载票单，主机名由 libcurl 解析。DNS 服务器不应答时，这次下载会超过 300 毫秒的期限，一直等到系统解析器放弃（两个不应答的名字服务器约 20 秒），期间扫描都在等；每 20 秒一次的重新下载还会再等一遍，停止闸机也要等。请给 `--hub` 配 IP 地址。同样的环境下 `hub_integration` 和 `hub_link_logs` 会超时。
