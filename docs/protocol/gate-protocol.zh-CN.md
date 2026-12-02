@@ -4,7 +4,7 @@
 
 所有整数为无符号、网络字节序。每条 TCP 连接承载零个或多个 frame。16-byte header 后紧跟 `length` 个 payload byte，payload 上限 4096 byte。接收端累积字节，直到 header 和 payload 完整。短读取是正常情况；未收全时连接关闭表示截断。
 
-配置 `GATEPOST_TLS_CA`、`GATEPOST_TLS_CERT` 和 `GATEPOST_TLS_KEY` 后，hub 的闸机端口只在 TLS 1.3 内传输帧协议，并要求客户端提供闸机证书。证书的 URI SAN `urn:elsworne:gatepost:gate:<id>` 指定闸机身份；首帧必须是携带相同 id 的 HELLO，扫描 MAC 信封和报告中的闸机字段也必须与之相符。三个变量全部未设置时，端口保留明文模式；只设置其中一部分会拒绝启动。闸机建立 TLS 连接时，按固定名称 `hub.venue.lan` 验证 hub，同时出示自己的设备证书。
+配置 `GATEPOST_TLS_CA`、`GATEPOST_TLS_CERT` 和 `GATEPOST_TLS_KEY` 后，hub 的闸机端口只在 TLS 1.3 内传输帧协议，并要求客户端提供闸机证书。证书的 URI SAN `urn:elsworne:gatepost:gate:<id>` 指定闸机身份；首帧必须是携带相同 id 的 HELLO，扫描 MAC 信封和报告中的闸机字段也必须与之相符。三个变量全部未设置时，端口保留明文模式；只设置其中一部分会拒绝启动。在 hub 和闸机上将 `GATEPOST_TLS_SERVER_NAME` 设为 hub 证书中的同一个 DNS 名称（默认 `hub.venue.lan`）。闸机按它验证 hub 并出示自己的设备证书；hub 用它校验 TLS 取票服务的 HTTP Host 标头。
 
 | 偏移 | 大小 | 字段 |
 |---|---:|---|

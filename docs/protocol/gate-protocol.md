@@ -4,7 +4,7 @@ English | [简体中文](gate-protocol.zh-CN.md)
 
 All integers are unsigned and network byte order. Each TCP connection carries zero or more frames. The 16-byte header is followed by exactly `length` payload bytes; maximum payload is 4096 bytes. A receiver accumulates bytes until the header and payload are complete. A short read is ordinary, while a closed connection with a partial frame is truncated.
 
-With `GATEPOST_TLS_CA`, `GATEPOST_TLS_CERT` and `GATEPOST_TLS_KEY` configured, the hub gate port carries only the framed protocol inside TLS 1.3 and requires a gate client certificate. Its URI SAN `urn:elsworne:gatepost:gate:<id>` names the gate; the first frame must be HELLO with that same id, and scan MAC envelopes and report gate fields must match it. With none of the three variables set, the port stays plaintext; a partial configuration refuses to start. The gate verifies the hub as `hub.venue.lan` and presents its own device certificate.
+With `GATEPOST_TLS_CA`, `GATEPOST_TLS_CERT` and `GATEPOST_TLS_KEY` configured, the hub gate port carries only the framed protocol inside TLS 1.3 and requires a gate client certificate. Its URI SAN `urn:elsworne:gatepost:gate:<id>` names the gate; the first frame must be HELLO with that same id, and scan MAC envelopes and report gate fields must match it. With none of the three variables set, the port stays plaintext; a partial configuration refuses to start. Set `GATEPOST_TLS_SERVER_NAME` to the same hub certificate DNS name on the hub and gates (default `hub.venue.lan`). The gate verifies the hub against it and presents its own device certificate; the hub uses it to check the TLS ticket listener's HTTP Host header.
 
 | Offset | Size | Field |
 |---|---:|---|

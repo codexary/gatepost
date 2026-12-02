@@ -6,6 +6,7 @@
 
 ### 修复
 
+- hub 和闸机现在共用 `GATEPOST_TLS_SERVER_NAME`，其值必须与 hub 证书中的 DNS 名称一致。闸机用它进行 hub RPC 握手和默认 HTTPS 取票；hub 的 TLS 取票服务只接受这个名称。两端启动时都会校验名称，未设置时默认使用 `hub.venue.lan`。`GATEPOST_STATUS_HOSTS` 仍只用于明文状态请求。
 - 未设置 `GATEPOST_GRAFANA_ADMIN_PASSWORD` 时，`lab/monitoring-check.sh` 不再报"a monitored gate has not installed its ticket list"而失败。原来等待各闸机装好票单时，`docker compose exec` 带上了要求密码的 `lab/monitoring.yaml`，而检查要到这一步之后才生成临时密码；现在等待只用场馆的 compose 文件。
 - hub 拒绝闸机证书时，闸机现在总能报出拒绝：链路记录 `event=hub_link ... reason=rejected_by_peer`，取票记录 `curl=56 reason=connection`。在 TLS 1.3 下，hub 可能在闸机最后几条握手消息还没读完时就关闭连接，关闭因此变成了连接重置；闸机如果在读到告警之前收到重置，链路会记成 `reason=timeout`，取票会记成 `curl=55`。现在握手失败后，hub 先关闭发送方向，读掉客户端仍在发送的数据，最多等 500 毫秒，再关闭连接。
 
