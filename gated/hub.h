@@ -10,6 +10,7 @@
 enum { HUB_SCAN_DEADLINE_MS = 300, HUB_RESOLVE_DEADLINE_MS = 300, HUB_ADDR_MAX = 4 };
 typedef struct {
     char host[128];
+    const char *server_name;
     char gate_id[64];
     int mac_enabled;
     unsigned char mac_key[crypto_auth_hmacsha256_KEYBYTES];

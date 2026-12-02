@@ -5,7 +5,6 @@
 #include "protocol_io.h"
 #include "ticket_sync.h"
 #include "tickets.h"
-#include "tls.h"
 #include "tls_verify_reason.h"
 #include <arpa/inet.h>
 #include <errno.h>
@@ -306,8 +305,8 @@ static int connection_open(hub_endpoint *endpoint, hub_connection *connection, l
     errno = EIO;
     connection->tls = SSL_new(endpoint->tls_context);
     if (!connection->tls || SSL_set_fd(connection->tls, connection->fd) != 1 ||
-        SSL_set_tlsext_host_name(connection->tls, HUB_SERVICE_NAME) != 1 ||
-        SSL_set1_host(connection->tls, HUB_SERVICE_NAME) != 1)
+        SSL_set_tlsext_host_name(connection->tls, endpoint->server_name) != 1 ||
+        SSL_set1_host(connection->tls, endpoint->server_name) != 1)
         goto fail;
     while (before_deadline(deadline)) {
         ERR_clear_error();

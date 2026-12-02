@@ -2,9 +2,6 @@
 #define GATED_TLS_H
 #include <openssl/ssl.h>
 
-/* Gates check the hub certificate against this fixed service name, on 7000 and 8444. */
-#define HUB_SERVICE_NAME "hub.venue.lan"
-
 typedef struct {
     const char *ca;
     const char *cert;

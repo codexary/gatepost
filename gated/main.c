@@ -9,6 +9,7 @@
 #include "ticket_sync.h"
 #include "tickets.h"
 #include "tls.h"
+#include "tls_name.h"
 #include "verify.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -419,6 +420,11 @@ int main(int argc, char **argv) {
         usage();
         return 2;
     }
+    const char *tls_server_name = gate_tls_server_name(getenv("GATEPOST_TLS_SERVER_NAME"));
+    if (!tls_server_name) {
+        gate_log("ERROR", "startup", "state=failed reason=invalid_tls_server_name");
+        return 1;
+    }
     size_t path_length = strlen(tickets);
     int binary = path_length >= 4 && strcmp(tickets + path_length - 4, ".gpb") == 0;
     const char *key_path = getenv("GATEPOST_PUBLIC_KEYS");
@@ -463,6 +469,7 @@ int main(int argc, char **argv) {
         usage();
         return 2;
     }
+    hub.server_name = tls_server_name;
     if (hub_text) {
         if (snprintf(hub.gate_id, sizeof hub.gate_id, "%s", gate_id) >= (int)sizeof hub.gate_id)
             return 2;
@@ -524,9 +531,9 @@ int main(int argc, char **argv) {
 #endif
         } else if (hub.tls_context) {
             if (snprintf(ticket_url, sizeof ticket_url, "https://%s:8444/tickets",
-                         HUB_SERVICE_NAME) >= (int)sizeof ticket_url ||
+                         hub.server_name) >= (int)sizeof ticket_url ||
                 snprintf(ticket_connect_to, sizeof ticket_connect_to, "%s:8444:%s:8444",
-                         HUB_SERVICE_NAME, hub.host) >= (int)sizeof ticket_connect_to)
+                         hub.server_name, hub.host) >= (int)sizeof ticket_connect_to)
                 return 2;
             ticket_tls.connect_to = ticket_connect_to;
         } else if (snprintf(ticket_url, sizeof ticket_url, "http://%s:8081/tickets", hub.host) >=
