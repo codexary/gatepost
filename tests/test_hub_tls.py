@@ -458,6 +458,36 @@ class HubTLS(unittest.TestCase):
                          r'^time=\d+ level=ERROR event=startup state=failed reason=' +
                          reason + r'\n$')
 
+    def test_invalid_tls_server_name_refuses_startup(self):
+        env = self.environment()
+        env['GATEPOST_TLS_SERVER_NAME'] = 'hub..venue.lan'
+        self.assert_startup_failure(env, 'invalid_tls_server_name')
+
+    def test_ticket_listener_accepts_only_configured_hub_name(self):
+        env = self.environment()
+        env.update(GATEPOST_STATUS='1',
+                   GATEPOST_STATUS_HOSTS='hub.venue.lan,10.77.20.10:8444',
+                   GATEPOST_TLS_SERVER_NAME='api.elsworne.example',
+                   GATEPOST_TLS_CERT=str(self.certs / 'dc/chain.pem'),
+                   GATEPOST_TLS_KEY=str(self.certs / 'dc/key.pem'))
+        self.launch(env)
+        self.assertTrue(select.select([self.hub.stdout], [], [], 5)[0], 'hub startup timed out')
+        self.assertTrue(self.hub.stdout.readline().startswith(b'listening='))
+        self.wait_for_log(b'event=ticket_listener port=8444 state=tls\n')
+        context = ssl.create_default_context(cafile=str(self.certs / 'gate1/ca.pem'))
+        context.load_cert_chain(str(self.certs / 'gate1/chain.pem'),
+                                str(self.certs / 'gate1/key.pem'))
+        for host, status in (('api.elsworne.example', b'200'),
+                             ('api.elsworne.example:8444', b'200'),
+                             ('hub.venue.lan:8444', b'400'),
+                             ('10.77.20.10:8444', b'400')):
+            with self.subTest(host=host):
+                with socket.create_connection(('127.0.0.1', 8444), timeout=2) as raw:
+                    with context.wrap_socket(raw, server_hostname='api.elsworne.example') as peer:
+                        peer.settimeout(2)
+                        peer.sendall(f'GET /status HTTP/1.1\r\nHost: {host}\r\n\r\n'.encode())
+                        self.assertTrue(peer.recv(128).startswith(b'HTTP/1.1 ' + status))
+
     def test_partial_configuration(self):
         full = self.environment()
         for count in (1, 2):

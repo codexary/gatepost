@@ -315,6 +315,18 @@ class GatedTLS(unittest.TestCase):
         self.assertIn('event=ticket_fetch state=failed http=0 curl=60 '
                       'reason=tls_certificate', gate.stderr)
 
+    def test_ticket_download_uses_configured_hub_name(self):
+        env = self.environment('hub')
+        env['GATEPOST_TLS_CERT'] = str(self.certs / 'dc/chain.pem')
+        env['GATEPOST_TLS_KEY'] = str(self.certs / 'dc/key.pem')
+        env['GATEPOST_TLS_SERVER_NAME'] = 'api.elsworne.example'
+        _, port = self.ticket_hub(env)
+        gate_env = self.environment()
+        gate_env['GATEPOST_TLS_SERVER_NAME'] = 'api.elsworne.example'
+        local, gate = self.ticket_gate(port, environment=gate_env)
+        self.assertEqual(local.read_bytes(), self.tickets.read_bytes())
+        self.assertNotIn('event=ticket_fetch state=failed', gate.stderr)
+
     def test_ticket_download_rejects_other_ca(self):
         _, port = self.ticket_hub()
         env = self.environment()
@@ -432,6 +444,11 @@ class GatedTLS(unittest.TestCase):
         self.assertEqual(output, b'')
         self.assertRegex(errors.decode(), r'^time=\d+ level=ERROR event=startup state=failed reason='
                          + reason + r'\n$')
+
+    def test_invalid_tls_server_name_refuses_startup(self):
+        env = self.environment()
+        env['GATEPOST_TLS_SERVER_NAME'] = 'hub..venue.lan'
+        self.assert_startup_failure(env, 'invalid_tls_server_name')
 
     def test_partial_configuration(self):
         full = self.environment()
@@ -635,6 +652,30 @@ class GatedTLS(unittest.TestCase):
         self.assert_offline(gate, b'certificate_name_mismatch')
         self.assertTrue(server.names)
         self.assertEqual(set(server.names), {'hub.venue.lan'})
+
+    def test_configured_server_name_mismatch(self):
+        server = self.rejecting_server(self.certs / 'hub')
+        env = self.environment()
+        env['GATEPOST_TLS_SERVER_NAME'] = 'other.venue.lan'
+        gate = self.start_gate(server.port, env)
+        self.scan(gate)
+        self.assert_offline(gate, b'certificate_name_mismatch')
+        self.assertTrue(server.names)
+        self.assertEqual(set(server.names), {'other.venue.lan'})
+
+    def test_configured_server_name_matches(self):
+        env = self.environment('hub')
+        env['GATEPOST_TLS_CERT'] = str(self.certs / 'dc/chain.pem')
+        env['GATEPOST_TLS_KEY'] = str(self.certs / 'dc/key.pem')
+        env['GATEPOST_TLS_SERVER_NAME'] = 'api.elsworne.example'
+        hub, port = self.start_hub(environment=env)
+        gate_env = self.environment()
+        gate_env['GATEPOST_TLS_SERVER_NAME'] = 'api.elsworne.example'
+        gate = self.start_gate(port, gate_env)
+        self.scan(gate)
+        hub.wait_for_log(b'event=scan gate=gate1 ticket=' + self.barcodes[0].encode() +
+                         b' result=ACCEPT ')
+        gate.wait_for_log(b'event=hub_link gate=gate1 state=online\n')
 
     def test_foreign_server_ca(self):
         server = self.rejecting_server(self.foreign / 'hub')
