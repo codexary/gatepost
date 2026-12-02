@@ -14,6 +14,7 @@
 #include "ticket_signature.h"
 #include "tickets.h"
 #include "tls.h"
+#include "tls_name.h"
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
@@ -1016,6 +1017,11 @@ int main(int argc, char **argv) {
     long port = strtol(argv[2], &end, 10);
     if (errno || !end || *end || port < 1 || port > 65535)
         return 2;
+    const char *tls_server_name = gate_tls_server_name(getenv("GATEPOST_TLS_SERVER_NAME"));
+    if (!tls_server_name) {
+        gate_log("ERROR", "startup", "state=failed reason=invalid_tls_server_name");
+        return 1;
+    }
     hub owner = {0};
     const char *tls_error = hub_tls_configure(&owner.tls_context);
     if (tls_error) {
@@ -1076,7 +1082,7 @@ int main(int argc, char **argv) {
         gate_log_errno("gate_watch_start");
         goto finish;
     }
-    if (getenv("GATEPOST_STATUS") && status_start(owner.tls_context) != 0) {
+    if (getenv("GATEPOST_STATUS") && status_start(owner.tls_context, tls_server_name) != 0) {
         gate_log_errno("status_start");
         goto finish;
     }

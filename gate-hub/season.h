@@ -16,6 +16,6 @@ season_snapshot *season_snapshot_new(unsigned char *bytes, size_t length);
 season_snapshot *season_snapshot_acquire(void);
 void season_snapshot_release(season_snapshot *snapshot);
 season_snapshot *season_snapshot_swap(season_snapshot *snapshot);
-int status_start(SSL_CTX *context);
+int status_start(SSL_CTX *context, const char *tls_server_name);
 void status_set_duplicates(unsigned count);
 #endif

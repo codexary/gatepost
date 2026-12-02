@@ -322,7 +322,8 @@ static void serve_metrics(int fd, SSL *tls, const struct sockaddr_in *peer) {
     }
     season_snapshot_release(snapshot);
 }
-static void serve_status(int fd, SSL *tls, bool tickets_tls_only, const struct sockaddr_in *peer) {
+static void serve_status(int fd, SSL *tls, bool tickets_tls_only, const char *tls_server_name,
+                         const struct sockaddr_in *peer) {
     char request[2048] = {0};
     size_t used = 0;
     while (used + 1 < sizeof request) {
@@ -369,8 +370,10 @@ static void serve_status(int fd, SSL *tls, bool tickets_tls_only, const struct s
             while (*value == ' ' || *value == '\t')
                 ++value;
             ++hosts;
-            valid_host = tls ? (strcmp(value, "hub.venue.lan") == 0 ||
-                                strcmp(value, "hub.venue.lan:8444") == 0)
+            size_t name_length = tls ? strlen(tls_server_name) : 0;
+            valid_host = tls ? (strcmp(value, tls_server_name) == 0 ||
+                                (strncmp(value, tls_server_name, name_length) == 0 &&
+                                 strcmp(value + name_length, ":8444") == 0))
                              : host_allowed(value);
         } else if (strncasecmp(p, "If-None-Match:", 14) == 0) {
             matching = p + 14;
@@ -414,6 +417,7 @@ static void serve_status(int fd, SSL *tls, bool tickets_tls_only, const struct s
 }
 typedef struct {
     SSL_CTX *context;
+    const char *tls_server_name;
     unsigned short port;
     bool tickets_tls_only;
     queue work;
@@ -449,7 +453,7 @@ static void serve_connection(status_listener *settings, accepted_client accepted
     } else {
         if (tls)
             hub_tls_success_note(1, &peer);
-        serve_status(fd, tls, settings->tickets_tls_only, &peer);
+        serve_status(fd, tls, settings->tickets_tls_only, settings->tls_server_name, &peer);
     }
     bool timed_out_before_close = connection_timed_out;
     if (tls && connection_reply_complete && !timed_out_before_close && !connection_tls_fatal) {
@@ -586,12 +590,13 @@ static int start_listener(status_listener *settings) {
     }
     return 0;
 }
-int status_start(SSL_CTX *context) {
+int status_start(SSL_CTX *context, const char *tls_server_name) {
     plain_listener.tickets_tls_only = context != NULL;
     if (start_listener(&plain_listener) != 0)
         return -1;
     if (context) {
         tls_listener.context = context;
+        tls_listener.tls_server_name = tls_server_name;
         if (start_listener(&tls_listener) != 0)
             return -1;
     }
